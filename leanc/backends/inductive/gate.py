@@ -50,6 +50,7 @@ from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
 from leanc.backends.inductive.problems import STAGE, BuildProblem, inconclusive, tool_error
 from leanc.backends.inductive.program import BuildMode
+from leanc.backends.inductive.remedies import with_remedies
 from leanc.backends.inductive.runs import (
     INDUCTIVE_CHECKS,
     CheckedRun,
@@ -237,7 +238,7 @@ class _Gate:
         self.details["unmodelled_bodiless"] = unmodelled
         self.findings += incomplete
         failed = [result for result in not_holding(results) if result.get("property") != COMPLETENESS_CHECK]
-        self.findings += property_findings(failed, frozenset(unmodelled), checked.run.raw_ref)
+        self.findings += with_remedies(property_findings(failed, frozenset(unmodelled), checked.run.raw_ref), self.build)
         self.findings += callee_findings(unmodelled)
         self.find_arbitrary_values(checked)
         return None

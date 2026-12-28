@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass, replace
+
+from leanc.backends.inductive.build_result import InductiveBuild
+from leanc.backends.inductive.findings import Finding
+from leanc.foundation.reasons import Reason
+from leanc.lang.c_expr import Name
+from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, VAR_DECL
+from leanc.rules.clang_nodes import PARAMETER_DECL, inner, nodes, type_text
+from leanc.rules.loop_callees import LOOPS, functions_loops_run
+from leanc.rules.loop_sites import MatchedLoop
+
+__all__ = ["with_remedies"]
+
+BOOL, CAST_OF_AN_INDEX = "_Bool", "(signed long int)"
+NOT_COVERED = (
+    "the assigns clause of this loop lists {entry}, and the assigns clause of the loop around it, or of a loop that calls {function}(), does not: "
+    "that loop would keep the old value in its proof; add the entry there"
+)
+NO_ALLOCATION = (
+    "a contracted loop may neither allocate nor free memory, also not in a function that it calls; allocate one block in front of the loop and "
+    "free it behind the loop"
+)
+CHANGED_ON_THE_WAY_OUT = (
+    "{variable} is declared in the body of a contracted loop and changed after the test that leaves the loop; declare it in front of that loop "
+    "and list it in the assigns clause, or keep the new value in a second variable"
+)
+RUNS_ITSELF = (
+    "{function}() may call itself from this loop, and CBMC keeps one value of the decreases clause for all of its calls, so it cannot show the "
+    "end of the loop when the depth is a constant; let the harness choose the depth, for example `int depth = nondet_int(); "
+    "LEANC_ASSUME(depth >= 0 && depth <= 3);`"
+)
+ANY_BYTE = (
+    "after the loop at {place} CBMC gives the _Bool {variable} any value from 0 to 255; if the claim or an invariant needs a truth value, add "
+    "`{variable} == 0 || {variable} == 1` to the invariant"
+)
+_COMPARED_RE = re.compile(
+    r"Check that (?:array_replace|havoc_object)\(\((?:const )?void \*\)(?:\(char \*\)&?)?(?P<entry>.+?)(?:, \.\.\.)?\) is allowed by the assigns clause"
+)
+_ASSIGNABLE_RE = re.compile(r"Check that (?P<variable>[A-Za-z_]\w*) is assignable")
+_VARIANT_RE = re.compile(r"Check variant decreases after step for loop \S+")
+ALLOCATION_CHECKS = ("Check that ptr is freeable", "dynamic allocation is allowed")
+NEEDS_A_TRUTH_VALUE = frozenset({Reason.PROPERTY_UNPROVED, Reason.INDUCTIVE_STEP_FAILED})
+
+
+@dataclass(frozen=True)
+class _Remedies:
+    build: InductiveBuild
+
+    def _function(self, name: str | None) -> dict | None:
+        written = self.build.names.as_written(name or "")
+        return next((unit.functions[written] for unit in self.build.trees if written in unit.functions), None)
+
+    def _is_declared_in_a_loop(self, function: str | None, variable: str) -> bool:
+        node = self._function(function)
+        loops = [] if node is None else [loop for loop in nodes(node) if loop[KIND_KEY] in LOOPS]
+        inside = (part for loop in loops for body in inner(loop)[-1:] for part in nodes(body))
+        return any(part[KIND_KEY] == VAR_DECL and part.get(NAME_KEY) == variable for part in inside)
+
+    def _runs_itself(self, function: str) -> bool:
+        node, written = self._function(function), self.build.names.as_written(function)
+        return node is not None and written in functions_loops_run([node], self.build.trees)
+
+    def of(self, finding: Finding) -> str | None:
+        failure = finding.failure
+        if failure is None:
+            return None
+        function = failure.location.function if failure.location else None
+        if failure.description.startswith(ALLOCATION_CHECKS):
+            return NO_ALLOCATION
+        compared = _COMPARED_RE.fullmatch(failure.description)
+        if compared is not None:
+            return NOT_COVERED.format(entry=_as_written(compared["entry"]), function=function)
+        assigned = _ASSIGNABLE_RE.fullmatch(failure.description)
+        if assigned is not None and self._is_declared_in_a_loop(function, assigned["variable"]):
+            return CHANGED_ON_THE_WAY_OUT.format(variable=assigned["variable"])
+        if _VARIANT_RE.fullmatch(failure.description) and function and self._runs_itself(function):
+            return RUNS_ITSELF.format(function=function)
+        return None
+
+    def _truth_values(self, item: MatchedLoop) -> Iterator[str]:
+        declared = {
+            node.get(NAME_KEY): type_text(node)
+            for unit in self.build.trees
+            if unit.name == item.site.file
+            for node in unit.nodes()
+            if node[KIND_KEY] in (VAR_DECL, PARAMETER_DECL)
+        }
+        clauses = [clause.render() for clause in item.contract.invariant]
+        for entry in item.contract.assigns:
+            if isinstance(entry, Name) and declared.get(entry.identifier) == BOOL and not _is_bounded(entry.identifier, clauses):
+                yield ANY_BYTE.format(place=item.contract.location, variable=entry.identifier)
+
+    def of_the_program(self) -> list[str]:
+        truth_values = [text for item in self.build.contracts for text in self._truth_values(item)]
+        return [*self.build.names.remedies, *truth_values]
+
+
+def _is_bounded(variable: str, clauses: Iterable[str]) -> bool:
+    return any(f"({variable} {test})" in clause for clause in clauses for test in ("== 1", "<= 1", "< 2"))
+
+
+def _as_written(entry: str) -> str:
+    entry = entry.replace(CAST_OF_AN_INDEX, "")
+    return entry[1:-1] if entry.startswith("(*") and entry.endswith(")") else entry
+
+
+def with_remedies(findings: Sequence[Finding], build: InductiveBuild) -> list[Finding]:
+    remedies, told, helped = _Remedies(build), set[str](), []
+    for finding in findings:
+        text = remedies.of(finding)
+        if text is None and finding.reason in NEEDS_A_TRUTH_VALUE:
+            text = "; ".join(remedies.of_the_program())
+        if text and text not in told:
+            told.add(text)
+            helped.append(replace(finding, detail=f"{finding.detail} ({text})"))
+        else:
+            helped.append(finding)
+    return helped
