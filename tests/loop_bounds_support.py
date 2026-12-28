@@ -24,6 +24,7 @@ UNWIND = 40
 
 def search_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(loop_bounds, "FIRST_LOOK_S", 0.0)
+    monkeypatch.setattr(loop_bounds, "GROWTH_BETWEEN_TWO_LOOKS", 0)
     monkeypatch.setattr(loop_bounds, "FREE_SEARCH_S", LONG_ENOUGH_S)
 
 

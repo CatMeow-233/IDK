@@ -32,7 +32,7 @@ __all__ = [
     "place_of_the_failure",
 ]
 
-FIRST_LOOK_S = 2.5
+FIRST_LOOK_S, GROWTH_BETWEEN_TWO_LOOKS = 2.5, 2
 FREE_SEARCH_S = 2.0
 SHARE_OF_THE_RUN = 0.2
 FIRST_ROUND_S = 0.3
@@ -296,7 +296,7 @@ class _Look:
         if search.end is not None or cpu.sampled_s < self.next_look_s:
             return False
         if not search.tried and not search.start(met_loops(text.decode("utf-8", "replace") for text in UNWINDING_MESSAGE_RE.findall(output))):
-            self.next_look_s = 2 * cpu.sampled_s
+            self.next_look_s = GROWTH_BETWEEN_TWO_LOOKS * cpu.sampled_s
             return False
         while search.end is None and search.next_round_s <= (left_s := FREE_SEARCH_S + SHARE_OF_THE_RUN * cpu.sampled_s - self.used_s):
             self.used_s += search.one_round(lambda command: self.run(command, cpu), left_s)
