@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, replace
 from enum import Enum
 
 from leanc.lang.c_expr_lexer import (
@@ -44,6 +44,7 @@ __all__ = [
     "names_in",
     "parse_clause",
     "used_pointers",
+    "with_names",
 ]
 
 LOOP_ENTRY = "__CPROVER_loop_entry"
@@ -286,6 +287,12 @@ def used_pointers(node: Clause) -> Iterator[Expression]:
         yield node.base
     elif isinstance(node, Unary) and node.operator is UnaryOperator.DEREFERENCE:
         yield node.operand
+
+
+def with_names(node: Clause, names: Mapping[str, str]) -> Clause:
+    if isinstance(node, Name):
+        return Name(names.get(node.identifier, node.identifier))
+    return replace(node, **{key: with_names(part, names) for key, part in vars(node).items() if isinstance(part, Expression)})
 
 
 def names_in(node: Clause) -> frozenset[str]:

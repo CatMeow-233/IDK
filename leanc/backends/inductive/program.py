@@ -32,6 +32,11 @@ REDEFINITION_RULE = (
     "define, and goto-cc keeps one definition per name without a message, so the checked program is not the one "
     f"the files spell ({RENAME_REMEDY})"
 )
+BIT_FIELD_ERROR = "cannot take address of a bit field"
+BIT_FIELD_ENTRY = (
+    ". An assigns clause names a bit-field: CBMC forgets and compares whole bytes, so the field could keep its old value and another field of "
+    "the same byte could change unseen; name the struct instead (*c for c->flag), and say in the invariant what its other members keep"
+)
 
 
 class BuildMode(str, Enum):
@@ -124,7 +129,7 @@ def compile_editable(
         return problem
     summary = _compile_failure(run, "the editable sources with the inserted loop clauses")
     if contracted:
-        return contract_rejected(summary)
+        return contract_rejected(f"{summary}{BIT_FIELD_ENTRY if BIT_FIELD_ERROR in summary else ''}")
     return tool_error(summary)
 
 

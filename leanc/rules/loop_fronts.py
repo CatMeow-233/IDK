@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Collection, Sequence
+
+from leanc.lang.c_expr import AssignsTarget, Member, ObjectUpto, ObjectWhole
+from leanc.rules.loop_sites import MatchedLoop
+from leanc.rules.unit_view import UnitView
+
+__all__ = [
+    "BEHIND_A_LOOP", "IN_FRONT_OF_A_LOOP", "clause_end", "in_front_of_a_contracted_loop", "is_run_by_another_loop", "statement_end",
+    "tests_for_bit_fields", "while_of_a_do_loop",
+]
+
+FRONT, ANY = "lean_c_front", "lean_c_any"
+IN_FRONT_OF_A_LOOP, BEHIND_A_LOOP = f"{{ int {FRONT}; ", " }"
+ON_A_PATH_OF_ITS_OWN, END_OF_THE_PATH = f"if ({FRONT}) {{ ", "__CPROVER_assume(0); } "
+PLACE = f"{{{{ __typeof__({{place}}) {ANY}; if (&({{place}})) __CPROVER_array_replace((char *)&({{place}}), (char *)&{ANY}); }}}} "
+RANGE = f"{{{{ char {ANY}[{{size}}]; if (({{pointer}}) && ({{size}})) __CPROVER_array_replace((char *)({{pointer}}), {ANY}); }}}} "
+OBJECT = "if ({pointer}) __CPROVER_havoc_object((void *)({pointer})); "
+HAS_AN_ADDRESS = "(void)sizeof(&({place})); "
+FOR, IF, DO, CLAUSE_END, BLOCK_OPEN = "for", "if", "do", ";", "{"
+WITH_A_HEADER = frozenset({FOR, IF, "while", "switch"})
+DIRECTIVE = "#"
+_TOKEN_RE = re.compile(r"[\w$]+|\S")
+_LABEL_RE = re.compile(r"(?:case\b[^:;{}]*|[\w$]+)\s*:")
+_ELSE_RE = re.compile(r"\s*else(?![\w$])")
+_LOOP_WHILE_RE = re.compile(r"\s*(while)(?![\w$])")
+
+
+def clause_end(view: UnitView, position: int, closing: int) -> int | None:
+    while position < closing:
+        if view.code[position] == CLAUSE_END:
+            return position
+        position = view.pairs.get(position, position) + 1
+    return None
+
+
+def _behind_the_clause(view: UnitView, position: int) -> int | None:
+    end = clause_end(view, position, len(view.code))
+    return None if end is None else end + 1
+
+
+def _behind_the_header(view: UnitView, word: re.Match[str]) -> int | None:
+    closing = view.call_close(word.end())
+    end = None if closing is None else statement_end(view, closing + 1)
+    otherwise = _ELSE_RE.match(view.code, end) if end is not None and word.group() == IF else None
+    return end if otherwise is None else statement_end(view, otherwise.end())
+
+
+def while_of_a_do_loop(view: UnitView, behind_the_do: int) -> int | None:
+    body = statement_end(view, behind_the_do)
+    keyword = None if body is None else _LOOP_WHILE_RE.match(view.code, body)
+    return None if keyword is None else keyword.start(1)
+
+
+def statement_end(view: UnitView, position: int) -> int | None:
+    word = _TOKEN_RE.search(view.code, position)
+    if word is None:
+        return None
+    if word.group() == BLOCK_OPEN:
+        closing = view.pairs.get(word.start())
+        return None if closing is None else closing + 1
+    if word.group() in WITH_A_HEADER:
+        return _behind_the_header(view, word)
+    if word.group() == DO:
+        condition = while_of_a_do_loop(view, word.end())
+        return None if condition is None else _behind_the_clause(view, condition)
+    label = _LABEL_RE.match(view.code, word.start())
+    return _behind_the_clause(view, word.start()) if label is None else statement_end(view, label.end())
+
+
+def _compared(entry: AssignsTarget) -> str:
+    if isinstance(entry, ObjectWhole):
+        return OBJECT.format(pointer=entry.pointer.render())
+    if isinstance(entry, ObjectUpto):
+        return RANGE.format(pointer=entry.pointer.render(), size=entry.size.render())
+    return PLACE.format(place=entry.render())
+
+
+def _start_of_a_for_loop(view: UnitView, item: MatchedLoop) -> str:
+    site = item.site
+    opening = view.call_open(site.start + len(site.keyword))
+    end = None if opening is None else clause_end(view, opening + 1, site.header_close)
+    if site.keyword != FOR or opening is None or end is None:
+        return ""
+    lines = view.source.text[opening + 1 : end + 1].splitlines()
+    return " ".join(line for line in lines if not line.lstrip().startswith(DIRECTIVE)) + " "
+
+
+def in_front_of_a_contracted_loop(view: UnitView, item: MatchedLoop) -> str:
+    entries = "".join(map(_compared, item.contract.assigns))
+    return f"{ON_A_PATH_OF_ITS_OWN}{_start_of_a_for_loop(view, item)}{entries}{END_OF_THE_PATH}"
+
+
+def tests_for_bit_fields(item: MatchedLoop) -> str:
+    return "".join(HAS_AN_ADDRESS.format(place=entry.render()) for entry in item.contract.assigns if isinstance(entry, Member))
+
+
+def is_run_by_another_loop(view: UnitView, item: MatchedLoop, loops: Sequence[MatchedLoop], run_by_loops: Collection[str]) -> bool:
+    body = view.body_of(item.site.start)
+    functions = [site.name for site in view.sites if body is not None and site.body_open == body.open]
+    return any(other.site.is_around(item.site) for other in loops) or not functions or functions[0] in run_by_loops

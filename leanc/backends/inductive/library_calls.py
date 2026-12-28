@@ -20,7 +20,7 @@ LIST_FUNCTIONS = ("--list-goto-functions", "--json-ui")
 FUNCTIONS_KEY = "functions"
 
 
-def refused_call_problem(steps: ToolSteps, units: Sequence[Path]) -> BuildProblem | None:
+def refused_call_problem(steps: ToolSteps, units: Sequence[Path], inserted: Collection[str] = ()) -> BuildProblem | None:
     cbmc = steps.ctx.tools.cbmc
     if not cbmc:
         raise ValueError("cbmc is not available (ctx.tools.cbmc is None)")
@@ -31,7 +31,7 @@ def refused_call_problem(steps: ToolSteps, units: Sequence[Path]) -> BuildProble
     table = parse_symbol_table(run.proc.stdout)
     if isinstance(table, str):
         return tool_error(f"inductive step '{LIBRARY_CALLS_LABEL}': {table}")
-    refused = refused_calls(table, called_library_functions([table])[0], under_dfcc=True)
+    refused = refused_calls(table, called_library_functions([table])[0].difference(inserted), under_dfcc=True)
     if not refused:
         return None
     problem = inconclusive(
