@@ -43,11 +43,11 @@ def results_of_the_build(directory: Path, types: str, shapes: Mapping[str, str],
     return found
 
 
-def converted(directory: Path, text: str, pointers: PointerChecks = PointerChecks.NONE) -> str:
+def converted(directory: Path, text: str, pointers: PointerChecks = PointerChecks.NONE, own_models: Collection[str] = ()) -> str:
     read = checked_text(directory / "project", HEAD + text, ())
     checked = read.with_pointer_checks(pointers)
     assert checked is not None
-    return whole_program(checked) + (known_object_model(pointers, read.tells.literals) if pointers.are_made else "")
+    return whole_program(checked, own_models) + (known_object_model(pointers, read.tells.literals) if pointers.are_made else "")
 
 
 def failed_checks(directory: Path, text: str, *options: str) -> set[tuple[str, str]]:

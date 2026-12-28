@@ -12,6 +12,13 @@ from leanc.backends.cbmc.listed_blocks import OTHER_SIZE_CHECK
 from leanc.backends.cbmc.program_inputs import LIBRARY_UNIT
 from leanc.foundation.run_ahead import Command
 from leanc.foundation.runner import ProcResult
+from leanc.rules.called_pointers import CALLED_POINTER
+from leanc.rules.inserted_checks import COMMENT_END, COMMENT_START
+from leanc.rules.library_models import EXACT_QUOTIENTS
+from leanc.rules.parameter_copies import GIVEN_PREFIX
+from leanc.rules.pointer_differences import LOW
+from leanc.rules.skipped_variables import OWN_PREFIX
+from leanc.rules.union_arrays import MARK_OF_AN_ADDED_RECORD
 from leanc.toolchain.context import BackendContext
 
 ALREADY_OVER = 0.001
@@ -24,6 +31,28 @@ struct totals { unsigned long sum; unsigned count, last; };
 struct summary { unsigned count, last; };
 struct entry { char name[4]; unsigned used; };
 struct view { char *name; };
+struct marked { union { unsigned char bytes[4]; unsigned word; } as; char first[4], last[4]; };
+typedef unsigned (*w_step)(unsigned);
+extern const w_step w_steps[];
+static unsigned w_same(unsigned n) { return n; }
+static unsigned w_depth(unsigned n, float part)
+{
+    unsigned depth = 1;
+    if (n == 0) goto end;
+    float share = part / 3.0f;
+    depth = w_depth(n - 1, part) - w_depth(0, share);
+    depth += share * 3.0f;
+end:
+    return depth;
+}
+static unsigned w_copied(struct marked mark, short more)
+{
+    char *at = mark.first, *end = mark.first + 2;
+    more++;
+    mark.as.bytes[0]--;
+    strcpy(mark.last, "b");
+    return (unsigned)(at - end + more) + mark.as.word;
+}
 unsigned w_tally(const unsigned char *table, size_t count)
 {
     union { struct entry *p; unsigned long bits; } from, to;
@@ -38,13 +67,17 @@ unsigned w_tally(const unsigned char *table, size_t count)
     to.bits = from.bits;
     struct view view = {to.p[totals.sum >> 32].name};
     strcat(view.name, count > 2 ? "LONGEST" : "a");
-    unsigned total = from.p->used;
+    unsigned total = w_steps[count & 1u](from.p->used);
     free(from.p);
-    return total;
+    return total + w_copied((struct marked){{{1}}, "a", ""}, 1) + w_depth(1, 2.0f) - 2u;
 }
+const w_step w_steps[] = {w_same, w_same};
 """
 EVERY_PART_HARNESS = HARNESS.replace("total <= 4u * 255u", "total == 7")
 BOUNDS_RE = re.compile(r"--unwind \d+(?: --unwindset \S+)?")
+MARKS_OF_THE_REPAIRS = (
+    CALLED_POINTER, GIVEN_PREFIX, OWN_PREFIX, MARK_OF_AN_ADDED_RECORD, LOW, " += 1)", *EXACT_QUOTIENTS[:1], "w_steps[2]", f"depth {COMMENT_START}+{COMMENT_END}=",
+)
 MARKS_OF_A_STEP = {
     "bounds": "--no-assertions",
     "bytes": SHOW_BYTE_OPERATIONS,
@@ -79,6 +112,11 @@ def step_of(argv: Sequence[str]) -> str | None:
     if found is None:
         found = "sizes" if JSON_OUTPUT not in argv else "sliced" if SLICE_FORMULA in argv else "vacuity"
     return found
+
+
+def marks_missing_in(argv: Sequence[str]) -> set[str]:
+    text = "".join(Path(unit).read_text(encoding="utf-8") for unit in argv if unit.endswith(".i"))
+    return {mark for mark in MARKS_OF_THE_REPAIRS if mark not in text}
 
 
 Change = Callable[[str, ProcResult], ProcResult]

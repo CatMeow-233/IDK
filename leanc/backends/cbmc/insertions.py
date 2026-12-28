@@ -157,7 +157,7 @@ class Insertions:
     def layers(self, program: WholeProgram, *, with_optional_checks: bool = True) -> tuple[Layer, ...]:
         return (
             Layer("the union around a member, or the braces around a value", tuple(self.unions.beside(program.union_owners))),
-            Layer("the variable for a pointer that is called, or for a value that a recursive call passes", self.held),
+            Layer("the variable of a pointer that is called or of a value that a recursive call passes", self.held),
             Layer("a check that the spec asks for", self.optional if with_optional_checks else ()),
             Layer("a checked or corrected operation", self.mandatory),
             Layer("a written conversion", self.rewrite.operands),

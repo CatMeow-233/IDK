@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from call_shapes_support import HEAD, compared_for_any_argument, converted, failed_checks, named, one_of, results_of_the_build
+from check_agreement_support import checked_text, whole_program, with_order_checks
+from enum_operand_support import SOURCE
+
+from leanc.backends.cbmc.insertions import PointerChecks
+from leanc.backends.cbmc.library_models import hidden_place_model, known_object_model
+from leanc.rules.inserted_checks import NO_TRUTH_VALUE, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, WRITES_TO_A_LITERAL
+from leanc.rules.pointer_stores import LostStore
+
+pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+
+ARGUMENTS, COPIES_OF_A_TEXT, PARTS = range(4), ("strcpy", "strcat"), 7
+NULL_CALL, DEAD_OBJECT = "dereference failure: pointer NULL", "dereference failure: dead object"
+EVERY_TEXT = pytest.mark.parametrize("kind", [PointerChecks.NONE.name, PointerChecks.COPIED_POINTERS.name, "exact stores and copied pointers"])
+FUNCTION_RE = re.compile(r"\b(f_\w+)\(")
+TYPES = """typedef unsigned long size_t;
+char *strcpy(char *, const char *); char *strcat(char *, const char *); size_t strlen(const char *);
+void *malloc(size_t); void *calloc(size_t, size_t); void free(void *);
+typedef int (*step)(int);
+union cell { unsigned char bytes[4]; unsigned word; };
+struct bits { unsigned low : 4, high : 4; signed char small; };
+struct message { int kind; union { int parts[2]; char text[8]; long whole; struct bits bits; } as; };
+struct names { char first[4], last[4]; };
+extern const union cell cells[];
+extern const struct message messages[];
+extern const step steps[];
+extern const float shares[];
+static int one(int x) { return x + 1; }
+static int two(int x) { return x * 2; }
+static union cell cell_of(unsigned word) { union cell made = {.word = word}; return made; }
+"""
+COMPLETED = """const union cell cells[] = {{{1, 2, 3, 4}}, {.word = 0x01020304u}, {{9}}, {.bytes = {7, 7}}};
+const struct message messages[] = {{1, {{5, 6}}}, {2, {.text = "abc"}}, {3, {.bits = {3, 4, -5}}}, {4, {.whole = 1L << 33}}};
+const step steps[] = {one, two, one, two};
+const float shares[] = {1.0f / 3.0f, 2.0f / 3.0f, 5.0f, 7.0f / 9.0f};
+"""
+SHAPES = {
+    "table_in_a_union": (
+        "static const union { step by[2]; long raw[2]; } F_t = {{one, two}};\n"
+        "int F(int n) { return F_t.by[n & 1](n) + F_t.by[1](5); }"
+    ),
+    "table_in_a_struct_in_a_union": (
+        "static const struct { int k; union { step call; char text[8]; } as; } F_t[2] = {{1, {two}}, {2, {.text = \"xy\"}}};\n"
+        "int F(int n) { return n & 1 ? F_t[1].as.text[n >> 1] : F_t[0].as.call(n); }"
+    ),
+    "table_completed_later": "int F(int n) { return steps[n](n) * 100 + cells[n].bytes[1] * 10 + messages[n].kind; }",
+    "union_completed_later": (
+        "int F(int n) { union cell c = cells[n]; c.bytes[n & 1] ^= 5; return (int)c.word + (cells[n].bytes[3] - cells[0].bytes[n]); }"
+    ),
+    "message_completed_later": (
+        "int F(int n) { struct message m = messages[n]; m.as.parts[1] += 1; "
+        "return (int)(m.as.whole >> 32) * 10 + m.as.text[1] + messages[2].as.bits.high; }"
+    ),
+    "difference_of_two_calls": (
+        "static const char *F_skip(const char *s, int n) { return n ? F_skip(s + 1, n - 1) : s; }\n"
+        "int F(int n) { const char *t = \"abcdef\"; return (int)(F_skip(t, n) - F_skip(t, 3)) * 10 + (int)(F_skip(t, 3) - t); }"
+    ),
+    "difference_in_an_arm": (
+        "static int F_d(const int *p, const int *q, int n) { return n ? (int)(p - q) * 3 + F_d(p + 1, q, n - 1) + F_d(p, q + 1, 0) : "
+        "(int)(q - p); }\n"
+        "int F(int n) { int t[8] = {0}; return F_d(t + 1, t + 3, n); }"
+    ),
+    "quotient_in_an_arm": (
+        "static float F_q(int n) { return n ? F_q(n - 1) / 3.0f + F_q(0) : shares[0]; }\n"
+        "int F(int n) { return (int)(F_q(n) * 1000.0f); }"
+    ),
+    "quotient_of_two_calls": (
+        "static float F_q(int n) { return n < 1 ? 1.0f : F_q(n - 1) + 2.0f; }\n"
+        "int F(int n) { float f = 7.0f; f /= F_q(n) / F_q(1); return (int)(f * 1000.0f); }"
+    ),
+    "steps_beside_a_call": (
+        "static int F_s(signed char c, int n) { int r = n ? (c++, F_s(c, n - 1)) : 0; r += n > 1 ? F_s(c--, 0) : c; return r * 3 + c; }\n"
+        "int F(int n) { return F_s(126, n); }"
+    ),
+    "a_copied_message": (
+        "static int F_c(struct message m, float by) { int *kept = m.as.parts; m.as.bits.low = (unsigned)(by / 3.0f); m.as.bits.small++; "
+        "kept[1] += by; return kept[1] * 100 + m.as.bits.low; }\n"
+        "int F(int n) { struct message m = {1, {{0, n}}}; return F_c(m, (float)n * 3.0f) + m.as.parts[1]; }"
+    ),
+    "a_copied_message_of_a_held_call": (
+        "static int F_c(struct message m, int n) { struct message *at = &m; at->as.text[n]++; int r = n ? F_c(m, n - 1) : 0; "
+        "return m.as.text[n] + r + at->kind * m.kind; }\n"
+        "static int (*const F_t[1])(struct message, int) = {F_c};\n"
+        "int F(int n) { return F_t[n >> 2](messages[1], n); }"
+    ),
+    "a_moved_union": (
+        "static int F_m(int n) { int r = 0; if (n == 0) goto end; union cell c = {{(unsigned char)n, 2}}; r = F_m(n - 1); r += F_m(0); "
+        "c.bytes[1] += (float)(r & 63) / 4.0f; r += c.word & 255; end: return r + 1; }\n"
+        "int F(int n) { return F_m(n); }"
+    ),
+    "a_moved_message_and_pointer": (
+        "static int F_m(int n) { int r = 1; switch (n) { case 0: break; case 1: r = 2; default:; struct message m = {n, {{n, 7}}}, *at = &m; "
+        "int *p = at->as.parts + 1, *q = &m.as.parts[0];\n"
+        "r += F_m(n - 1); r += F_m(0); at->as.parts[n & 1]--; r += (int)(q - p) * m.as.parts[0] + at->kind; } return r; }\n"
+        "int F(int n) { return F_m(n); }"
+    ),
+    "a_moved_quotient": (
+        "static int F_m(int n, float by) { int r = 0; if (n < 1) goto end; float share = 1.0f / 3.0f, less = by / 3.0f; signed char s = 127; "
+        "r = F_m(n - 1, by) + F_m(0, share); s++;\n"
+        "r += less * 30.0f; r += (int)(share * 9.0f) + s; end: return r; }\n"
+        "int F(int n) { return F_m(n, 2.0f); }"
+    ),
+    "a_moved_table_of_messages": (
+        "static int F_m(int n) { int r = 0; if (n < 1) goto end; struct message list[2] = {messages[n], {1, {{2, 3}}}}; "
+        "__typeof__(cells[0]) own = cells[n]; r = F_m(n - 1); r += F_m(0);\n"
+        "list[1].as.parts[n & 1] += r; r += list[1].as.parts[0] * 10 + list[1].as.parts[1] + list[0].as.text[0] + own.bytes[0]; end: return r; "
+        "}\n"
+        "int F(int n) { return F_m(n); }"
+    ),
+    "a_text_moved_in_a_moved_struct": (
+        "static int F_m(int n) { int r = 0; if (!n) goto end; struct names p = {\"ab\", \"\"}; p.first[0] += (char)n; r = F_m(n - 1) + F_m(0); "
+        "strcpy(p.last, p.first); r += p.last[0] + (int)strlen(p.last);\n"
+        "end: return r; }\n"
+        "int F(int n) { return F_m(n); }"
+    ),
+    "a_text_in_a_union": (
+        "int F(int n) { union { struct names pair; char both[8]; long id; } u = {{\"a\", \"b\"}}; u.pair.first[0] += (char)n; "
+        "strcpy(u.pair.last, u.pair.first); strcat(u.pair.last, \"z\");\n"
+        "return u.both[4] * 100 + u.both[5] + (int)(u.id >> 32 & 255); }"
+    ),
+    "a_loop_whose_condition_calls": (
+        "static const char *F_n(const char *s, int n) { const char *at = s; do at++; while (n > 1 && at - s < 1 + (F_n(at, 0) - at)); "
+        "return at; }\n"
+        "int F(int n) { const char *t = \"abcdefgh\"; return (int)(t - F_n(t, n)); }"
+    ),
+    "a_loop_whose_step_calls": (
+        "static int F_n(int n) { int r = 1; for (signed char i = 0; i < n; r += F_n(0), i++) r += (float)i * 0.5f; return r; }\n"
+        "int F(int n) { return F_n(n); }"
+    ),
+    "an_update_by_a_call": (
+        "static int F_n(int n) { struct bits b = {1, 2, 3}; if (n) { float part = (float)F_n(n - 1); b.high = 1; b.low += part / 4.0f; "
+        "b.small *= 1.5f; b.small += F_n(0) / 2.0f; } return b.low + b.high * 4 + b.small; }\n"
+        "int F(int n) { return F_n(n); }"
+    ),
+    "a_literal_of_a_union": (
+        "static int F_n(union cell c, int n) { c.bytes[0]++; "
+        "return n ? F_n((union cell){.word = c.word * 2}, n - 1) + F_n(cell_of(1), 0) : (int)c.word; }\n"
+        "int F(int n) { return F_n((union cell){{(unsigned char)n, 1}}, n); }"
+    ),
+    "a_static_union": (
+        "static const int F_two = 2; static union { int parts[2]; float level; } F_u = {{F_two, 1}}; static const float F_less = 5.0f / 9.0f;\n"
+        "int F(int n) { F_u.parts[n & 1] = n; F_u.parts[0] += F_less * 9.0f; return F_u.parts[0] * 10 + F_u.parts[1]; }"
+    ),
+    "cells_of_a_variable_length": (
+        "int F(int n) { const int room = n + 1; union cell list[room]; struct message notes[room]; for (int i = 0; i < room; "
+        "i++) { list[i] = cells[i]; notes[i] = messages[i]; }\n"
+        "list[n].bytes[n & 1] ^= 1; notes[n].as.parts[0]++; const union cell *end = list + n; "
+        "return (int)(list - end) * 1000 + list[n].bytes[0] + notes[n].as.text[0]; }"
+    ),
+    "a_tree_of_messages": (
+        "struct F_tree { union { long number; struct F_tree *kids[2]; char name[16]; } as; signed char kind; };\n"
+        "static int F_sum(const struct F_tree *t) { switch (t->kind) { case 0: return (int)t->as.number; "
+        "case 1: return F_sum(t->as.kids[0]) + F_sum(t->as.kids[1]); } return t->as.name[1]; }\n"
+        "int F(int n) { struct F_tree a = {{n}, 0}, b = {{.name = \"xyz\"}, 1}, c = {{.kids = {&a, &b}}, 0}; b.kind++; c.kind++; return F_sum(&c); }"
+    ),
+    "a_callback_of_a_tree": (
+        "struct F_node { struct F_node *next; union { int (*use)(struct F_node *, int); long id; } as; };\n"
+        "static int F_all(struct F_node *at, int n) { int r = at ? at->as.use(at, n) : n; return at ? r + F_all(at->next, n) : r; }\n"
+        "static int F_add(struct F_node *at, int n) { return n + (at->next ? F_all(0, 1) : 1); }\n"
+        "int F(int n) { struct F_node last = {0, {F_add}}, first = {&last, {F_add}}; return F_all(&first, n); }"
+    ),
+    "typeof_table_missing": (
+        "static __typeof__(steps[0]) F_t[2] = {two, two};\n"
+        "int F(int n) { return F_t[n & 1](n); }"
+    ),
+    "typeof_difference": (
+        "int F(int n) { int x[4] = {0}; __typeof__(*(x + 0)) list[4] = {n, 1, 2, 3}; __typeof__(&list[0]) a = list + n; "
+        "return (int)(&list[0] - a) * 10 + (int)(a - &list[3]); }"
+    ),
+    "typeof_union_moved": (
+        "static int F_m(int n) { int r = 0; if (n < 1) goto end; __typeof__(cell_of(1)) c = {{(unsigned char)n}}; "
+        "__typeof__(c.word) w = c.word; r = F_m(n - 1) + F_m(0); w += 1.5f; c.bytes[1]++; r += w + c.word; end: return r; }\n"
+        "int F(int n) { return F_m(n); }"
+    ),
+    "typeof_steps": (
+        "int F(int n) { signed char base = 127; __typeof__(base) list[2] = {base, 1}; list[0]++; list[1] += (float)n * 0.5f; "
+        "int old = list[n & 1]--; return old * 1000 + list[0] * 10 + list[1]; }"
+    ),
+    "arm_of_a_union": (
+        "static union cell F_c(int n) { return n ? F_c(n - 1) : cell_of(5); }\n"
+        "int F(int n) { union cell c = n > 1 ? F_c(n - 1) : cells[n]; union cell d = {.word = (n ? F_c(0) : c).word}; c.bytes[0] ^= 3; "
+        "return (int)(c.word & 0xffff) + d.bytes[0]; }"
+    ),
+    "moved_union_from_an_arm": (
+        "static union cell F_c(int n) { union cell r = cells[0]; if (n == 0) goto end; union cell c = n & 1 ? F_c(n - 1) : cell_of(n); "
+        "r = F_c(0); r.bytes[n & 3] += c.bytes[0]; end: return r; }\n"
+        "int F(int n) { return (int)F_c(n).word; }"
+    ),
+    "step_divides": (
+        "static float F_q(int n) { float f = 9.0f; for (int i = 0; i < n; f /= F_q(0) / 3.0f, i++) f += 0.5f; return f; }\n"
+        "int F(int n) { return (int)(F_q(n) * 100.0f); }"
+    ),
+    "condition_divides": (
+        "static float F_q(int n) { float f = 81.0f; do f -= 1.0f; while (n > 0 && (f /= 3.0f) > F_q(0) / 40.0f); return f; }\n"
+        "int F(int n) { return (int)(F_q(n) * 100.0f); }"
+    ),
+    "order_of_places": (
+        "static int F_u(int *at) { *at += 1; return 1; }\n"
+        "int F(int n) { int row[6] = {1, 2, 3, 4, 5, 6}, *p = row + n, *q = row + 1; row[(q - p) + 2] += n; int r = F_u(&row[(q - p) + 3]); "
+        "return r + row[0] + row[1] * 2 + row[2] * 3 + row[3] * 4; }"
+    ),
+    "order_checked": (
+        "static void F_s(int *a, int *b, int n) { a[b - a] = a[n] + b[0]; b[a - b] = 7; }\n"
+        "int F(int n) { int row[6] = {1, 2, 3, 4, 5, 6}; F_s(row, row + n, 1); F_s(row + n, row, 0); return row[0] * 100 + row[n]; }"
+    ),
+    "swap_in_place": (
+        "int F(int n) { int row[4] = {1, 2, 3, 4}, *p = row + n, *q = row; int i = 0; row[i++] = p - q > 1 ? row[q - p + 3] : (int)(q - p); "
+        "return row[0] * 10 + i; }"
+    ),
+    "nested_quotients": (
+        "int F(int n) { float a = 1.0f, b = 3.0f, c = (float)n + 1.0f; a /= b / c; struct bits x = {.low = a * 3.0f, .small = c / b * 9.0f}; "
+        "x.small -= a / c * 3.0f; return x.low * 100 + x.small; }"
+    ),
+    "named_text_in_a_message": (
+        "static int F_m(struct message m, int n) { char *at = m.as.text; at += n; if (n == 2) goto end; char *end = m.as.text + 4; "
+        "strcpy(at, end - at > 3 ? \"ab\" : \"c\"); at = end; end: return m.as.text[n] + (int)(m.as.text - at); }\n"
+        "int F(int n) { return F_m(messages[1], n); }"
+    ),
+    "union_of_struct_with_bits": (
+        "int F(int n) { union { struct bits b; unsigned char raw[2]; } u = {{(unsigned)n, 2, 3}}; u.b.low += u.raw[0] / 16 + 1.5f; u.b.small--; "
+        "u.raw[0] ^= 1; u.b.high++; return u.b.low * 100 + u.b.high * 10 + u.b.small; }"
+    ),
+    "heap_of_messages": (
+        "static int F_t(struct message *m, int n) { return n < 0 ? 0 : (int)m[n].as.whole + F_t(m, n - 1) + F_t(m, -1); }\n"
+        "int F(int n) { struct message *m = calloc(4, sizeof *m); if (!m) return n * n; for (int i = 0; i < 4; i++) m[i].as.parts[0] = i * 2; "
+        "int r = F_t(m, n) - n; free(m); return r; }"
+    ),
+}
+WRONG = {
+    "typeof_table_missing": (
+        "static __typeof__(steps[0]) F_t[2] = {two, 0};\n"
+        "int F(int n) { return F_t[n & 1](n); }",
+        NULL_CALL,
+    ),
+    "typeof_table_name": (
+        "static __typeof__(int (*const)(int)) F_t[2] = {two, 0};\n"
+        "int F(int n) { return F_t[n & 1](n); }",
+        NULL_CALL,
+    ),
+    "typeof_struct_table": (
+        "struct F_r { int k; __typeof__(steps[0]) call; }; static struct F_r F_t[2] = {{1, two}, {2, 0}};\n"
+        "int F(int n) { return F_t[n & 1].call(n); }",
+        NULL_CALL,
+    ),
+    "typeof_union_table": (
+        "union F_r { char text[8]; __typeof__(steps[0]) call; }; static union F_r F_t[2] = {{.call = two}, {\"\"}};\n"
+        "int F(int n) { return F_t[n & 1].call(n); }",
+        NULL_CALL,
+    ),
+    "late_table_missing": (
+        "extern const step F_t[]; static int F_c(int n) { return F_t[n](n); }\n"
+        "int F(int n) { return F_c(n); } const step F_t[] = {one, two, one, 0};",
+        NULL_CALL,
+    ),
+    "union_table_out": (
+        "static const union { step by[2]; long raw[2]; } F_t = {{one, two}};\n"
+        "int F(int n) { return F_t.by[n](n); }",
+        OUTSIDE_THE_ARRAY,
+    ),
+    "copied_union_kept": (
+        "static int *F_p; static int F_c(struct message m) { F_p = &m.as.parts[1]; m.as.bits.small++; return m.kind; }\n"
+        "int F(int n) { int r = F_c(messages[n]); return r + *F_p; }",
+        DEAD_OBJECT,
+    ),
+    "union_kept_by_a_recursion": (
+        "static struct bits *F_c(struct message m, int n) { struct bits *b = n ? F_c(m, n - 1) : &m.as.bits; b->small++; return b; }\n"
+        "int F(int n) { return F_c(messages[2], n)->low; }",
+        DEAD_OBJECT,
+    ),
+    "difference_of_unions": (
+        "int F(int n) { union cell a[4] = {{{0}}}, b[4] = {{{0}}}; const union cell *p = a + n, *q = n > 2 ? b : a; return (int)(q - p); }",
+        "same object violation",
+    ),
+    "moved_union_byte": (
+        "static int F_m(int n) { int r = 0; if (n < 1) goto end; union cell c = {{1, 2}}; r = F_m(n - 1) + F_m(0); c.bytes[n + 1]++; "
+        "r += c.word & 255; end: return r; }\n"
+        "int F(int n) { return F_m(n); }",
+        OUTSIDE_THE_ARRAY,
+    ),
+    "variable_cells": (
+        "int F(int n) { const long room = n + 1; union cell list[room]; for (int i = 0; i < room; i++) list[i].word = i; "
+        "return list[(n & 2) + 1].bytes[0]; }",
+        "array 'list' upper bound",
+    ),
+    "text_across_members": (
+        "static int F_m(int n) { int r = 0; if (!n) goto end; struct names p = {\"ab\", \"xyz\"}; r = F_m(n - 1) + F_m(0); "
+        "strcpy(p.first + n, p.last); r += p.last[0]; end: return r; }\n"
+        "int F(int n) { return F_m(n); }",
+        OUTSIDE_THE_NAMED_ARRAY,
+    ),
+    "text_across_a_union": (
+        "int F(int n) { struct { union { char text[4]; int id; } as; char next[4]; } s = {{\"abc\"}, \"\"}; strcpy(s.as.text + n, \"xy\"); "
+        "return s.next[0]; }",
+        OUTSIDE_THE_NAMED_ARRAY,
+    ),
+    "too_large_for_a_bit_field": (
+        "int F(int n) { union { struct bits b; short s; } u = {{14, 1, 1}}; u.b.low += (float)n * 1.0f; return u.b.low; }", OUT_OF_RANGE,
+    ),
+    "false_claim_of_a_quotient": (
+        "static const float F_q = 5.0f / 9.0f; static union { float level; int bits; } F_u = {5.0f / 9.0f};\n"
+        "int F(int n) { __CPROVER_assert(F_u.level != F_q || n != 2, \"claimed\"); return n; }",
+        "claimed",
+    ),
+    "late_table_through_a_difference": (
+        "int F(int n) { const union cell *p = cells + n, *end = &cells[4]; return p[end - p - (n < 3)].bytes[0]; }",
+        "dereference failure: pointer outside object bounds",
+    ),
+    "narrow_step_in_an_index": (
+        "int F(int n) { union { signed char at[2]; short both; } u = {{127, 0}}; int row[3] = {1, 2, 3}; u.at[0]++; u.at[1] += n; "
+        "return row[u.at[1]++] + (u.at[0] < 0); }",
+        "array 'row' upper bound",
+    ),
+    "freed_tree_of_unions": (
+        "struct F_t { union { struct F_t *kid; long id; char name[8]; } as; int kind; }; "
+        "static int F_s(struct F_t *t) { int r = t->kind ? F_s(t->as.kid) + F_s(t->as.kid) : (int)t->as.id; return r; }\n"
+        "int F(int n) { struct F_t *a = calloc(1, sizeof *a), *b = calloc(1, sizeof *b); if (!a || !b) return 0; b->as.kid = a; b->kind = 1; "
+        "a->as.id = n; if (n == 2) free(a); int r = F_s(b); return r; }",
+        "dereference failure: deallocated",
+    ),
+    "step_of_a_loop": (
+        "static int F_n(int n) { int t[3] = {1, 2, 3}, r = 0; for (signed char i = 0; i < n; r += F_n(0) + t[i], i++) r += 1; return r; }\n"
+        "int F(int n) { return F_n(n + 1); }",
+        "array 't' upper bound",
+    ),
+    "string_written_in_a_union": (
+        "static void F_s(char *at) { *at = 'x'; }\n"
+        "int F(int n) { union { char *text; const char *name; char own[8]; } u = {.name = \"abc\"}; char spare[2]; if (n < 3) u.text = spare; "
+        "F_s(u.text); return 0; }",
+        WRITES_TO_A_LITERAL,
+    ),
+    "a_truth_value_in_a_union": (
+        "int F(int n) { union { _Bool on; unsigned char raw[2]; } u = {.raw = {1, 0}}; u.raw[0] += (float)n * 0.5f; return u.on ? 1 : 0; }",
+        NO_TRUTH_VALUE,
+    ),
+}
+
+
+def _text(directory: Path, code: str, kind: str) -> str:
+    if kind in PointerChecks.__members__:
+        return converted(directory, code, PointerChecks[kind], COPIES_OF_A_TEXT)
+    read = with_order_checks(checked_text(directory / "project", HEAD + code, ()))
+    functions, lines = set(FUNCTION_RE.findall(code)), range(1, code.count("\n") + 1)
+    exact = read.with_exact_stores({LostStore(SOURCE, line, function) for line in lines for function in functions})
+    checks = PointerChecks.COPIED_POINTERS
+    program = whole_program(exact.with_pointer_checks(checks), COPIES_OF_A_TEXT)
+    return program + hidden_place_model() + known_object_model(checks, read.tells.literals)
+
+
+@EVERY_TEXT
+@pytest.mark.parametrize("part", range(PARTS))
+def test_every_pair_of_repairs_gives_the_value_of_the_build_for_any_argument(tmp_path, kind, part):
+    shapes = {**dict(list(SHAPES.items())[part::PARTS]), "last": f"int F(int n) {{ return n; }}\n{COMPLETED}"}
+    values = results_of_the_build(tmp_path, TYPES, shapes, ARGUMENTS)
+    text = _text(tmp_path, f"{TYPES}{named(shapes)}{compared_for_any_argument(values, 1)}", kind)
+    assert failed_checks(tmp_path, text) == {("main", f"{name} is reached") for name in shapes}
+
+
+@EVERY_TEXT
+def test_an_error_beside_two_repairs_is_reported(tmp_path, kind):
+    shapes = {**{name: code for name, (code, _) in WRONG.items()}, "last": f"int F(int n) {{ return n; }}\n{COMPLETED}"}
+    calls = one_of([f"int n = nondet_int(); if (n >= 0 && n < {len(ARGUMENTS)}) f_{name}(n);" for name in WRONG])
+    failed = failed_checks(tmp_path, _text(tmp_path, f"{TYPES}{named(shapes)}{calls}", kind))
+    reported = {name: {text for function, text in failed if function.startswith(f"f_{name}")} for name in WRONG}
+    assert {name: found for name, found in reported.items() if not any(text.startswith(WRONG[name][1]) for text in found)} == {}

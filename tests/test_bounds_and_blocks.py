@@ -7,10 +7,10 @@ from dataclasses import replace
 
 import pytest
 from loop_bounds_support import search_at_once, search_of, used_bounds
-from verdict_runs_support import ALREADY_OVER, OBJECT_BITS, RIGHT, WRONG, bounds_of, every_part, recorded_steps
+from verdict_runs_support import ALREADY_OVER, OBJECT_BITS, RIGHT, WRONG, bounds_of, every_part, marks_missing_in, recorded_steps
 
 from leanc.backends.cbmc import block_size_search, bounded_runs, known_zeros, run_cbmc
-from leanc.backends.cbmc.argv import JSON_OUTPUT, NO_SELF_LOOPS_TO_ASSUMPTIONS, UNWINDING_ASSERTIONS, VERIFY_MODES
+from leanc.backends.cbmc.argv import JSON_OUTPUT, NO_SELF_LOOPS_TO_ASSUMPTIONS, RETAIN_TRIVIAL_CHECKS, UNWINDING_ASSERTIONS, VERIFY_MODES
 from leanc.backends.cbmc.gate_state import LOOP_BOUNDS_DETAIL, SEARCH_NOTE
 from leanc.backends.cbmc.loop_bounds import SearchEnd
 from leanc.backends.cbmc.lost_stores import names_a_byte_twice
@@ -53,6 +53,7 @@ def test_every_step_carries_the_options_of_every_other_one(tmp_path, monkeypatch
         assert command.limits.drops_indentation or JSON_OUTPUT not in argv or step == "properties", step
         assert (UNWINDING_ASSERTIONS in argv) == (step not in WITHOUT_UNWINDING_ASSERTIONS), step
         assert (NO_SELF_LOOPS_TO_ASSUMPTIONS in argv) == (step != "coverage"), step
+        assert (RETAIN_TRIVIAL_CHECKS in argv) == (step in VERIFY_MODES) and marks_missing_in(argv) == set(), step
     used = used_bounds(result)
     of_the_verdict, of_the_first = used["pointers"], used["stores"]
     assert of_the_verdict and used["vacuity"] == used["sliced"] == of_the_verdict and used["coverage"] == of_the_first

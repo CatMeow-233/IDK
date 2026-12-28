@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -178,12 +178,12 @@ def with_order_checks(read: ReadUnit) -> ReadUnit:
     return read.with_order_checks(order.checks_in(SOURCE))
 
 
-def whole_program(read: ReadUnit) -> str:
+def whole_program(read: ReadUnit, own_models: Collection[str] = ()) -> str:
     assert isinstance(read.text, str), read.text.summary
     added = [literal_test(read.tells.literals)] if read.tells.literals else []
     added += [array_check_model()] if has_array_checks(read.text) else []
-    called = {name for name in (*COMPARISONS, *sorted(APPENDING), COMPARED_BYTES, TEXT_ENDS, *EXACT_QUOTIENTS) if name in read.text}
-    is_seen, needs_models = read.tells.every_text_is_seen, called & {COMPARED_BYTES, TEXT_ENDS, *EXACT_QUOTIENTS}
+    called = {name for name in (*COMPARISONS, *sorted(APPENDING), COMPARED_BYTES, TEXT_ENDS, *EXACT_QUOTIENTS, *own_models) if name in read.text}
+    is_seen, needs_models = read.tells.every_text_is_seen, called & {COMPARED_BYTES, TEXT_ENDS, *EXACT_QUOTIENTS, *own_models}
     models = library_models(called, (), malloc_may_fail=False, objects=lambda: NO_ARRAY, every_text_is_seen=is_seen) if needs_models else None
     return "".join([read.text, *added, models.text if models else ""])
 
