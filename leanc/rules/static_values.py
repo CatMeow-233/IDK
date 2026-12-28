@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from leanc.lang.clang_ast import STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
 from leanc.rules import clang_nodes
-from leanc.rules.array_lengths import length_of
+from leanc.rules.array_lengths import UNKNOWN, length_of
 from leanc.rules.clang_nodes import LOAD, REFERENCE, follows_a_pointer, parts_of_the_object, variables
 from leanc.rules.clang_tree import (
     ATTRIBUTE_SUFFIX, FIELD_DECL, INITIALISER_LIST, MisreadCode, Wrap, children, end_offset, nodes, shown_code, source_offset, spelled_type, without_parentheses,
@@ -16,7 +16,7 @@ from leanc.rules.member_arrays import records_by_name, type_name
 
 __all__ = ["FLEXIBLE_VALUES", "READ_BEHIND_A_POINTER", "READ_TOO_EARLY", "static_values"]
 
-NO_VALUE, NEWLINE, OPEN_OR_EMPTY = "ImplicitValueInitExpr", b"\n", ("", "0")
+NO_VALUE, NEWLINE, UNNAMED = "ImplicitValueInitExpr", b"\n", ""
 MARK_OF_A_CHANGED_NAME, TOO_LARGE_FOR_A_LITERAL = "$", 1 << 63
 FLEXIBLE_VALUES = (
     "CBMC gives the last member of `{code}`, an array without a length, no elements, whatever the initialiser says; give the array a length in "
@@ -40,8 +40,8 @@ def _records_with_an_open_array(root: dict, data: bytes) -> set[str]:
     for name, records in records_by_name(children(root)).items():
         for record in records:
             members = [part for part in children(record) if part["kind"] == FIELD_DECL]
-            if members and length_of(members[-1]) in OPEN_OR_EMPTY:
-                found.add(name or _place_in_a_type_name(record, data))
+            if members and length_of(members[-1]) == UNKNOWN:
+                found |= {name or UNNAMED, _place_in_a_type_name(record, data)}
     return found
 
 
@@ -50,7 +50,7 @@ def _has_values(initialiser: dict) -> bool:
 
 
 def _refuse_values_of_an_open_array(root: dict, text: str) -> None:
-    lists = [node for node in nodes(root) if node["kind"] == INITIALISER_LIST and children(node)]
+    lists = [node for node in nodes(root) if node["kind"] == INITIALISER_LIST and children(node) and length_of(node) is None]
     records = _records_with_an_open_array(root, text.encode("utf-8")) if lists else set()
     for values in lists if records else ():
         spelled = spelled_type(values["type"])

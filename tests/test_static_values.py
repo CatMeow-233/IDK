@@ -4,11 +4,14 @@ import pytest
 from array_length_support import RIGHT, START, STOPS, converted, is_misread_at, judged, program
 from check_agreement_support import checked_text
 from inductive_outcome_support import inductive_outcome
-from record_layout_support import layout_project, tally_source
+from library_model_support import run_tool
+from record_layout_support import HARNESS, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
+from leanc.rules.array_sizes import CODE_IN_A_SIZE
 from leanc.rules.static_values import FLEXIBLE_VALUES, READ_BEHIND_A_POINTER, READ_TOO_EARLY
+from leanc.toolchain.tools import find_clang
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 
@@ -50,6 +53,7 @@ REFUSED = {
     "a member": ("static const struct { int x, y; } zero = {0, 1}; static int a = zero.y;", READ_TOO_EARLY.format(name="a", read="zero")),
     "an element": ("static const int zeros[2] = {0, 0}; static int a = zeros[1];", READ_TOO_EARLY.format(name="a", read="zeros")),
     "a value that Lean C does not compute": ("static const int z = 9 % 5; static int a = z;", READ_TOO_EARLY.format(name="a", read="z")),
+    "a number that no literal holds": ("static const unsigned long z = 18446744073709551615ul; static unsigned long a = z;", READ_TOO_EARLY.format(name="a", read="z")),
     "a name with a dollar": ("static const struct { int x; } a = {1}; static int a$b = a.x;", READ_TOO_EARLY.format(name="a$b", read="a")),
 }
 MESSAGE = "struct message { unsigned code; char level; char text[]; }; struct plain { unsigned code; char text[4]; };"
@@ -68,11 +72,21 @@ FLEXIBLE = {
     "a struct without a name": ('static struct { int n; char text[]; } m = {2, "ok"};', '{2, "ok"}'),
     "a type name": ("typedef struct { int n; int v[]; } numbers; numbers m = {2, {5, 6}};", "{2, {5, 6}}"),
 }
+TYPES_WITH_A_QUALIFIER = [
+    "typedef const struct BODY type;", "typedef struct BODY const type;", "typedef volatile struct BODY type, *pointer;", "typedef const struct tag BODY type;",
+    "static const struct BODY other; typedef __typeof__(other) type;", "typedef char text[]; typedef const struct { unsigned code; char level; text t; } type;",
+]
 WITHOUT_ELEMENTS = [
     "static int list[2]; static struct { int code; int (*of)[]; } m = {7, &list};",
     "static struct message m = {7, 1};", "static struct message m = {0};", "static struct message m = {7, 1, {}};", 'static struct plain m = {7, "ok"};',
     "static struct { int code; int v[]; } m = {7}; static struct { int code; int v[2]; } n = {7, {1, 2}};",
     "struct zero { int n; int v[0]; }; static struct zero m = {1};",
+    "struct slot { unsigned code; char level; char tail[]; }; static const struct slot slots[2] = {{7, 1}, {7, 2}}, m = {7};",
+    "struct slot { unsigned code; char level; char tail[0]; }; static const struct slot slots[2] = {{7, 1}, {7, 2}}, m = {7};",
+    "union word { unsigned code; unsigned char bytes[0]; }; static const union word m = {7};",
+]
+VALUES_THAT_CLANG_DROPS_TOO = [
+    'static struct { int n; char level; char text[0]; } m = {7, 1, "ok"};', 'static union { char text[0]; int n; } m = {.text = "ok"};',
 ]
 
 
@@ -81,6 +95,22 @@ def test_an_array_without_a_length_with_values_is_refused(tmp_path, name):
     declared, shown = FLEXIBLE[name]
     problem = checked_text(tmp_path, f"{START}{MESSAGE} {declared}\n", ()).text
     assert is_misread_at(problem, 3, FLEXIBLE_VALUES.format(code=shown)), problem
+
+
+@pytest.mark.parametrize("declared", TYPES_WITH_A_QUALIFIER)
+def test_a_type_name_with_a_qualifier_hides_no_values(tmp_path, declared):
+    text = f'{START}{declared.replace("BODY", "{ unsigned code; char level; char t[]; }")} static type m = {{7, 1, "ok"}};\n'
+    problem = checked_text(tmp_path, text, ()).text
+    assert is_misread_at(problem, 3, FLEXIBLE_VALUES.format(code='{7, 1, "ok"}')), problem
+
+
+@pytest.mark.parametrize("declared", VALUES_THAT_CLANG_DROPS_TOO)
+def test_values_of_an_array_of_length_zero_are_dropped_by_both(tmp_path, declared):
+    text = program(declared, "const char *text = (const char *)&m + __builtin_offsetof(__typeof__(m), text);", "*text == 0", "*text == 'o'")
+    assert converted(tmp_path, text) == text and judged(tmp_path, text) == RIGHT
+    (tmp_path / "unit.c").write_text(f"{declared} void *kept = &m;\n", encoding="utf-8")
+    code = run_tool([str(find_clang()), "-w", "-S", "-emit-llvm", "-o", "-", "unit.c"], tmp_path).stdout
+    assert "@m = " in code and "ok" not in code, code
 
 
 @pytest.mark.parametrize("declared", WITHOUT_ELEMENTS)
@@ -95,6 +125,16 @@ def test_cbmc_drops_the_text_of_such_an_object(tmp_path):
 
 
 TABLE = 'static const struct {{ unsigned kind; char level; char text[{length}]; }} ready = {{7, 1, "ok"}};\nstatic const unsigned zero = 0;\nstatic unsigned first = {first};'
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_a_text_that_cbmc_misreads_ends_the_gate_beside_another_refusal(tmp_path):
+    harness = HARNESS.replace("    unsigned total", "    unsigned char other[(unsigned char)count + 1];\n    other[0] = 0;\n    unsigned total")
+    refused = run_cbmc(layout_project(tmp_path / "alone", source=tally_source(""), harness=harness))
+    assert refused.outcome is Outcome.ERROR and CODE_IN_A_SIZE.format(type="unsigned char[(unsigned char)count + 1]") in refused.summary, refused.summary
+    result = run_cbmc(layout_project(tmp_path / "both", source=tally_source(TABLE.format(length="", first="0")), harness=harness))
+    assert result.outcome is Outcome.INCONCLUSIVE and FLEXIBLE_VALUES.format(code='{7, 1, "ok"}') in result.summary, result.summary
+    assert refused.details["argv"] != {} and result.details["argv"] == {}
 
 
 @pytest.mark.usefixtures("needs_layout_tools")
