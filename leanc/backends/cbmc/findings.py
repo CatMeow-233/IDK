@@ -79,7 +79,7 @@ HOW_TO_STAY_WITHIN_THE_LIMIT = {
     "person->first)`, without a cast, a stored pointer or a function pointer, or copy the text into a buffer of its own first",
     LEFT_OUT_BY_CBMC: "write the function in C, or call a compiler builtin (`__builtin_bswap32`, `__builtin_add_overflow`) instead",
 }
-FIX_THIS_FIRST = "fix this first: the compiled program may not have the counterexample"
+FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"
 UNAPPLIED_FLAGS = HeldProblemKind(
     detail_key="unapplied_flags_problem",
     consequence="the program CBMC checks is not shown to be the one compile.flags build, so this gate cannot pass",
@@ -305,7 +305,7 @@ def counterexample_verdict(
     if unwind_text:
         summary += f". In addition, {unwind_text}"
     misread = misreading_problems(gate.details)
-    also = [f"{'; '.join(misread)}; {FIX_THIS_FIRST}"] if misread else []
+    also = [f"{'; '.join(misread)}; {FIX_THE_OPERANDS_FIRST}"] if misread else []
     also += [*model_gap_reasons(gate, findings.split), *unapplied_flags_reasons(gate.details)]
     summary += "".join(f". In addition, {reason}" for reason in also)
     if tally.undecided:

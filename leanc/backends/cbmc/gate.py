@@ -269,10 +269,11 @@ def _checks_beside_the_verify_run(
 
 
 def _join_the_files(gate: CbmcGate, units: list[UnitTable]) -> ToolProblem | None:
-    order = link_order(units) if contested_names(units) else range(len(units))
     if contested_names(units):
+        order = link_order(units)
         gate.inputs = linked_in_order(gate.ctx, gate.inputs, order)
-    return split_name_problem(gate.ctx, [units[position] for position in order])
+        units = [units[position] for position in order]
+    return split_name_problem(gate.ctx, units)
 
 
 def _start_solver_runs(gate: CbmcGate, harness_text: str, verify_limits: Limits) -> None:
