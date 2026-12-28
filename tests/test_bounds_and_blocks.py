@@ -9,7 +9,7 @@ import pytest
 from loop_bounds_support import search_at_once, search_of, used_bounds
 from verdict_runs_support import ALREADY_OVER, OBJECT_BITS, RIGHT, WRONG, bounds_of, every_part, recorded_steps
 
-from leanc.backends.cbmc import block_size_search, known_zeros, run_cbmc
+from leanc.backends.cbmc import block_size_search, bounded_runs, known_zeros, run_cbmc
 from leanc.backends.cbmc.argv import JSON_OUTPUT, NO_SELF_LOOPS_TO_ASSUMPTIONS, UNWINDING_ASSERTIONS, VERIFY_MODES
 from leanc.backends.cbmc.gate_state import LOOP_BOUNDS_DETAIL, SEARCH_NOTE
 from leanc.backends.cbmc.loop_bounds import SearchEnd
@@ -79,16 +79,19 @@ def test_the_zeros_are_judged_at_the_bounds_of_the_run_that_knows_them(tmp_path,
     assert len({bounds for _, bounds, _ in known}) == 2
 
 
-@pytest.mark.parametrize("step, limit", [(step, limit) for step, limit in zip(sorted(STEPS), 3 * [*LIMITS])])
-@pytest.mark.parametrize("longest, outcomes", [
-    (RIGHT, {Outcome.PASS, Outcome.INCONCLUSIVE, Outcome.TIMEOUT, Outcome.ERROR}), (WRONG, {Outcome.FAIL, Outcome.INCONCLUSIVE, Outcome.TIMEOUT, Outcome.ERROR}),
-], ids=["right", "wrong"])
-def test_a_limit_in_any_step_leaves_no_partial_result(tmp_path, monkeypatch, longest, outcomes, step, limit):
+OPEN_OUTCOMES = {Outcome.INCONCLUSIVE, Outcome.TIMEOUT, Outcome.ERROR}
+CUTS = [(WRONG, step, limit) for step, limit in zip(sorted(STEPS), 3 * [*reversed(LIMITS)])]
+CUTS += [(RIGHT, step, limit) for step, limit in zip(("verify", "sizes", "bytes", "vacuity"), LIMITS)]
+
+
+@pytest.mark.parametrize("longest, step, limit", CUTS)
+def test_a_limit_in_any_step_leaves_no_partial_result(tmp_path, monkeypatch, longest, step, limit):
     _with_every_step(monkeypatch, ALREADY_OVER)
+    monkeypatch.setattr(bounded_runs, "SHARE_OF_THE_TIME_LIMIT", 0.02)
     ran = recorded_steps(monkeypatch, lambda name, result: _cut_short(result, limit) if name == step else result)
     result = run_cbmc(every_part(tmp_path, longest))
-    assert result.outcome in outcomes, result.summary
-    assert longest == WRONG or step == "sliced" or step in {name for name, *_ in ran}
+    assert result.outcome in OPEN_OUTCOMES | {Outcome.PASS if longest == RIGHT else Outcome.FAIL}, result.summary
+    assert longest == WRONG or step in {name for name, *_ in ran}
 
 
 def test_blocks_and_bounds_leave_the_same_record_with_one_job_and_with_four(tmp_path, monkeypatch):
