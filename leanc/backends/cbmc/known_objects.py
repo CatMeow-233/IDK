@@ -7,7 +7,7 @@ from leanc.backends.cbmc.execution import MEMORY_REMEDY, CbmcRun, ToolProblem, r
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
-from leanc.backends.cbmc.program_inputs import with_pointer_checks
+from leanc.backends.cbmc.program_inputs import checked_program, with_pointer_checks
 from leanc.backends.cbmc.unknown_pointers import FROM_A_CLEARED_BLOCK, UNKNOWN_POINTERS_DETAIL, listed, unknown_pointers, unproved_pointers
 from leanc.backends.cbmc.verdict_runs import run_for_the_verdict
 from leanc.backends.counterexample.locations import location_from_cbmc
@@ -71,7 +71,8 @@ def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
     found = unknown_pointers(messages, trees, through_no_object=bool(copied.names)) + copied.listed()
     second = SecondRun.of(copied, is_refused=bool(unknown_pointers(messages, trees, branches_choose=False)))
     checked: CbmcRun | ToolProblem | list[Location] = []
-    for checks in second.ways if copied.names or (holds and found) else ():
+    names_pointers = gate.inputs.unconverted is None and checked_program(gate.ctx).names_pointers_in_unions
+    for checks in second.ways if copied.names or (found and (holds or names_pointers)) else ():
         checked = _checked_run(gate, checks, may_be_numbers=second.may_be_numbers)
         if not isinstance(checked, list):
             break

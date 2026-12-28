@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: ua18-struct-with-other-names
+version: 1
+title: a struct whose members two files name differently
+requirement: |
+  a struct whose members two files name differently
+language: {name: c, standard: c17}
+target:
+  function: label_around
+  signature: "const struct label *label_around(const struct tree *tree)"
+  returns: {type: "const struct label *", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c, src/n.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 6
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

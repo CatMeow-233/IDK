@@ -1,65 +1,48 @@
 from __future__ import annotations
 
-import math
 import re
-from collections.abc import Iterator
-from dataclasses import dataclass, field
-from typing import NamedTuple
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field, replace
+from functools import reduce
 
-from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules.c_text import LITERAL, without_directives
 from leanc.rules.clang_tree import (
-    FIELD_DECL, INITIALISER_LIST, RECORD_DECL, TYPEDEF_DECL, RefusedCode, Wrap, children, end_offset, has_source, nodes,
-    shortened, source_offset, spelled_type,
+    BIT_FIELD_MARK, INITIALISER_LIST, INT, RECORD_DECL, RefusedCode, Wrap, children, end_offset, has_source, hidden_definitions, nodes, shortened, source_offset,
+    spelled_type,
 )
+from leanc.rules.declared_types import POINTER, POINTER_SIZE, RECORDS, DeclaredTypes, is_a_definition, members, rounded_up
 from leanc.rules.initialisers import DESIGNATOR_STARTS, INITIALISED_MEMBER_OF_A_UNION, OPEN, without_digraphs
 from leanc.rules.inserted_checks import INSERTED_PREFIX
+from leanc.rules.memory_places import STRING_LITERAL
+from leanc.rules.union_owners import UnionOwners, UnionsWithPointers, union_owners
 
-__all__ = [
-    "ADDED_MEMBER", "CAST", "LONG_ARRAY_IN_A_UNION", "MARK_OF_AN_ADDED_RECORD", "MOST_ELEMENTS_CBMC_SPLITS", "START_OF_A_STRUCT",
-    "long_arrays_apart",
-]
+__all__ = ["ADDED_MEMBER", "CAST", "MARK_OF_AN_ADDED_RECORD", "MISREAD_UNION", "NO_END", "START_OF_A_STRUCT", "UnionText", "UnionTexts", "union_texts"]
 
-MOST_ELEMENTS_CBMC_SPLITS = 64
-MAY_BE_LONG = MOST_ELEMENTS_CBMC_SPLITS + 1
 ADDED_MEMBER = f"{INSERTED_PREFIX}union_"
 MARK_OF_AN_ADDED_RECORD, START_OF_A_STRUCT = f"{ADDED_MEMBER}mark_", f"{ADDED_MEMBER}start_"
-UNION, CLOSE, POINTER, TYPE_OF, ATTRIBUTE, NEWLINE = "union", "}", "*", "typeof", "__attribute__", "\n"
-DESIGNATED, RECORDS = ("=", ":"), ("struct ", "union ")
+ROOM, ALIGNMENT, LONGEST_FIRST, PART = (f"{ADDED_MEMBER}{name}_" for name in ("room", "alignment", "longest", "part"))
+INSIDE, HIDDEN = "of_", "at_"
+UNION, ENUM, CLOSE, CAST_TO_A_UNION = "union", "enum ", "}", "ToUnion"
 PACKED, PACKED_BY_A_PRAGMA, ALIGNED = "PackedAttr", "MaxFieldAlignmentAttr", "AlignedAttr"
-SCOPES = frozenset({FUNCTION_DECL, "CompoundStmt", "ForStmt"})
-NAME_OF_A_TYPEDEF, OWNED_RECORD, CAST_TO_A_UNION = "typeAliasDeclId", "ownedTagDecl", "ToUnion"
-LONG_ARRAY_IN_A_UNION = (
-    "CBMC can read an old value from an array of more than 64 elements in a union, and Lean C could not set such an array apart; define the "
-    "union type and the types of its members on their own first, not inside an expression or a parameter list, give each member a declaration of "
-    "its own, and give an aligned array a length that is a multiple of its alignment"
+MISREAD_UNION = (
+    "CBMC can read a wrong value from a union that has an array, or pointers of different types, among its members, and Lean C could not set these "
+    "members apart; define the union type and the types of its members on their own first, not inside an expression or a parameter list, give each "
+    "member a declaration of its own, and give an aligned member a size that is a multiple of its alignment"
 )
 CAST = (
-    "CBMC cannot convert `{code}`: Lean C sets the member `{member}`, which holds an array of more than 64 elements, apart in the copy of "
-    "the union that CBMC reads; name the member instead, as in `({union}){{.{member} = ...}}`"
+    "CBMC cannot convert `{code}`: Lean C sets the members of this union apart in the copy that CBMC reads; name the member instead, as in "
+    "`({union}){{.{member} = ...}}`"
 )
-_NUMBER_RE = re.compile(r"\d+")
-_LENGTHS_RE = re.compile(r"(?:\[\d*\])+$")
-_POINTERS_RE = re.compile(r"\([*^][^()]*?(?P<lengths>(?:\[\d*\])*)\)")
-_PLACE_RE = re.compile(r":\d+:\d+(?=\)$)")
+NO_END = "the end of the declaration `{code}` cannot be found; write a `;` behind it"
 _DECLARATION_TOKEN_RE = re.compile(rf"{LITERAL}|(?P<open>[({{[])|(?P<close>[)}}\]])|(?P<end>;)")
-_NAMES_A_TYPE_RE = re.compile(r"\b(?:union|enum)\b[^;{]*\{|\bstruct\s+[^;{\s][^;{]*\{")
-_UNION_RE = re.compile(rf"\b{UNION}\b")
-
-
-def _members(record: dict) -> list[dict]:
-    return [part for part in children(record) if part["kind"] == FIELD_DECL]
+_NEXT_RE = re.compile(r"[\s;]*")
 
 
 def _declared_together(record: dict) -> dict[int, list[dict]]:
     declared: dict[int, list[dict]] = {}
-    for member in _members(record):
+    for member in members(record):
         declared.setdefault(source_offset(member), []).append(member)
     return declared
-
-
-def _is_a_definition(node: dict) -> bool:
-    return node["kind"] == RECORD_DECL and bool(node.get("completeDefinition"))
 
 
 def _is_a_union(record: dict) -> bool:
@@ -70,85 +53,54 @@ def _has(record: dict, *attributes: str) -> bool:
     return any(part["kind"] in attributes for part in children(record))
 
 
-def _end(node: dict) -> int:
-    return end_offset(node) if has_source(node) else 0
+def _leads_to_a_record(pointer: str) -> bool:
+    return pointer.startswith(RECORDS) and pointer.endswith(POINTER)
 
 
-def _type_as_named(node: dict) -> str:
-    described = node["type"]
-    return spelled_type({"qualType": described["qualType"]} if NAME_OF_A_TYPEDEF in described else described)
+def _room_for_numbers(size: int, name: str) -> str:
+    room = f"char {ROOM}{name}[{rounded_up(size, POINTER_SIZE)}]; long {ALIGNMENT}{name};"
+    return f"{UNION} {{ {room} char {MARK_OF_AN_ADDED_RECORD}{name}; }};"
 
 
-class _Declared(NamedTuple):
-    known_from: int
-    end_of_the_scope: float
-    node: dict
+@dataclass(frozen=True)
+class UnionText:
+    apart: tuple[Wrap, ...]
+    beside_pointers: tuple[Wrap, ...] | None = None
+
+    def beside(self, owners: UnionOwners) -> tuple[Wrap, ...]:
+        return self.apart if self.beside_pointers is None or not owners.leave_the_names else self.beside_pointers
 
 
-class _Meaning(NamedTuple):
-    most_elements: int
-    record: dict | None = None
+@dataclass(frozen=True)
+class _MemberApart:
+    designator: str = ""
+    is_apart_beside_pointers: bool | None = None
+
+    def braces(self, begin: int, end: int) -> UnionText:
+        beside = None if self.is_apart_beside_pointers is None else (Wrap(begin, end, OPEN, CLOSE),) * self.is_apart_beside_pointers
+        return UnionText((Wrap(begin, end, f"{OPEN}{self.designator}", CLOSE),), beside)
 
 
-@dataclass
-class _Types:
-    root: dict
-    code: str
-    declared: dict[str, list[_Declared]] = field(default_factory=dict)
+@dataclass(frozen=True)
+class UnionTexts:
+    unions: tuple[UnionText, ...] = ()
+    with_pointers: frozenset[str] = frozenset()
+    owners: UnionOwners = UnionOwners()
 
-    def __post_init__(self) -> None:
-        defined: dict[str, dict] = {}
-        pending: list[tuple[dict, float]] = [(self.root, math.inf)]
-        while pending:
-            node, end = pending.pop()
-            if _is_a_definition(node):
-                defined[node["id"]] = node
-                begin = source_offset(node) if has_source(node) else 0
-                self._declare(f"{node['tagUsed']} {node['name']}" if node.get("name") else self._place(begin), begin, end, node)
-            elif node["kind"] == TYPEDEF_DECL:
-                owned = (defined.get((part.get(OWNED_RECORD) or {}).get("id")) for part in nodes(node))
-                own = next((record for record in owned if record and node["type"]["qualType"] == f"{record['tagUsed']} {node['name']}"), None)
-                self._declare(node["name"], _end(node) + 1, end, own or node)
-            inner = end_offset(node) if node["kind"] in SCOPES and has_source(node) else end
-            pending.extend((child, inner) for child in reversed(children(node)))
-
-    def _place(self, begin: int) -> str:
-        return f":{self.code.count(NEWLINE, 0, begin) + 1}:{begin - self.code.rfind(NEWLINE, 0, begin)}"
-
-    def _declare(self, name: str, known_from: int, end: float, node: dict) -> None:
-        self.declared.setdefault(name, []).append(_Declared(known_from, end, node))
-
-    def meaning(self, node: dict) -> _Meaning:
-        most = 0
-        while True:
-            name, at = _type_as_named(node), _end(node)
-            if TYPE_OF in name:
-                return _Meaning(MAY_BE_LONG)
-            pointers = _POINTERS_RE.search(name)
-            lengths = pointers["lengths"] if pointers else "".join(_LENGTHS_RE.findall(name))
-            element = name.removesuffix(lengths).strip()
-            most = max(most, *map(int, _NUMBER_RE.findall(name if ATTRIBUTE in name else lengths)), 0)
-            if pointers or element.endswith(POINTER):
-                return _Meaning(most)
-            place = _PLACE_RE.search(element)
-            known = [found for found in self.declared.get(place[0] if place else element, ()) if found.known_from <= at <= found.end_of_the_scope]
-            if not known:
-                return _Meaning(max(most, MAY_BE_LONG) if element.startswith(RECORDS) else most)
-            node = known[-1].node
-            if node["kind"] == RECORD_DECL:
-                return _Meaning(most, node)
-
-    def holds_a_long_array(self, member: dict) -> bool:
-        most, record = self.meaning(member)
-        inside = [] if record is None or _is_a_union(record) else _members(record)
-        return most > MOST_ELEMENTS_CBMC_SPLITS or any(map(self.holds_a_long_array, inside))
+    def beside(self, owners: UnionOwners) -> list[Wrap]:
+        around: dict[tuple[int, int], Wrap] = {}
+        for wrap in (wrap for union in self.unions for wrap in union.beside(owners)):
+            outer = around.get((wrap.begin, wrap.end), replace(wrap, opening="", closing=""))
+            around[wrap.begin, wrap.end] = replace(outer, opening=f"{outer.opening}{wrap.opening}", closing=f"{wrap.closing}{outer.closing}")
+        return list(around.values())
 
 
 @dataclass
 class _Unit:
-    types: _Types
+    types: DeclaredTypes
     code: str
-    apart: set[str] = field(default_factory=set)
+    members_apart: dict[str, _MemberApart] = field(default_factory=dict)
+    with_pointers: UnionsWithPointers = field(default_factory=UnionsWithPointers)
 
     def written(self, begin: int, end: int) -> str:
         return " ".join(self.code[begin:end].encode("latin-1").decode("utf-8").split())
@@ -157,73 +109,160 @@ class _Unit:
         depth = 0
         for token in _DECLARATION_TOKEN_RE.finditer(self.code, begin):
             depth += (token["open"] is not None) - (token["close"] is not None)
+            if depth < 0:
+                break
             if token["end"] and depth == 0:
                 return token.end()
-        raise RefusedCode(f"the end of the declaration `{shortened(self.code[begin:])}` cannot be found", begin)
+        raise RefusedCode(NO_END.format(code=shortened(self.code[begin:])), begin)
 
     def name_in_the_union(self, member: dict) -> str:
         if member.get("name"):
             return member["name"]
         record = self.types.meaning(member).record
-        return next(filter(None, map(self.name_in_the_union, _members(record) if record else ())), "")
+        inside = next(filter(None, map(self.name_in_the_union, members(record) if record else ())), "")
+        return f"{INSIDE}{inside}"
 
-    def mark(self, member: dict) -> str:
-        return f"char {MARK_OF_AN_ADDED_RECORD}{self.name_in_the_union(member)} : 1;"
+    def _is_a_pointer(self, member: dict) -> bool:
+        is_an_array, pointer, *_ = self.types.meaning(member)
+        return bool(pointer) and not is_an_array
 
-    def members_beside_the_arrays(self, member: dict) -> str:
-        most, struct = self.types.meaning(member)
-        if most or struct is None or _has(struct, PACKED, PACKED_BY_A_PRAGMA):
+    def _holds_only_pointers(self, member: dict) -> bool:
+        struct = self.types.meaning(member).record
+        parts = [] if struct is None or _is_a_union(struct) else members(struct)
+        return self._is_a_pointer(member) or (bool(parts) and all(map(self._is_a_pointer, parts)))
+
+    def pointers_beside(self, member: dict) -> str:
+        struct, name = self.types.meaning(member).record, self.name_in_the_union(member)
+        if struct is None or _is_a_union(struct) or _has(struct, PACKED, PACKED_BY_A_PRAGMA):
             return ""
-        copied, up_to_the_last_short_one = [], 0
+        shown, numbers = [], 0
         for begin, together in _declared_together(struct).items():
-            written = self.written(begin, self.end_of_the_declaration(begin))
-            is_long = any(map(self.types.holds_a_long_array, together))
-            if _NAMES_A_TYPE_RE.search(written) or (is_long and (len(together) > 1 or _has(together[0], ALIGNED))):
+            if all(map(self._is_a_pointer, together)) and not any(_has(part, ALIGNED) for part in together):
+                room = [_room_for_numbers(numbers, f"{name}_{len(shown)}")] if numbers else []
+                shown += [*room, self.written(begin, self.end_of_the_declaration(begin))]
+                numbers = 0
+                continue
+            layouts = [self.types.layout(part) for part in together]
+            if None in layouts:
                 break
-            copied.append(f"{UNION} {{ {self.mark(together[0])} {written} }};" if is_long else written)
-            up_to_the_last_short_one = up_to_the_last_short_one if is_long else len(copied)
-        copied = copied[:up_to_the_last_short_one]
-        own_mark = [] if any(MARK_OF_AN_ADDED_RECORD in part for part in copied) else [self.mark(member)]
-        return " ".join([*copied, *own_mark]) if copied else ""
+            numbers = reduce(lambda at, layout: layout.end(at), layouts, numbers)
+        is_marked = any(MARK_OF_AN_ADDED_RECORD in part for part in shown)
+        return " ".join(shown if is_marked else [*shown, _room_for_numbers(POINTER_SIZE, name)]) if shown else ""
 
-    def read_a_union(self, union: dict) -> Iterator[Wrap]:
+    def _is_elided(self, value: dict) -> bool:
+        is_written = value["kind"] == INITIALISER_LIST and has_source(value)
+        return is_written and not self.code.startswith((OPEN, *DESIGNATOR_STARTS), source_offset(value))
+
+    def _member_apart(self, initialiser: dict) -> _MemberApart | None:
+        return self.members_apart.get(initialiser.get(INITIALISED_MEMBER_OF_A_UNION, {}).get("id"))
+
+    def _leads_to_a_union(self, value: dict) -> bool:
+        return self._is_elided(value) and (self._member_apart(value) is not None or any(map(self._leads_to_a_union, children(value))))
+
+    def _is_named(self, initialiser: dict, value: int) -> bool:
+        begin = source_offset(initialiser)
+        starts_with_a_name = any(self.code.startswith(DESIGNATOR_STARTS, place) for place in (begin, value))
+        return starts_with_a_name or (self.code.startswith(OPEN, begin) and bool(self.code[begin + 1 : value].strip()))
+
+    def _with_the_braces_of_a_string(self, initialiser: dict, value: dict) -> tuple[int, int]:
+        begin, end = source_offset(value), end_offset(value)
+        opened = len(self.code[:begin].rstrip()) - 1
+        is_in_braces = value["kind"] == STRING_LITERAL and self.code[opened] == OPEN and opened > source_offset(initialiser)
+        return (opened, self.code.index(CLOSE, end) + 1) if is_in_braces else (begin, end)
+
+    def braces_in(self, initialiser: dict) -> Iterator[UnionText]:
+        apart = self._member_apart(initialiser)
+        for value in filter(has_source, children(initialiser)):
+            begin, end = self._with_the_braces_of_a_string(initialiser, value)
+            if apart and not self._is_named(initialiser, begin):
+                yield apart.braces(begin, end)
+            if (apart and self._is_elided(value)) or self._leads_to_a_union(value):
+                yield UnionText((Wrap(begin, end, OPEN, CLOSE),))
+
+    def longest_member_first(self, union: dict) -> str:
+        first, *others = members(union)
+        layouts = [(self.types.layout(member), member) for member in (first, *others)]
+        if not first.get("name") or None in (layout for layout, _ in layouts):
+            return ""
+        size = max(layout.size for layout, _ in layouts)
+        longest = [(self.types.held(member), member) for layout, member in layouts if layout.size == size]
+        with_pointers = [member for held, member in longest if held.pointers]
+        shows_numbers_only = any(held.arrays and not held.pointers for held, _ in longest)
+        if not with_pointers or shows_numbers_only or with_pointers[0] is first:
+            return ""
+        return self.types.written_out(with_pointers[0], f"{LONGEST_FIRST}{self.name_in_the_union(with_pointers[0])}", PART) + " "
+
+    def read_a_union(self, union: dict) -> UnionText | None:
+        held = self.types.held_by_the_members(union)
+        pointers, has_arrays = frozenset().union(*(part.pointers for part in held)), any(part.arrays for part in held)
+        if not has_arrays and not pointers:
+            return None
         is_packed = _has(union, PACKED_BY_A_PRAGMA)
+        may_be_shown = not any(part.arrays_of_pointers for part in held)
+        longest = self.longest_member_first(union) if pointers else ""
+        if may_be_shown:
+            self.note_the_pointers(union)
+        apart, beside = [], []
         for begin, together in _declared_together(union).items():
-            if any(map(self.types.holds_a_long_array, together)):
-                self.apart.update(member["id"] for member in together)
-                name = self.name_in_the_union(together[0]) + "_packed" * is_packed
-                beside = "" if is_packed else self.members_beside_the_arrays(together[0])
-                start = f" struct {{ {beside} }} {START_OF_A_STRUCT}{name};" if beside else ""
-                closing = f" char {MARK_OF_AN_ADDED_RECORD}{name} : 1; }};{start}"
-                yield Wrap(begin, self.end_of_the_declaration(begin), f"{UNION} {{ ", closing)
+            name = self.name_in_the_union(together[0]) + "_packed" * is_packed
+            wrap = self.set_apart(begin, name, "" if is_packed else self.room_of_bit_fields(together, name))
+            is_apart_beside_pointers = has_arrays and not all(map(self._holds_only_pointers, together))
+            for member in together:
+                designator = f".{member.get('name')} = " if longest and not apart else ""
+                self.members_apart[member["id"]] = _MemberApart(designator, is_apart_beside_pointers if may_be_shown else None)
+            if is_apart_beside_pointers:
+                start = self.pointers_beside(together[0])
+                beside.append(replace(wrap, closing=f"{wrap.closing} struct {{ {start} }} {START_OF_A_STRUCT}{name};") if start else wrap)
+            apart.append(wrap if apart else replace(wrap, opening=f"{wrap.opening}{longest}"))
+        return UnionText(tuple(apart), tuple(beside) if may_be_shown else None)
 
-    def with_its_own_braces(self, initialiser: dict) -> Iterator[Wrap]:
-        member = initialiser.get(INITIALISED_MEMBER_OF_A_UNION, {}).get("id")
-        for value in filter(has_source, children(initialiser)) if member in self.apart else ():
-            begin = source_offset(value)
-            is_named = self.code.startswith(DESIGNATOR_STARTS, begin) or self.code[:begin].rstrip().endswith(DESIGNATED)
-            if not is_named:
-                braces = 1 + (value["kind"] == INITIALISER_LIST and not self.code.startswith(OPEN, begin))
-                yield Wrap(begin, end_offset(value), OPEN * braces, CLOSE * braces)
+    def note_the_pointers(self, union: dict) -> None:
+        self.with_pointers.names[union["id"]] = union.get("name", UNION)
+        size = self.types.layout_of(union)
+        for member in members(union):
+            layout = self.types.layout(member)
+            is_short = size is None or layout is None or layout.size < size.size
+            if is_short and any(map(_leads_to_a_record, self.types.held(member).pointers)):
+                self.with_pointers.open_links.add(member["id"])
 
-    def refuse_a_cast_to_a_member_apart(self, cast: dict) -> None:
+    def set_apart(self, begin: int, name: str, room: str = "") -> Wrap:
+        return Wrap(begin, self.end_of_the_declaration(begin), f"{UNION} {{ ", f"{room} char {MARK_OF_AN_ADDED_RECORD}{name}; }};")
+
+    def room_of_bit_fields(self, together: list[dict], name: str) -> str:
+        number = self.types.meaning(together[0]).number
+        declared = INT.name if number.startswith(ENUM) else number
+        return f" {declared} {ROOM}{name};" if any(member.get(BIT_FIELD_MARK) for member in together) else ""
+
+    def read_a_hidden_union(self, begin: int) -> list[Wrap]:
+        found, end = [], self.code.index(OPEN, begin) + 1
+        while not self.code.startswith(CLOSE, begin := _NEXT_RE.match(self.code, end).end()):
+            found.append(self.set_apart(begin, f"{HIDDEN}{len(found)}"))
+            end = found[-1].end
+        return found
+
+    def refuse_a_cast(self, cast: dict, unions: Mapping[str, UnionText]) -> None:
         union, [operand] = self.types.meaning(cast).record, children(cast)
-        for member in _members(union) if union else ():
-            if member["id"] in self.apart and spelled_type(member["type"]) == spelled_type(operand["type"]):
-                code = shortened(self.written(source_offset(cast), end_offset(cast)))
-                named = CAST.format(code=code, member=member["name"], union=cast["type"]["qualType"])
-                raise RefusedCode(named, source_offset(cast))
+        if union is not None and union["id"] not in unions:
+            return
+        named = members(union) if union else []
+        member = next((member["name"] for member in named if spelled_type(member["type"]) == spelled_type(operand["type"])), "member")
+        code = shortened(self.written(source_offset(cast), end_offset(cast)))
+        raise RefusedCode(CAST.format(code=code, member=member, union=cast["type"]["qualType"]), source_offset(cast))
 
 
-def long_arrays_apart(root: dict, text: str) -> tuple[Wrap, ...]:
+def union_texts(root: dict, text: str) -> UnionTexts:
     code = without_directives(without_digraphs(text.encode("utf-8").decode("latin-1")))
-    if _UNION_RE.search(code) is None:
-        return ()
-    unit = _Unit(_Types(root, code), code)
-    apart = [wrap for node in nodes(root) if _is_a_definition(node) and _is_a_union(node) for wrap in unit.read_a_union(node)]
-    if not apart:
-        return ()
-    for cast in (node for node in nodes(root) if node.get("castKind") == CAST_TO_A_UNION):
-        unit.refuse_a_cast_to_a_member_apart(cast)
-    initialisers = (node for node in nodes(root) if node["kind"] == INITIALISER_LIST)
-    return (*apart, *(wrap for initialiser in initialisers for wrap in unit.with_its_own_braces(initialiser)))
+    unit = _Unit(DeclaredTypes(root, code), code)
+    written = list(nodes(root))
+    unions = {node["id"]: unit.read_a_union(node) for node in written if is_a_definition(node) and _is_a_union(node)}
+    apart = {union: read for union, read in unions.items() if read is not None}
+    hidden = [wrap for begin, _ in hidden_definitions(root, code) if code.startswith(UNION, begin) for wrap in unit.read_a_hidden_union(begin)]
+    shown = {member["id"] for node in written if node["kind"] == RECORD_DECL for member in members(node)}
+    lists = [node for node in written if node["kind"] == INITIALISER_LIST]
+    initialised = {node[INITIALISED_MEMBER_OF_A_UNION].get("id") for node in lists if INITIALISED_MEMBER_OF_A_UNION in node}
+    unit.members_apart.update(dict.fromkeys(initialised - shown, _MemberApart()))
+    for cast in (node for node in written if node.get("castKind") == CAST_TO_A_UNION):
+        unit.refuse_a_cast(cast, apart)
+    braces = [brace for node in lists for brace in unit.braces_in(node)]
+    texts = (*apart.values(), *([UnionText(tuple(hidden))] if hidden else []), *braces)
+    return UnionTexts(texts, frozenset(unit.with_pointers.names.values()), union_owners(unit.types, unit.with_pointers))

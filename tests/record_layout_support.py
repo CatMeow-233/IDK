@@ -314,6 +314,7 @@ def without_the_layout_step(monkeypatch) -> None:
 
 def without_the_operand_conversions(monkeypatch) -> None:
     monkeypatch.setattr(program_inputs_module, "_operands_converted", lambda ctx, limits, unit, *_: ReadUnit(unit.vacuity or unit.verify))
+    monkeypatch.setattr(gate_module, "misread_union_problem", lambda *_: None)
 
 
 def without_the_word_rule(monkeypatch) -> None:

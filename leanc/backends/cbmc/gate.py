@@ -32,7 +32,7 @@ from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.harness_definitions import (
     detached_name_problem,
-    long_union_problem,
+    misread_union_problem,
     shadowed_definition_problem,
     shared_definition_problem,
     unit_symbol_tables,
@@ -304,7 +304,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if not isinstance(tables, ToolProblem):
         harness_table, editable_tables = tables
         symbols = [unit.symbols for unit in (harness_table, *editable_tables)]
-        unions = long_union_problem(ctx, symbols) if inputs.unconverted is None else None
+        unions = misread_union_problem(ctx, symbols) if inputs.unconverted is None else None
         tables = cprover_declaration_problem(symbols) or unions or tables
     if not isinstance(tables, ToolProblem):
         gate.use_library_models(harness_table, editable_tables)

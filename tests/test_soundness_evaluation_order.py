@@ -226,7 +226,8 @@ def test_an_open_order_in_the_inductive_harness_alone_is_reported(inductive_ctx)
     step = {"kind": "UnaryOperator", "opcode": "++", "inner": [variable]}
     total = {"kind": "BinaryOperator", "opcode": "+", "inner": [read, step], "range": place}
     body = {"kind": "CompoundStmt", "inner": [total]}
-    tree = {"kind": "TranslationUnitDecl", "inner": [{"kind": "FunctionDecl", "name": "main", "range": place, "inner": [body]}]}
+    function = {"kind": "FunctionDecl", "name": "main", "type": {"qualType": "int (void)"}, "range": place, "inner": [body]}
+    tree = {"kind": "TranslationUnitDecl", "inner": [function]}
     entries = mutated(entries, HARNESS_TREE, lambda entry: entry.update(stdout=json.dumps(tree)))
     result, _ = replay_gate(inductive_ctx, entries)
     assert result.outcome is Outcome.INCONCLUSIVE and result.details[EVALUATION_ORDER_DETAIL] == [f"{INDUCTIVE_HARNESS}:{line}"]

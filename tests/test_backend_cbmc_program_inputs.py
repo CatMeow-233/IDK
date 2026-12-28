@@ -14,7 +14,9 @@ from leanc.backends.cbmc.argv import MODES, MODES_WITH_THE_TEXT_SCANS, VACUITY_M
 from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, library_models, model_sections
 from leanc.backends.cbmc.listed_blocks import without_hidden_zeros
 from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
-from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT, ProgramInputs, texts_that_note_sizes, with_library_models
+from leanc.backends.cbmc.program_inputs import (
+    BUILD_SUBDIR, CONVERTED_SUFFIX, LIBRARY_UNIT, ProgramInputs, texts_that_note_sizes, with_library_models,
+)
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
 from leanc.backends.cbmc.vacuity_sites import SITE_ID_INFIX
 from leanc.foundation.status import Outcome, Status
@@ -30,6 +32,7 @@ PINNED_DATE_TIME = '"Jan  1 1970" " " "00:00:00"'
 SECOND_DAY_EPOCH_S = 86400 + 3600
 SECOND_DAY_DATE_TIME = '"Jan  2 1970" " " "01:00:00"'
 PREPROCESSED_HARNESS = "harness/h.i"
+VACUITY_HARNESS_WITH_UNIONS = f"vacuity{CONVERTED_SUFFIX}/{PREPROCESSED_HARNESS}"
 SHADOW_FORMS = ["param", "local", "function_param", "file_scope", "file_object"]
 MODE_DIRS = {"verify": "verify", "vacuity": "vacuity", "coverage": "verify"}
 EDITABLE = "src/impl.c"
@@ -83,10 +86,10 @@ def test_every_cbmc_run_reads_only_the_preprocessed_units_of_its_mode(tmp_path):
     assert result.outcome is Outcome.PASS, result.summary
     root = (ctx.build_dir / BUILD_SUBDIR).resolve()
     for mode, argv in result.details["argv"].items():
-        directory = root / MODE_DIRS[mode]
-        assert _units(argv) == [str(directory / "src/impl.i"), str(directory / PREPROCESSED_HARNESS), str(root / LIBRARY_UNIT)], mode
+        directory, of_a_unit_with_unions = root / MODE_DIRS[mode], root / f"{MODE_DIRS[mode]}{CONVERTED_SUFFIX}"
+        assert _units(argv) == [str(directory / "src/impl.i"), str(of_a_unit_with_unions / PREPROCESSED_HARNESS), str(root / LIBRARY_UNIT)], mode
         assert "src/impl.c" not in argv and "harness/h.c" not in argv
-    vacuity_harness = (root / "vacuity" / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
+    vacuity_harness = (root / VACUITY_HARNESS_WITH_UNIONS).read_text(encoding="utf-8")
     assert '__CPROVER_assert(0, "leanc_reach:" "after_call")' in vacuity_harness
     assert "leanc_reach" not in (root / "verify" / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
 
@@ -178,7 +181,7 @@ def test_a_harness_armed_by_the_raw_verify_output_sees_the_state_before_the_veri
     assert raw_output == (ctx.raw_dir / "cbmc-verify.json").resolve() and raw_output.is_file()
     assert result.outcome is Outcome.INCONCLUSIVE and result.status is Status.UNKNOWN, result.summary
     assert result.details["vacuity"]["probes"] == {"after_call": False}
-    assert "if (0)" in (ctx.build_dir / BUILD_SUBDIR / "vacuity" / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
+    assert "if (0)" in (ctx.build_dir / BUILD_SUBDIR / VACUITY_HARNESS_WITH_UNIONS).read_text(encoding="utf-8")
 
 
 def test_the_build_clock_is_pinned_in_every_preprocessed_text(tmp_path):

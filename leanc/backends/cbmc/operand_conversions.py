@@ -61,7 +61,8 @@ from leanc.rules.static_values import static_values
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
 from leanc.rules.typeof_types import names_of_types
-from leanc.rules.union_arrays import long_arrays_apart
+from leanc.rules.union_arrays import UnionTexts, union_texts
+from leanc.rules.union_owners import UnionOwners
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
@@ -139,6 +140,10 @@ class WholeProgram:
     order_checks: frozenset[str] = frozenset()
     array_flows: frozenset[str] = frozenset()
     array_lengths: frozenset[str] = frozenset()
+    unions_with_pointers: frozenset[str] = frozenset()
+    unions_that_start_open: frozenset[str] = frozenset()
+    function_calls: frozenset[str] = frozenset()
+    owners_of_unions: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
@@ -151,6 +156,14 @@ class WholeProgram:
     @property
     def every_text_is_seen(self) -> bool:
         return not copies_a_text_unseen(self.array_flows)
+
+    @property
+    def union_owners(self) -> UnionOwners:
+        return UnionOwners(self.unions_that_start_open, self.function_calls, self.owners_of_unions)
+
+    @property
+    def names_pointers_in_unions(self) -> bool:
+        return bool(self.unions_with_pointers) and self.union_owners.leave_the_names
 
 
 class PointerChecks(Enum):
@@ -203,6 +216,7 @@ class _Insertions:
     named_arrays: tuple[Wrap, ...] = ()
     pointed_elements: tuple[Wrap, ...] = ()
     array_flows: frozenset[str] = frozenset()
+    unions: UnionTexts = UnionTexts()
 
     def with_pointer_checks(self, asked: PointerChecks) -> _Insertions | None:
         if not asked.are_made:
@@ -243,7 +257,7 @@ class _Insertions:
             for check in write.checks
         )
         around = (*self.held, *checks, *self.order, *self.statements, *self.constants.pointers, *written, *self.hidden_places)
-        return wrapped(text, (*around, *self.named_arrays, *self.pointed_elements, *exact))
+        return wrapped(text, (*self.unions.beside(program.union_owners), *around, *self.named_arrays, *self.pointed_elements, *exact))
 
 
 @dataclass(frozen=True)
@@ -444,18 +458,19 @@ class _Unit:
         declared = (*texts.declarations, *accesses_by_the_library.variables)
         statements = (
             *loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *declared, *assembly_checks(root, view),
-            *long_arrays_apart(root, view), *parameter_copies(root, view), *recursion.statements,
+            *parameter_copies(root, view), *recursion.statements,
         )
         held = (*called_pointers(code), *recursion.values)
+        unions = union_texts(root, view)
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((held, mandatory, optional, *truth_values, enum_reads, statements, writes, stores)):
+        if reserved is not None and any((held, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         constants = constant_objects(root, view, self.source)
         return _Insertions(
             changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
-            array_flows=accesses_by_the_library.flows,
+            array_flows=accesses_by_the_library.flows, unions=unions,
         )
 
     def read(self, text: str, root: dict, tree: Unit, lengths: frozenset[str]) -> ReadUnit:
@@ -475,10 +490,13 @@ class _Unit:
             return ReadUnit(self.problem(NESTED_TOO_DEEPLY), tree)
         problem = self.changed_meaning(view, inserted.for_clang)
         member_arrays = elements.in_member_arrays(project_declarations(tree, self.ctx.snapshot_dir), tree.declarations)
+        unions = inserted.unions
         tells = WholeProgram(
             member_arrays, literals_behind_pointers(root, view) | inserted.constants.names, writers_used_as_values(root), truth_values_behind_pointers(root),
             *byte_flows(root, is_editable=self.source in self.ctx.spec.sources.editable), array_flows=inserted.array_flows,
             array_lengths=lengths,
+            unions_with_pointers=unions.with_pointers, unions_that_start_open=unions.owners.start_open, function_calls=unions.owners.calls,
+            owners_of_unions=unions.owners.owners,
         )
         return ReadUnit(problem or text, tree, inserted, tells, partial(self.read_every_function, text, root, tree, lengths))
 

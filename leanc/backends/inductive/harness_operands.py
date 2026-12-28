@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
@@ -43,6 +43,12 @@ BYTES_NOT_TOLD = (
     "harness of the cbmc gate does not; Lean C puts the checks for such a _Bool into the editable code there; pass the same objects there"
 )
 
+POINTERS_NOT_TOLD = (
+    "a function can be called again while it uses the address of an object of its own that holds a union with pointers, and only the inductive "
+    "harness makes these calls; Lean C decides by them how CBMC reads such unions in the editable code; make the same calls in the harness of the "
+    "cbmc gate"
+)
+
 
 @dataclass(frozen=True)
 class ConvertedHarness:
@@ -78,7 +84,7 @@ def converted_harness(
     if of_the_lengths is not None:
         return of_the_tool(of_the_lengths)
     [read] = with_arrays_handed_over([read], elsewhere.array_flows)
-    program = elsewhere | read.tells
+    program = replace(elsewhere | read.tells, unions_that_start_open=elsewhere.unions_that_start_open)
     only_here = followed_slots(program.array_flows) - followed_slots(elsewhere.array_flows)
     order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
     read = read.with_order_checks(order.checks_in(harness))
@@ -93,6 +99,8 @@ def converted_harness(
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
             return tool_error(problem.format(parts=", ".join(sorted(map(name_in_the_source, unread)))))
+    if elsewhere.names_pointers_in_unions and not program.names_pointers_in_unions:
+        return tool_error(POINTERS_NOT_TOLD)
     if program.bytes_in_truth_values and not elsewhere.bytes_in_truth_values:
         return tool_error(BYTES_NOT_TOLD)
     texts = {BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}
