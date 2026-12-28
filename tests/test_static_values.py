@@ -11,6 +11,7 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
 from leanc.rules.array_sizes import CODE_IN_A_SIZE
 from leanc.rules.static_values import FLEXIBLE_VALUES, READ_BEHIND_A_POINTER, READ_TOO_EARLY
+from leanc.rules.union_arrays import MARK_OF_AN_ADDED_RECORD
 from leanc.toolchain.tools import find_clang
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
@@ -104,10 +105,16 @@ def test_a_type_name_with_a_qualifier_hides_no_values(tmp_path, declared):
     assert is_misread_at(problem, 3, FLEXIBLE_VALUES.format(code='{7, 1, "ok"}')), problem
 
 
+def checked_as_declared(directory, declared, text):
+    checked = converted(directory, text)
+    assert (MARK_OF_AN_ADDED_RECORD in checked) is ("union" in declared) is (checked != text)
+    return checked
+
+
 @pytest.mark.parametrize("declared", VALUES_THAT_CLANG_DROPS_TOO)
 def test_values_of_an_array_of_length_zero_are_dropped_by_both(tmp_path, declared):
     text = program(declared, "const char *text = (const char *)&m + __builtin_offsetof(__typeof__(m), text);", "*text == 0", "*text == 'o'")
-    assert converted(tmp_path, text) == text and judged(tmp_path, text) == RIGHT
+    assert judged(tmp_path, checked_as_declared(tmp_path, declared, text)) == judged(tmp_path, text) == RIGHT
     (tmp_path / "unit.c").write_text(f"{declared} void *kept = &m;\n", encoding="utf-8")
     code = run_tool([str(find_clang()), "-w", "-S", "-emit-llvm", "-o", "-", "unit.c"], tmp_path).stdout
     assert "@m = " in code and "ok" not in code, code
@@ -116,7 +123,7 @@ def test_values_of_an_array_of_length_zero_are_dropped_by_both(tmp_path, declare
 @pytest.mark.parametrize("declared", WITHOUT_ELEMENTS)
 def test_an_object_without_such_values_is_accepted(tmp_path, declared):
     text = program(f"{MESSAGE} {declared}", "", "m.n == 1" if "zero" in declared else "m.code == 7 || m.code == 0", "0")
-    assert converted(tmp_path, text) == text and judged(tmp_path, text) == RIGHT
+    assert judged(tmp_path, checked_as_declared(tmp_path, declared, text)) == judged(tmp_path, text) == RIGHT
 
 
 def test_cbmc_drops_the_text_of_such_an_object(tmp_path):
