@@ -11,7 +11,7 @@ from record_layout_support import layout_project, tally_source
 
 from leanc.backends.cbmc import bounded_runs, verdict_runs
 from leanc.backends.cbmc.block_size_search import COSTLY_ARRAYS_S, FIRST_TRY_S, LISTED_TRY_S, MOST_BLOCKS_AT_ONCE, SEARCH_S
-from leanc.backends.cbmc.bounded_runs import SHARE_OF_THE_TIME_LIMIT
+from leanc.backends.cbmc.bounded_runs import LOOP_BOUNDS_RULE, SHARE_OF_THE_TIME_LIMIT
 from leanc.backends.cbmc.execution import CbmcRun, tool_problem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, LibraryModels
@@ -49,9 +49,9 @@ class Program:
     needed_bound: int = FOUND[LOOP]
     ran: list[tuple[str, str, float]] = field(default_factory=list)
 
-    def _finds_bounds(self) -> None:
-        search = BoundsSearch(command(verification()), verification(), tried=dict(FOUND), end=SearchEnd.FOUND)
-        self.gate.use_search(search)
+    def _searches(self, *, is_found: bool) -> None:
+        tried = {LOOP: FOUND[LOOP] if is_found else 2}
+        self.gate.use_search(BoundsSearch(command(verification()), verification(), tried=tried, end=SearchEnd.FOUND if is_found else None))
 
     def _results(self, blocks: str) -> list[dict]:
         listed = [OTHER_SIZE | {"status": HOLDS if self.list_is_complete else FAILS}] if blocks == LISTED else []
@@ -67,7 +67,7 @@ class Program:
         is_found = searches and self.found_beside_s < min(limits.timeout_s, 1.0 if needs_s == MEMORY else needs_s)
         if is_found:
             used_s = self.found_beside_s
-            self._finds_bounds()
+            self._searches(is_found=True)
         elif needs_s == MEMORY:
             used_s, errors = 1.0, [{"messageText": OUT_OF_MEMORY, "messageType": "ERROR"}]
         else:
@@ -82,8 +82,8 @@ class Program:
 
     def search_after_the_limit(self, gate, *_):
         gate.used_s += SHARE_OF_THE_TIME_LIMIT * TIME_LIMIT_S
-        if self.is_found_after_a_limit and (gate.search is None or gate.search.end is None):
-            self._finds_bounds()
+        if gate.search is None or gate.search.end is None:
+            self._searches(is_found=self.is_found_after_a_limit)
 
 
 @pytest.fixture(scope="module")
@@ -185,3 +185,27 @@ def test_no_answer_is_lost_and_no_run_is_made_twice_in_the_time_of_a_step(progra
         assert all(sorted(set(given)) == given for given in limits.values()), (seconds, simulated.ran)
         assert simulated.gate.used_s <= time_of_a_step_s(TIME_LIMIT_S), (seconds, simulated.ran)
         assert problem is None or simulated.gate.models.text == ANY_SIZE
+
+
+@pytest.mark.parametrize("known, told", [
+    ({}, "CBMC unrolled these loops to their full bound: f.0"),
+    ({"is_found_after_a_limit": True}, "Lean C had already lowered the loops to f.0: 4"),
+], ids=["no bounds found", "bounds found"])
+def test_only_a_step_without_an_answer_gives_advice_about_the_loops_and_only_once(program, known, told):
+    simulated = program(_needs(NEVER, NEVER, NEVER, NEVER), **known)
+    _, problem = run_for_the_verdict(simulated.gate, "verify")
+    advice = [item.message for item in problem.diagnostics if item.rule_id == LOOP_BOUNDS_RULE]
+    assert len(advice) == 1 and told in advice[0] and not simulated.gate.diagnostics
+    answered = program(_needs(NEVER, NEVER, NEVER, 9), is_found_after_a_limit=True)
+    assert run_for_the_verdict(answered.gate, "verify")[1] is None and not answered.gate.diagnostics
+
+
+def test_bounds_and_sizes_of_one_step_are_the_guess_of_the_next(program):
+    simulated = program(_needs(NEVER, NEVER, NEVER, 9), is_found_after_a_limit=True)
+    assert run_for_the_verdict(simulated.gate, "verify")[1] is None
+    simulated.ran.clear()
+    assert run_for_the_verdict(simulated.gate, "pointers")[1] is None and simulated.ran == [(LISTED, SMALLER, FULL)]
+    simulated.needed_bound, simulated.needs_s[LISTED, APPROVED] = 9, 50
+    simulated.ran.clear()
+    run, problem = run_for_the_verdict(simulated.gate, "pointers")
+    assert problem is None and simulated.ran == [(LISTED, SMALLER, FULL), (LISTED, APPROVED, FULL)] and not run.smaller
