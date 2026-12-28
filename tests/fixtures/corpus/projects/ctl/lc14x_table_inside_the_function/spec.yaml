@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: lc14x-table-inside-the-function
+version: 1
+title: A constant table inside a function with a loop
+requirement: |
+  Return the number of the day in a year of 365 days.
+language: {name: c, standard: c17}
+target:
+  function: day_of_year
+  signature: "int day_of_year(int month, int day)"
+  params:
+    - {name: month, type: "int", description: "1 to 12"}
+    - {name: day, type: "int", description: "1 to 31"}
+  returns:
+    type: int
+    description: "1 to 365"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "the result is a day of the year"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/dates.c]
+  headers: [include/dates.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_dates.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 13
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [day_of_year]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

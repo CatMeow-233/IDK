@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/first.c", "line": 13, "invariant": ["0 <= i", "i <= n", "0 <= kept", "kept <= 7"], "assigns": ["i", "kept"], "decreases": "n - i"}, {"file": "src/second.c", "line": 8, "invariant": ["0 <= count", "count <= n", "0 <= kept", "kept <= 5"], "assigns": ["count", "kept"], "decreases": "n - count"}]}

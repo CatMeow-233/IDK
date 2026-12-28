@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/marks.c", "line": 5, "invariant": ["0 <= *at", "*at <= 6", "-128 <= c", "c <= 127"], "assigns": ["*at", "c"], "decreases": "6 - *at"}, {"file": "src/marks.c", "line": 15, "invariant": ["0 <= i", "i <= n", "low < 65521", "high < 65521", "0 <= seen", "seen <= 1"], "assigns": ["i", "low", "high", "seen"], "decreases": "n - i"}]}

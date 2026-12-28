@@ -1,0 +1,47 @@
+leanc_spec: 1
+spec_id: lc10-end-mark-of-a-row
+version: 1
+title: A range that only the inner loop lists
+requirement: |
+  Write a 0 into the first cell for each row, and mark a row that ends at once.
+language: {name: c, standard: c17}
+target:
+  function: fill_rows
+  signature: "int fill_rows(struct table *t, int rows, int width)"
+  params:
+    - {name: t, type: "struct table *", description: "the table"}
+    - {name: rows, type: "int", description: "number of rows"}
+    - {name: width, type: "int", description: "cells of a row"}
+  returns:
+    type: int
+    description: "cells that were written"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "no row ends at once"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/table.c]
+  headers: [include/table.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_table.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 10
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [fill_rows]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

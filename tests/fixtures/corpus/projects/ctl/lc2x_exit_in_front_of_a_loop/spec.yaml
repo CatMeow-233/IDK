@@ -1,0 +1,49 @@
+leanc_spec: 1
+spec_id: lc2x-exit-in-front-of-a-loop
+version: 1
+title: A goto in front of a loop of a function that calls through a pointer
+requirement: |
+  Call act for each byte, unless the checksum of the bytes is the expected one; return the number of calls.
+language: {name: c, standard: c17}
+target:
+  function: apply_all
+  signature: "int apply_all(const uint8_t *data, int n, const uint8_t *want, handler act)"
+  params:
+    - {name: data, type: "const uint8_t *", description: "bytes"}
+    - {name: n, type: "int", description: "number of bytes"}
+    - {name: want, type: "const uint8_t *", description: "the expected checksum"}
+    - {name: act, type: "handler", description: "called for each byte"}
+  returns:
+    type: int
+    description: "calls that were made"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "the result is n or 0"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/apply.c]
+  headers: [include/apply.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_apply.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [apply_all]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

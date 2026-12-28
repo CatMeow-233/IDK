@@ -1,0 +1,48 @@
+leanc_spec: 1
+spec_id: lc16x-state-of-a-reader
+version: 1
+title: A loop that runs only in one state of a reader
+requirement: |
+  Read the bytes behind the first colon up to a semicolon and hand each to out; return how many there are.
+language: {name: c, standard: c17}
+target:
+  function: body_length
+  signature: "int body_length(const char *s, int n, sink out)"
+  params:
+    - {name: s, type: "const char *", description: "characters"}
+    - {name: n, type: "int", description: "number of characters"}
+    - {name: out, type: "sink", description: "takes one byte"}
+  returns:
+    type: int
+    description: "number of bytes, or -1"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "at most n bytes are read"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/reader.c]
+  headers: [include/reader.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_reader.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 10
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [body_length]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]
