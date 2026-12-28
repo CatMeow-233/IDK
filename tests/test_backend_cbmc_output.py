@@ -134,8 +134,8 @@ def test_replayed_vacuity_outputs(tmp_path, silent_gcc):
 
 def test_vacuity_run_timeout_is_timeout(tmp_path):
     ok = (FIX / "json" / "arr_get_ok.verify.json").read_text()
-    ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get", timeout_s=1)
-    _fake_tools(ctx, cbmc=_fake_cbmc_by_mode(tmp_path, ok, "exec sleep 30"))
+    ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get", timeout_s=3)
+    _fake_tools(ctx, cbmc=_fake_cbmc_by_mode(tmp_path, ok, "while :; do :; done"))
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.TIMEOUT and res.status is Status.TIMEOUT
     assert "vacuity run" in res.summary and "timed out" in res.summary

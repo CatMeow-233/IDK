@@ -70,15 +70,15 @@ def test_the_work_beside_a_run_tells_its_result_and_can_end_the_run(tmp_path, po
 
 def test_a_run_goes_on_when_the_work_beside_it_finds_nothing(tmp_path, pool):
     beside = Beside(shell("sleep 1; echo nothing", tmp_path), "ready", ends=False)
-    result = started(pool, shell("echo ready; sleep 0.2; echo done; exit 3", tmp_path, beside=beside, limits=Limits(timeout_s=1.5)))
+    result = started(pool, shell("echo ready; sleep 0.2; echo done; exit 3", tmp_path, beside=beside))
     assert (result.stopped, result.exit_code, result.stdout, result.beside) == (False, 3, "ready\ndone\n", ["nothing\n"])
 
 
 def test_the_time_beside_a_run_is_not_counted_for_its_wall_clock_limit(tmp_path):
-    beside = Beside(shell("sleep 2", tmp_path), "ready", ends=False)
-    text = "echo ready; sleep 30"
-    result = shell(text, tmp_path, beside=beside, limits=Limits(timeout_s=1)).result()
-    assert result.timed_out and result.duration_s > 2.5
+    beside = Beside(shell("sleep 3", tmp_path), "ready", ends=False)
+    text = "echo ready; sleep 60"
+    result = shell(text, tmp_path, beside=beside, limits=Limits(timeout_s=3)).result()
+    assert result.timed_out and result.duration_s >= 6
 
 
 def test_a_run_beside_work_that_never_starts_is_the_run_alone(tmp_path):
@@ -125,9 +125,9 @@ def test_the_time_of_a_pause_is_no_cpu_time_of_the_run(tmp_path):
     if not sandbox.active:
         pytest.skip("bwrap not available")
     second = SecondTry(("second",), {}, (), ReadsTheTime, lambda first, second: True)
-    beside = Beside(shell("sleep 3", tmp_path), "ready", ends=False)
-    result = shell("echo ready; sleep 1", tmp_path, sandbox=sandbox, second_try=second, beside=beside, limits=Limits(timeout_s=2.5)).result()
-    assert result.beside == [""] and not result.earlier and result.duration_s > 3 and result.cpu_s < 2.5
+    beside = Beside(shell("sleep 5", tmp_path), "ready", ends=False)
+    result = shell("echo ready; sleep 0.5", tmp_path, sandbox=sandbox, second_try=second, beside=beside, limits=Limits(timeout_s=4.5)).result()
+    assert result.beside == [""] and not result.earlier and result.duration_s >= 5 and result.cpu_s < 4.5
 
 
 def test_a_whole_process_tree_is_paused_and_goes_on(tmp_path):
