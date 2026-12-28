@@ -235,7 +235,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
 * 帶契約的迴圈（以及它呼叫的函式）不能 `malloc` 或 `free`：請在迴圈之前配置一塊記憶體，在迴圈之後釋放。
 * `_Bool` 在迴圈之後可以是 0 到 255 的任何值：需要真假值時，在 invariant 中加上 `found == 0 || found == 1`。
 * 內層迴圈本體中宣告、並在離開該迴圈的途中改變的變數，請在該迴圈之前宣告並列入 assigns。從迴圈中呼叫自己的函式，請讓 harness 選擇深度。
-* 函式中的 `static const` 表格不受影響（型別只在該函式中定義時，請在檔案作用域宣告它）。兩個檔案可以有同名的 static 函式與物件。
+* 函式中的 `static const` 表格不受影響（型別只在該函式中定義時，請在檔案作用域宣告它）。兩個檔案可以有同名的 static 函式與物件，以及同名但成員不同的 struct。
 * 呼叫的引數比函式宣告的參數多（`...`）時，若該函式寫入或呼叫任何東西，關卡是 `INCONCLUSIVE`。
 * inductive harness 的 `main` 不能有參數：請寫 `int main(void)`。
 

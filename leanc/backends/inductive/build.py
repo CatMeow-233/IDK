@@ -313,7 +313,7 @@ class _Builder:
         names = names_for_loops(texts, harness) if len(texts) == len(reads) else LoopNames()
         self.result.names = names
         self.contracts = self.contracts.with_names(names.renamed)
-        self.run_by_loops = names.run_by_loops(functions_loops_may_run([*self.result.trees, harness], self.ctx.spec.sources.editable))
+        self.run_by_loops = names.as_checked(functions_loops_may_run([*self.result.trees, harness], self.ctx.spec.sources.editable))
         return names
 
     def check_harness_constants(self) -> BuildProblem | None:

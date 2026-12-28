@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import chain
 from typing import Any
 
@@ -231,7 +231,8 @@ class _Gate:
         evidence = loop_evidence(results, self.build.contracts, harness)
         if evidence.problem is not None and evidence.problem.outcome is Outcome.ERROR:
             return evidence.problem
-        self.runs.loops = dict(evidence.loops)
+        names = self.build.names
+        self.runs.loops = {place: replace(loop, function=names.as_written(loop.function or "") or None) for place, loop in evidence.loops.items()}
         if evidence.problem is not None:
             self.findings.append(Finding(evidence.problem.reason, evidence.problem.describe()))
         unmodelled = unmodelled_functions(checked.run.output, self.build.bodiless)
@@ -343,7 +344,7 @@ class _Gate:
 
     def lost_access(self, steps: ToolSteps, build: InductiveBuild, *, are_checked: bool = False) -> BuildProblem | None:
         program, unwind = build.verify.instrumented, self.runs.unwind
-        return lost_access_problem(steps, program, unwind, build.trees, build.tables, are_checked=are_checked)
+        return lost_access_problem(steps, program, unwind, build.trees, build.tables, names=build.names, are_checked=are_checked)
 
     def look_without_the_contracts(self, steps: ToolSteps) -> None:
         unwind = self.ctx.spec.verification.unwind

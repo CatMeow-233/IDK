@@ -18,12 +18,12 @@ from leanc.rules.loop_sites import Insertion, annotate
 
 __all__ = ["LoopNames", "ReadText", "names_for_loops"]
 
-ID, START_OF_A_VALUE, UNNAMED = "id", b"=", " at "
+ID, START_OF_A_VALUE, NOT_THERE, UNNAMED = "id", b"=", -1, " at "
 TYPE_DECLARATIONS = frozenset({RECORD_DECL, ENUM_DECL, TYPEDEF_DECL})
 LOCAL_VARIABLES = frozenset({VAR_DECL, PARAMETER_DECL})
 MOVE_IT = (
-    "CBMC gives every static object of {function}() any value after a loop of that function, the constant {name} at {place} included; declare "
-    "{name} at file scope"
+    "CBMC gives every static object of {function}() any value after a loop of that function, {name} at {place} included; declare {name} at "
+    "file scope"
 )
 RENAME_IT = (
     "{others} and {source} both have a function or an object named {name}, and CBMC mixes up its variables in the loop contracts of {source}; "
@@ -54,12 +54,11 @@ class LoopNames:
         ends = [(tag.end(), own[tag[1]].removeprefix(tag[1])) for tag in _TAG_RE.finditer(code) if tag[1] in own]
         return annotate(text, [Insertion(end, suffix) for end, suffix in ends])
 
-    def as_written(self, function: str) -> str:
-        return next((old for names in self.renamed.values() for old, new in names.items() if new == function), function)
+    def as_written(self, name: str) -> str:
+        return next((old for names in self.renamed.values() for old, new in names.items() if new == name), name)
 
-    def run_by_loops(self, functions: Collection[str]) -> frozenset[str]:
-        own = {new for names in self.renamed.values() for old, new in names.items() if old in functions}
-        return own.union(functions)
+    def as_checked(self, names: Collection[str]) -> frozenset[str]:
+        return frozenset({new for renamed in self.renamed.values() for old, new in renamed.items() if old in names}.union(names))
 
 
 def _fresh(name: str, owner: str, taken: set[str]) -> str:
@@ -73,9 +72,12 @@ def _looping_functions(unit: Unit) -> Iterator[tuple[str, dict]]:
     return ((name, function) for name, function in unit.functions.items() if any(node[KIND_KEY] in LOOPS for node in nodes(function)))
 
 
-def _is_a_private_constant(node: dict) -> bool:
-    is_static = node[KIND_KEY] == VAR_DECL and node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE and "init" in node
-    return is_static and is_constant_object(node) and all(part[KIND_KEY] != ASM_LABEL_KIND for part in inner(node))
+def _is_static(node: dict) -> bool:
+    return node[KIND_KEY] == VAR_DECL and node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE
+
+
+def _has_a_label(node: dict) -> bool:
+    return any(part[KIND_KEY] == ASM_LABEL_KIND for part in inner(node))
 
 
 def _declared_at_file_scope(unit: Unit) -> Mapping[str, list[dict]]:
@@ -123,24 +125,25 @@ class _Names:
     taken: set[str]
     found: LoopNames = field(default_factory=LoopNames)
 
-    def move_a_constant(self, read: ReadText, function: str, constant: dict, own_types: set[str | None]) -> None:
-        name, spelled = constant[NAME_KEY], type_text(constant)
-        begin, end = source_offset(read.unit.functions[function]), end_of_the_name(constant)
-        value = read.text.encode("utf-8").rfind(START_OF_A_VALUE, end, source_offset(inner(constant)[-1]))
+    def move_an_object(self, read: ReadText, function: str, declared: dict, own_types: set[str | None]) -> None:
+        name, spelled = declared[NAME_KEY], type_text(declared)
+        begin, end = source_offset(read.unit.functions[function]), end_of_the_name(declared)
+        has_a_value = "init" in declared and is_constant_object(declared) and not _has_a_label(declared)
+        value = read.text.encode("utf-8").rfind(START_OF_A_VALUE, end, source_offset(inner(declared)[-1])) if has_a_value else NOT_THERE
         is_known = UNNAMED not in spelled and own_types.isdisjoint(_WORD_RE.findall(spelled))
-        if not is_known or value < 0 or not _spells(read.text, name, [end]):
-            file, line = constant[PLACE_KEY]
+        if not is_known or value == NOT_THERE or not _spells(read.text, name, [end]):
+            file, line = declared[PLACE_KEY]
             self.found.remedies.append(MOVE_IT.format(function=function, name=name, place=f"{file}:{line}"))
             return
         new = _fresh(name, function, self.taken)
-        declared = Wrap(begin, begin, "", AT_FILE_SCOPE.format(type=spelled, name=new))
-        self.found.wraps[read.unit.name] += [declared, Wrap(value, value, "", SAME_OBJECT.format(name=new))]
+        at_file_scope = Wrap(begin, begin, "", AT_FILE_SCOPE.format(type=spelled, name=new))
+        self.found.wraps[read.unit.name] += [at_file_scope, Wrap(value, value, "", SAME_OBJECT.format(name=new))]
 
-    def move_the_constants(self, read: ReadText) -> None:
+    def move_the_objects(self, read: ReadText) -> None:
         for name, function in _looping_functions(read.unit):
             own_types = {node.get(NAME_KEY) for node in nodes(function) if node[KIND_KEY] in TYPE_DECLARATIONS}
-            for constant in filter(_is_a_private_constant, nodes(function)):
-                self.move_a_constant(read, name, constant, own_types)
+            for declared in filter(_is_static, nodes(function)):
+                self.move_an_object(read, name, declared, own_types)
 
     def rename(self, read: ReadText, old: str, others: Sequence[str]) -> None:
         source, ends = read.unit.name, _ends_of_the_name(read.unit, old)
@@ -163,7 +166,7 @@ def names_for_loops(units: Sequence[ReadText], harness: Unit) -> LoopNames:
     records = {unit.name: _records(unit) for unit in (*(read.unit for read in units), harness)}
     declared = {read.unit.name: _declared_at_file_scope(read.unit) for read in units}
     for read in units:
-        names.move_the_constants(read)
+        names.move_the_objects(read)
         for name in _private_names_of_loops(read):
             others = [other for other, listed in declared.items() if other != read.unit.name and name in listed]
             if others and name not in outside:

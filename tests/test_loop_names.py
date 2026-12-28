@@ -42,16 +42,8 @@ def test_a_constant_of_a_looping_function_is_one_of_the_file(tmp_path, declared)
     assert at_file_scope.startswith("static __typeof__(") and at_file_scope.endswith(") days_in_f; ") and "\n" not in at_file_scope
 
 
-KEPT = {
-    "a variable": "static int days[2] = {1, 2};",
-    "a constant of this call": "const int days[2] = {1, 2};",
-    "a constant with a name of its own": 'static const int days __asm__("own") = 3;',
-}
-
-
-@pytest.mark.parametrize("name", KEPT)
-def test_other_objects_of_a_function_stay_as_they_are(tmp_path, name):
-    text = f"int f(int n)\n{{\n    {KEPT[name]}\n    int t = 0;\n    {LOOP.format('(int)sizeof(days)')}\n    return t;\n}}\n"
+def test_a_constant_of_one_call_stays_as_it_is(tmp_path):
+    text = f"int f(int n)\n{{\n    const int days[2] = {{1, 2}};\n    int t = 0;\n    {LOOP.format('days[1]')}\n    return t;\n}}\n"
     names, written = named(tmp_path, ("t.c", text, set()))
     assert written == [text] and names.remedies == []
 
@@ -61,13 +53,22 @@ def test_a_constant_of_a_function_without_a_loop_stays_as_it_is(tmp_path):
     assert named(tmp_path, ("t.c", text, set()))[1] == [text]
 
 
-@pytest.mark.parametrize("declared", ["struct own { int n; }; static const struct own days[1] = {{1}};", "static const struct { int n; } days[1] = {{1}};"])
-def test_a_constant_of_a_type_that_only_the_function_knows_is_named_in_the_message(tmp_path, declared):
-    text = f"int f(int n)\n{{\n    {declared}\n    int t = 0;\n    {LOOP.format('days[0].n')}\n    return t;\n}}\n"
+LEFT = {
+    "a type of the function": "struct own { int n; }; static const struct own days[1] = {{1}};",
+    "an unnamed type": "static const struct { int n; } days[1] = {{1}};",
+    "a variable": "static int days[2] = {1, 2};",
+    "a constant without a value": "static const int days[2];",
+    "a constant with a name of its own": 'static const int days __asm__("own") = 3;',
+}
+
+
+@pytest.mark.parametrize("name", LEFT)
+def test_an_object_that_cannot_move_is_named_in_the_message(tmp_path, name):
+    text = f"int f(int n)\n{{\n    {LEFT[name]}\n    int t = 0;\n    {LOOP.format('(int)sizeof(days)')}\n    return t;\n}}\n"
     names, written = named(tmp_path, ("t.c", text, set()))
     assert written == [text]
     [remedy] = names.remedies
-    assert "the constant days at t.c:" in remedy and remedy.endswith("declare days at file scope")
+    assert "of that function, days at t.c:" in remedy and remedy.endswith("declare days at file scope")
 
 
 FIRST = "static int kept;\nstatic int walk(int n);\nint a(int n) { return walk(n) + sizeof(kept); }\nstatic int walk(int n)\n{\n    for (int i = 0; i < n; i++) kept = i;\n    return kept;\n}\n"
@@ -79,7 +80,7 @@ def test_a_static_name_that_two_files_have_gets_a_name_of_its_own_where_a_contra
     assert first == FIRST.replace("walk", "walk_in_src_first").replace("kept", "kept_in_src_first") and second == SECOND
     assert names.renamed == {"src_first.c": {"kept": "kept_in_src_first", "walk": "walk_in_src_first"}}
     assert names.as_written("walk_in_src_first") == "walk" and names.as_written("b") == "b"
-    assert names.run_by_loops({"walk", "x"}) == {"walk", "walk_in_src_first", "x"}
+    assert names.as_checked({"walk", "x"}) == {"walk", "walk_in_src_first", "x"}
 
 
 def test_a_name_that_the_unit_already_uses_is_not_taken(tmp_path):

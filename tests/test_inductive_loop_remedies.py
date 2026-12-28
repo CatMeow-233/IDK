@@ -32,7 +32,7 @@ def test_a_table_of_a_type_of_the_function_is_named_with_the_way_out(tmp_path, n
     text = TABLE.replace("static const int days[] = {1, 2, 4, 8};", "struct day { int n; };\nstatic const struct day days[] = {{1}, {2}, {4}, {8}};").replace("days[i]", "days[i].n")
     loop = (OF_THE_TABLE[0], [text for text in OF_THE_TABLE[1] if "days" not in text], *OF_THE_TABLE[2:])
     result = checked(tmp_path, function(text.replace("KEPT", "0")), [loop], "0 <= c && c <= 32")
-    assert result.outcome is Outcome.INCONCLUSIVE and "the constant days at src/tally.c:5 included; declare days at file scope" in result.summary
+    assert result.outcome is Outcome.INCONCLUSIVE and "days at src/tally.c:5 included; declare days at file scope" in result.summary
 
 
 KEEP = "static int kept;\n"
