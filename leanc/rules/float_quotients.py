@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from ctypes import c_float
 from dataclasses import replace
 from fractions import Fraction
+from itertools import chain
 from typing import NamedTuple
 
 from leanc.rules.clang_nodes import BINARY_OPERATOR, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, UNEVALUATED
@@ -41,6 +42,7 @@ HIDDEN_FROM_SYMEX = f"); unsigned char {ANY_BYTE}; ({ANY_BYTE} & 1) == 2 ? {ANY_
 INTEGER_TO_FLOAT, FLOAT_TO_FLOAT = "IntegralToFloating", "FloatingCast"
 READ_AGAIN = CASTS | {
     REFERENCE, MEMBER, PARENTHESES, SUBSCRIPT, BINARY_OPERATOR, UNARY_OPERATOR, UNEVALUATED, "ConditionalOperator", "IntegerLiteral", "CharacterLiteral",
+    "FloatingLiteral",
 }
 EFFECTS = STEPS | {"="}
 VECTOR = "vector"
@@ -146,7 +148,7 @@ def read_again(text: str, place: dict, inserted: tuple[Wrap, ...]) -> str:
 
 
 def quotient_in_place(kind: str, dividend: str, assertion: str = "") -> tuple[str, str]:
-    return f"({{ {kind} {DIVIDEND} = ({dividend}), {DIVISOR} = (", f"), {QUOTIENT} = {DIVIDEND} / {DIVISOR}; {assertion}{_exact(kind)}"
+    return f"({{ {kind} {DIVISOR} = (", f"), {DIVIDEND} = ({dividend}), {QUOTIENT} = {DIVIDEND} / {DIVISOR}; {assertion}{_exact(kind)}"
 
 
 def _in_place(code: EvaluatedCode, node: dict, kind: str, assertion: str, inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
@@ -178,19 +180,23 @@ def _constant_quotient(code: EvaluatedCode, node: dict, kind: str) -> tuple[Wrap
     return (Wrap(begin, end, f"(({kind})(", "))"), *(Wrap(source_offset(part), end_offset(part), wider, ")") for part in children(node)))
 
 
+def _assertion_of(code: EvaluatedCode, node: dict, kind: str) -> str | None:
+    dividend, divisor = children(node)
+    if not _may_be_folded_wrongly(code, dividend, divisor, kind):
+        return None
+    return "" if _is_never_subnormal(code, dividend, kind) or _is_a_sure_divisor(code, divisor) else _assertion(kind)
+
+
 def quotient_checks(code: EvaluatedCode, inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
     checks: list[Wrap] = []
+    in_place: list[tuple[dict, str, str]] = []
     for node, kind, is_constant in _divisions(code):
-        dividend, divisor = children(node)
+        assertion = None if is_constant else _assertion_of(code, node, kind)
         if is_constant:
             checks += _constant_quotient(code, node, kind)
-            continue
-        if not _may_be_folded_wrongly(code, dividend, divisor, kind):
-            continue
-        is_sure = _is_never_subnormal(code, dividend, kind) or _is_a_sure_divisor(code, divisor)
-        assertion = "" if is_sure else _assertion(kind)
-        if node["kind"] == COMPOUND_ASSIGNMENT:
-            checks += _in_place(code, node, kind, assertion, inserted)
-        else:
+        elif assertion is not None and node["kind"] == COMPOUND_ASSIGNMENT:
+            in_place.append((node, kind, assertion))
+        elif assertion is not None:
             checks += _between(node, kind, assertion)
-    return tuple(checks)
+    beside = (*checks, *inserted)
+    return *checks, *chain.from_iterable(_in_place(code, *division, beside) for division in in_place)

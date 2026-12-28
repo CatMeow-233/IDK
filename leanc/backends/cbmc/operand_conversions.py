@@ -374,7 +374,8 @@ class _Unit:
         )
 
         def beside_the_quotients(inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
-            return *differences, *quotient_checks(code, inserted), *float_updates(code, inserted), *other_checks
+            quotients = quotient_checks(code, inserted)
+            return *differences, *quotients, *float_updates(code, (*quotients, *inserted)), *other_checks
 
         mandatory = beside_the_quotients(read_again)
         behind_pointers = (

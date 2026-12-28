@@ -67,6 +67,25 @@ def _updates_in_place() -> list[str]:
     return forms
 
 
+CHANGING = """struct row { int head; float at[3]; double sum; };
+static float kept; static float next(void) { kept += 1; return 2.5f; } static double of(struct fields *s, int by) { s->unsigned_31 = s->unsigned_31 + by; return 2.5; }
+static double lifted(double *p) { *p += 1; return 4; } static float raised(float *p) { *p = *p + 1; return 4.0f; } static float counted(int *p) { *p += 8; return 2.5f; }
+"""
+FOLDED_WRONGLY = "(int)(a / b * 0x1p22f) & 3"
+
+
+def _amounts_that_change_the_target() -> list[str]:
+    targets = {
+        "float n = d;": ("n", "raised(&n)"), "float n = d, *p = &n;": ("*p", "raised(p) * 1.5f"), "double n = d, *p = &n;": ("p[0]", "lifted(&n)"),
+        "kept = d;": ("kept", "next()"), "int n = i;": ("n", "counted(&n)"), "int t[2] = {i, 9}, *p = t;": ("p[1]", "counted(t + 1) + 1.0"),
+        "struct fields s = {0}, *p = &s; s.unsigned_31 = i;": ("p->unsigned_31", "of(&s, 6)"), "short n = i;": ("n", "({ n = n + 5; 2.5f; })"),
+        "float n = d; ": ("n", "({ n = n + 5; 2.5f; })"), "float m = 3, n = d;": ("m", "(n /= raised(&n)) + raised(&m)"),
+        "struct row r = {i, {d, 2, 3}, d}, *p = &r;": ("p->at[i & 1]", "raised(&p->at[i & 1])"), "struct row r = {i, {1, 2, 3}, d}, *p = &r;": ("p->sum", "lifted(&p->sum)"),
+        "struct row r = {i, {1, 2, 3}, d};": ("r.head", "(d > 1 ? counted(&r.head) : 0.5)"),
+    }
+    return [f"{start} double v = ({target} {sign}= {amount}); return v * 100 + {target};" for start, (target, amount) in targets.items() for sign in "/+*"]
+
+
 @pytest.mark.parametrize("matrix, most", [
     (_values_of_bit_fields, None), (_bit_fields_as_floating_values, 10), (_updates_in_place, 10),
 ], ids=["a floating value in a bit-field", "a bit-field as a floating value", "a floating value added in place"])
@@ -85,5 +104,20 @@ def test_a_bit_field_of_a_static_object_that_is_initialised_from_a_number_has_th
     forms = ["return x.percent * 100 + x.on * 10 + x.c;", "return t[0].percent + t[1].c;", "return g.n + g.in[0].percent * 10 + g.in[0].on * 100 + g.in[0].c;"]
     values = native_values(tmp_path, fields + objects, forms, INPUTS[:1])
     text = model_program(fields + objects, forms, INPUTS[:1], values)
+    assert wrong_forms(tmp_path, converted_program(tmp_path, text), forms) == (set(), set(), set())
+    assert wrong_forms(tmp_path, text, forms)[0] == set(forms)
+
+
+def test_the_target_is_read_after_an_amount_that_changes_it(tmp_path):
+    forms, declarations = _amounts_that_change_the_target(), DECLARATIONS + CHANGING
+    text = model_program(declarations, forms, INPUTS, native_values(tmp_path, declarations, forms, INPUTS))
+    assert wrong_forms(tmp_path, converted_program(tmp_path, text), forms) == (set(), set(), set())
+
+
+def test_a_target_that_is_named_twice_is_the_same_element_both_times(tmp_path):
+    start, end = "float a = 1.29f, b = 0.33f;", "return t[0] + 100 * t[1] + 1e4 * t[2] + 1e6 * t[3];"
+    updates = {"float": ("/= 2.5f", "/= d"), "int": ("+= 1.5f", "/= (float)d")}
+    forms = [f"{start} {kind} t[4] = {{4, 8, 12, 16}}; t[{FOLDED_WRONGLY}] {update}; {end}" for kind, chosen in updates.items() for update in chosen]
+    text = model_program("", forms, INPUTS[1:3], native_values(tmp_path, "", forms, INPUTS[1:3]))
     assert wrong_forms(tmp_path, converted_program(tmp_path, text), forms) == (set(), set(), set())
     assert wrong_forms(tmp_path, text, forms)[0] == set(forms)
