@@ -19,6 +19,7 @@ ENUM_TAG_ID, POINTER_TYPE_ID, CONSTANT_ID = "c_enum_tag", "pointer", "constant"
 RECORD_TAG_IDS = frozenset({"struct_tag", "union_tag"})
 INTEGER_IDS = frozenset({"signedbv", "unsignedbv"})
 BITS_OF_A_REGISTER = 32
+THE_DECLARED_NAME = "it"
 SPELLED_KINDS = {
     "struct_tag": "struct", "union_tag": "union", ENUM_TAG_ID: "enum", "c_bool": "_Bool", "empty": "void", CODE_TYPE_ID: "a function",
 }
@@ -29,17 +30,26 @@ _NEEDLESS_SIGNED_RE = re.compile(r"\bsigned (?!char)")
 class _Pair:
     here: Any
     there: Any
-    part: str = "it"
-
-    def of_another(self, here: Any, there: Any, part: str = "") -> _Pair:
-        return _Pair(here, there, part or self.part)
+    part: str = THE_DECLARED_NAME
+    around: tuple[Any, Any] | None = None
 
     @property
     def nodes(self) -> tuple[Any, Any]:
         return self.here, self.there
 
+    @property
+    def shown(self) -> tuple[Any, Any]:
+        return self.around or self.nodes
+
+    def inside(self, here: Any, there: Any) -> _Pair:
+        return _Pair(here, there, self.part, self.shown)
+
+    def its(self, part: str) -> str:
+        return f"its {part}" if self.part == THE_DECLARED_NAME else f"the {part} of {self.part}"
+
     def differ(self) -> str:
-        return f"{self.part} is {_spelled(self.here)} in the one and {_spelled(self.there)} in the other"
+        here, there = map(_spelled, self.shown)
+        return f"{self.part} is {here} in the one and {there} in the other"
 
 
 def _tag(node: Any) -> str:
@@ -106,7 +116,7 @@ class _Comparison:
             names = {node_id(named_sub(node, C_NAME_KEY)) for node in pair.nodes} - {None}
             are_alike = len(names) < 2 and _attributes(pair.here) == _attributes(pair.there)
         elements = zip(pair.here.get("sub") or [], pair.there.get("sub") or [])
-        return [pair.of_another(*nodes) for nodes in elements] if are_alike else pair.differ()
+        return [pair.inside(*nodes) for nodes in elements] if are_alike else pair.differ()
 
     def _are_alike_integers(self, pair: _Pair) -> bool:
         kinds = set()
@@ -135,9 +145,7 @@ class _Comparison:
             places = " and ".join(record.where() for record in records)
             return f"the members of {_spelled(pair.here)} are not the same ({places})"
         record = _spelled(pair.here)
-        return [
-            pair.of_another(here, there, f"member {name} of {record}") for (name, here), (_, there) in zip(*members)
-        ]
+        return [_Pair(here, there, f"member {name} of {record}") for (name, here), (_, there) in zip(*members)]
 
 
 def _names_no_parameters(function: Any) -> bool:
@@ -146,14 +154,14 @@ def _names_no_parameters(function: Any) -> bool:
 
 
 def _following_in_functions(pair: _Pair) -> list[_Pair] | str:
-    results = pair.of_another(*(named_sub(node, "return_type") for node in pair.nodes), "its result")
+    results = _Pair(*(named_sub(node, "return_type") for node in pair.nodes), pair.its("result"))
     if any(map(_names_no_parameters, pair.nodes)):
         return [results]
     parameters = [[named_sub(part, "type") for part in _parts(node, "parameters")] for node in pair.nodes]
     take_more = {named_sub(named_sub(node, "parameters"), "ellipsis") is not None for node in pair.nodes}
     if len(parameters[0]) != len(parameters[1]) or len(take_more) > 1:
-        return "the parameters are not the same in number"
-    return [results, *(pair.of_another(*types, f"its parameter {position}") for position, types in enumerate(zip(*parameters), 1))]
+        return f"{pair.its('parameters')} are not the same in number"
+    return [results, *(_Pair(*types, pair.its(f"parameter {position}")) for position, types in enumerate(zip(*parameters), 1))]
 
 
 def incompatible_declarations(units: Sequence[UnitTable]) -> list[str]:

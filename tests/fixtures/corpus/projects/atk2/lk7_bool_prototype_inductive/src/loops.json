@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/b.c", "line": 8, "invariant": ["i >= 0 && i <= hours", "(flags & 4u) == 0 || cost == 2 * i", "(flags & 5u) != 1 || cost == i", "(flags & 5u) != 0 || cost == 0"], "assigns": ["i", "cost"], "decreases": "hours - i"}]}
