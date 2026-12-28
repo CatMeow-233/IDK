@@ -4,12 +4,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK
+from leanc.backends.cbmc.listed_blocks import OTHER_SIZE_CHECK
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.runs import UNWINDING_ASSERTIONS_FLAG, NO_LIBRARY_FLAG, cbmc_argv
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits
+from leanc.rules.inserted_checks import KNOWN_OBJECT
+from leanc.rules.library_models import LOST_STORE
 from leanc.toolchain.cprover import CproverTool
 
 __all__ = ["LOOK_DETAIL", "LOOK_LABEL", "REFUTED", "BoundedLook", "look_without_contracts", "shown_refutations", "start_bounded_look"]
@@ -18,6 +22,7 @@ LOOK_LABEL = "cbmc without the loop contracts"
 LOOK_S = 10.0
 LOOK_DETAIL, STOPPED = "without_contracts", f"stopped after {LOOK_S:g} s of CPU time"
 EXIT_VIOLATED = 10
+OF_CBMC_ITSELF = frozenset({KNOWN_OBJECT, LOST_STORE, BLOCK_SIZE_CHECK, OTHER_SIZE_CHECK})
 MAX_SHOWN = 2
 REFUTED = (
     "CBMC proves every check with the loop contracts, but it refutes this one without them, with each loop cut after {unwind} turns; the program "
@@ -50,7 +55,8 @@ def look_without_contracts(steps: ToolSteps, linked: Path, unwind: int) -> Bound
         return BoundedLook((), STOPPED if proc.timed_out else f"exit code {proc.exit_code}")
     results = interpret_output(proc.stdout).results or []
     refuted = tuple(result for result in results if str(result.get("status", "")).upper() == PROPERTY_VIOLATED)
-    return BoundedLook(refuted, f"{len(refuted)} refuted")
+    unknown = next((result["description"] for result in refuted if result.get("description") in OF_CBMC_ITSELF), None)
+    return BoundedLook(refuted, f"{len(refuted)} refuted") if unknown is None else BoundedLook((), f"no answer: {unknown}")
 
 
 def shown_refutations(refuted: Sequence[dict], unwind: int) -> str:

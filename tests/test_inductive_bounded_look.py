@@ -10,6 +10,7 @@ from leanc.backends.inductive import bounded_look
 from leanc.backends.inductive.bounded_look import LOOK_S, REFUTED, BoundedLook, look_without_contracts, shown_refutations
 from leanc.backends.inductive.steps import StepRun
 from leanc.foundation.runner import Limits, ProcResult
+from leanc.rules.inserted_checks import KNOWN_OBJECT
 
 VIOLATED = {"property": "main.assertion.1", "description": "assertion c == n", "status": "FAILURE"}
 NO_ANSWERS = {
@@ -18,6 +19,7 @@ NO_ANSWERS = {
     "no results": {"exit_code": 10, "stdout": "[]"},
     "an error": {"exit_code": 6, "stdout": json.dumps([{"result": [VIOLATED]}])},
     "every check holds": {"exit_code": 0, "stdout": json.dumps([{"result": [{**VIOLATED, "status": "SUCCESS"}]}])},
+    "a check of what CBMC itself knows fails": {"exit_code": 10, "stdout": json.dumps([{"result": [VIOLATED, {**VIOLATED, "description": KNOWN_OBJECT}]}])},
     "nothing decided": {"exit_code": 10, "stdout": json.dumps([{"result": [{**VIOLATED, "status": "UNKNOWN"}]}])},
 }
 
