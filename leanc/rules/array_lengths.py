@@ -12,11 +12,12 @@ from leanc.rules.clang_nodes import ADDRESS_OF, BINARY_OPERATOR, DEREFERENCE, RE
 from leanc.rules.clang_tree import (
     CASTS, IMPLICIT_CAST, PARENTHESES, POINTER_CAST, MisreadCode, Wrap, children, end_of_the_name, has_source, nodes, source_offset, spelled_type, without_casts,
 )
+from leanc.rules.member_arrays import records_by_name, type_name
 
 __all__ = [
-    "CHANGED_BY_A_LENGTH", "NO_LENGTH", "TWO_LENGTHS", "UNKNOWN", "UNKNOWN_LENGTH_BEHIND_A_POINTER", "OUTSIDE_FUNCTIONS", "UNWRITTEN_LENGTH", "Lengths",
+    "CHANGED_BY_A_LENGTH", "NO_LENGTH", "OWN_RECORD", "TWO_LENGTHS", "UNKNOWN", "UNKNOWN_LENGTH_BEHIND_A_POINTER", "OUTSIDE_FUNCTIONS", "UNWRITTEN_LENGTH", "Lengths",
     "array_type", "length_of", "lengths_by_name", "listed_for", "listed_lengths", "places_of_two_lengths", "refuse_another_program", "refuse_unwritten_lengths",
-    "start_of_the_lengths", "uses_of_open_arrays", "written_lengths",
+    "start_of_the_lengths", "uses_of_unknown_objects", "written_lengths",
 ]
 
 Lengths = Mapping[str, frozenset[str]]
@@ -36,6 +37,10 @@ UNKNOWN_LENGTH_BEHIND_A_POINTER = (
 NO_LENGTH = (
     "no file that is checked defines the array `{name}`, and no header gives it a length, so nothing can check its bounds; write the length at its "
     "declaration in the header, or define the array in the harness (a length that only an editable file declares does not count)"
+)
+OWN_RECORD = (
+    "no file that is checked defines the object `{name}`, and only an editable file says what its type holds, so nothing can check its bounds; "
+    "define the type in the header, or the object in the harness"
 )
 CHANGED_BY_A_LENGTH = (
     "the length of an array that the file completes further down changes other code above, for example a typeof of that array; write the length "
@@ -66,7 +71,7 @@ def length_of(node: dict) -> str | None:
 
 
 @dataclass(frozen=True)
-class _Array:
+class _Variable:
     name: str
     is_shared: bool
     declarations: list[dict] = field(default_factory=list)
@@ -74,6 +79,15 @@ class _Array:
     @property
     def is_defined(self) -> bool:
         return any(node.get(STORAGE_CLASS_KEY) != EXTERN_STORAGE or node.get("init") for node in self.declarations)
+
+    @property
+    def is_an_array(self) -> bool:
+        return length_of(self.declarations[0]) is not None
+
+    def told_by(self, records: Mapping[str, dict]) -> dict | None:
+        if self.is_an_array:
+            return next(filter(length_of, self.declarations), None)
+        return records.get(type_name(spelled_type(self.declarations[0]["type"])))
 
     def length(self, elsewhere: Lengths) -> str:
         lengths = {length for length in map(length_of, self.declarations) if length}
@@ -84,18 +98,18 @@ class _Array:
         return next(iter(lengths), UNKNOWN)
 
 
-def _arrays(declarations: list[dict]) -> dict[str, _Array]:
+def _variables(declarations: list[dict]) -> dict[str, _Variable]:
     outside_functions = {node["id"]: node for node in declarations if node["kind"] == VAR_DECL}
     of_this_file = {node["name"] for node in outside_functions.values() if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE}
-    by_name: dict[str, _Array] = {}
-    found: dict[str, _Array] = {}
+    by_name: dict[str, _Variable] = {}
+    found: dict[str, _Variable] = {}
     for node in chain.from_iterable(map(nodes, declarations)):
-        if node["kind"] == VAR_DECL and length_of(node) is not None:
-            name, array = node["name"], _Array(node["name"], is_shared=False)
+        if node["kind"] == VAR_DECL:
+            name, variable = node["name"], _Variable(node["name"], is_shared=False)
             if node["id"] in outside_functions or node.get(STORAGE_CLASS_KEY) == EXTERN_STORAGE:
-                array = by_name.setdefault(name, _Array(name, name not in of_this_file))
-            array.declarations.append(node)
-            found[node["id"]] = array
+                variable = by_name.setdefault(name, _Variable(name, name not in of_this_file))
+            variable.declarations.append(node)
+            found[node["id"]] = variable
     return found
 
 
@@ -103,9 +117,9 @@ def _is_open(node: dict) -> bool:
     return node["kind"] == REFERENCE and length_of(node) == UNKNOWN
 
 
-def _read_too_early(root: dict, elsewhere: Lengths) -> Iterator[tuple[dict, _Array, str]]:
+def _read_too_early(root: dict, elsewhere: Lengths) -> Iterator[tuple[dict, _Variable, str]]:
     references = [node for node in nodes(root) if _is_open(node)]
-    arrays = _arrays(children(root)) if references else {}
+    arrays = _variables(children(root)) if references else {}
     for reference in references:
         array = arrays[reference["referencedDecl"]["id"]]
         length = array.length(elsewhere)
@@ -178,9 +192,13 @@ def _addresses_that_stay_numbers(root: dict) -> Iterator[dict]:
             yield from map(_array_whose_address, children(node))
 
 
-def uses_of_open_arrays(declarations: list[dict], known: Collection[str]) -> Iterator[tuple[str, dict]]:
-    arrays = _arrays(declarations)
-    unknown = {identity for identity, array in arrays.items() if array.is_shared and array.name not in known}
+def uses_of_unknown_objects(declarations: list[dict], listed: Collection[str]) -> Iterator[tuple[str, dict]]:
+    known, told = lengths_by_name(listed), _told(listed, COUNTS + ONLY_EDITABLE_CODE_SAYS_SO)
+    unknown = {
+        identity
+        for identity, variable in _variables(declarations).items()
+        if variable.is_shared and variable.name not in known and (variable.is_an_array or variable.name in told)
+    }
     for declaration in declarations:
         function = declaration["name"] if declaration["kind"] == FUNCTION_DECL else OUTSIDE_FUNCTIONS
         references = (node for node in clang_nodes.nodes(declaration) if node["kind"] == REFERENCE)
@@ -191,11 +209,15 @@ def uses_of_open_arrays(declarations: list[dict], known: Collection[str]) -> Ite
 
 def listed_lengths(root: dict, is_editable: Callable[[str], bool]) -> frozenset[str]:
     listed: set[str] = set()
-    for array in _arrays(children(root)).values():
-        first = next((node for node in array.declarations if array.is_shared and length_of(node)), None)
-        if first is not None:
-            counts = array.is_defined or PLACE_KEY not in first or not is_editable(first[PLACE_KEY][0])
-            listed.add(f"{array.name}{COUNTS if counts else ONLY_EDITABLE_CODE_SAYS_SO}{array.length({})}")
+    named = records_by_name(children(root)).items()
+    records = {name: record for name, same in named for record in same if record.get("completeDefinition")}
+    for variable in _variables(children(root)).values():
+        told = variable.told_by(records) if variable.is_shared else None
+        if told is not None:
+            is_of_editable_code = PLACE_KEY in told and is_editable(told[PLACE_KEY][0])
+            if variable.is_defined or variable.is_an_array or is_of_editable_code:
+                mark = ONLY_EDITABLE_CODE_SAYS_SO if is_of_editable_code and not variable.is_defined else COUNTS
+                listed.add(f"{variable.name}{mark}{variable.length({})}")
     return frozenset(listed)
 
 
@@ -212,13 +234,13 @@ def lengths_by_name(listed: Iterable[str]) -> dict[str, frozenset[str]]:
 
 
 def listed_for(declarations: list[dict], listed: Iterable[str]) -> frozenset[str]:
-    names = {array.name for array in _arrays(declarations).values() if array.is_shared}
+    names = {array.name for array in _variables(declarations).values() if array.is_shared}
     return frozenset(entry for entry in listed if _LISTED_RE.fullmatch(entry)[1] in names)
 
 
 def places_of_two_lengths(declarations: list[dict], listed: Iterable[str]) -> Iterator[tuple[dict, str]]:
     told = {name: lengths for name, lengths in _told(listed, COUNTS + ONLY_EDITABLE_CODE_SAYS_SO).items() if len(lengths) > 1}
-    for array in _arrays(declarations).values() if told else ():
+    for array in _variables(declarations).values() if told else ():
         if array.is_shared and array.name in told:
             lengths = " and ".join(sorted(told[array.name]))
             yield next(filter(length_of, array.declarations), array.declarations[0]), TWO_LENGTHS.format(name=array.name, lengths=lengths)

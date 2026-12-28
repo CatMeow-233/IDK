@@ -21,8 +21,8 @@ from leanc.rules.address_values import refuse_address_values
 from leanc.rules.array_flows import concerns, every_slot, followed_slots
 from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_lengths import (
-    NO_LENGTH, OUTSIDE_FUNCTIONS, Lengths, lengths_by_name, listed_lengths, places_of_two_lengths, refuse_another_program, refuse_unwritten_lengths,
-    uses_of_open_arrays, written_lengths,
+    NO_LENGTH, OUTSIDE_FUNCTIONS, OWN_RECORD, Lengths, length_of, listed_lengths, places_of_two_lengths, refuse_another_program,
+    refuse_unwritten_lengths, uses_of_unknown_objects, written_lengths,
 )
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.assembly import assembly_checks
@@ -274,7 +274,7 @@ def with_arrays_handed_over(units: Iterable[ReadUnit], elsewhere: Collection[str
     return [unit.following(followed) if unit.following and concerns(unit.tells.array_flows, followed) else unit for unit in units]
 
 
-def _misread_array(unit: Unit, node: dict, why: str) -> ToolProblem:
+def _misread_object(unit: Unit, node: dict, why: str) -> ToolProblem:
     file, line = node[PLACE_KEY]
     place = Location(file=file, line=line)
     summary = f"{place.short()}: {why}"
@@ -283,15 +283,16 @@ def _misread_array(unit: Unit, node: dict, why: str) -> ToolProblem:
 
 
 def array_length_problem(units: Iterable[Unit], listed: Collection[str]) -> ToolProblem | None:
-    units, known = list(units), lengths_by_name(listed)
+    units = list(units)
     for unit in units:
         for declaration, why in places_of_two_lengths(unit.declarations, listed):
-            return _misread_array(unit, declaration, why)
-    uses = [(unit, function, use) for unit in units for function, use in uses_of_open_arrays(unit.declarations, known)]
+            return _misread_object(unit, declaration, why)
+    uses = [(unit, function, use) for unit in units for function, use in uses_of_unknown_objects(unit.declarations, listed)]
     run = functions_main_may_run(units) | {OUTSIDE_FUNCTIONS} if uses else frozenset()
     for unit, function, use in uses:
         if function in run:
-            return _misread_array(unit, use, NO_LENGTH.format(name=use["referencedDecl"]["name"]))
+            why = OWN_RECORD if length_of(use) is None else NO_LENGTH
+            return _misread_object(unit, use, why.format(name=use["referencedDecl"]["name"]))
     return None
 
 

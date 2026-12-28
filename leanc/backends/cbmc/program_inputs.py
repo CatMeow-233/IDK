@@ -35,7 +35,7 @@ from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
-from leanc.rules.array_lengths import Lengths, lengths_by_name, uses_of_open_arrays
+from leanc.rules.array_lengths import Lengths, lengths_by_name, uses_of_unknown_objects
 from leanc.rules.clang_nodes import Unit as SyntaxTree
 from leanc.rules.named_arrays import has_array_checks
 from leanc.rules.pointer_stores import LostStore
@@ -345,14 +345,16 @@ def _operands_converted(
     return operands_converted(ctx, limits, unit.source, whole, directory, run, ctx.spec.effective_cbmc_checks(), lengths)
 
 
-def _reads_one_of(arrays: Collection[str], unit: SyntaxTree | None) -> bool:
-    return unit is not None and any(use["referencedDecl"]["name"] in arrays for _, use in uses_of_open_arrays(unit.declarations, arrays))
+def _reads_a_length(listed: Collection[str], unit: SyntaxTree | None) -> bool:
+    known = lengths_by_name(listed)
+    return unit is not None and any(use["referencedDecl"]["name"] in known for _, use in uses_of_unknown_objects(unit.declarations, listed))
 
 
 def _read(ctx: BackendContext, limits: Limits, units: Iterable[_Unit], invocations: list[ToolInvocation]) -> list[ReadUnit]:
     read = [(unit, _operands_converted(ctx, limits, unit, invocations, {})) for unit in units]
-    known = lengths_by_name(length for _, once in read for length in once.tells.array_lengths)
-    return [_operands_converted(ctx, limits, unit, invocations, known) if _reads_one_of(known, once.tree) else once for unit, once in read]
+    listed = frozenset().union(*(once.tells.array_lengths for _, once in read))
+    known = lengths_by_name(listed)
+    return [_operands_converted(ctx, limits, unit, invocations, known) if _reads_a_length(listed, once.tree) else once for unit, once in read]
 
 
 def _with_text(unit: _Unit, text: str) -> _Unit:

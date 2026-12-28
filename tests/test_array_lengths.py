@@ -13,7 +13,7 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.operand_conversions import array_length_problem
 from leanc.foundation.status import Outcome
 from leanc.rules.array_lengths import (
-    CHANGED_BY_A_LENGTH, NO_LENGTH, TWO_LENGTHS, UNKNOWN_LENGTH_BEHIND_A_POINTER, UNWRITTEN_LENGTH, length_of, lengths_by_name, listed_for,
+    CHANGED_BY_A_LENGTH, NO_LENGTH, OWN_RECORD, TWO_LENGTHS, UNKNOWN_LENGTH_BEHIND_A_POINTER, UNWRITTEN_LENGTH, length_of, lengths_by_name, listed_for,
     places_of_two_lengths, refuse_another_program,
 )
 from leanc.rules.clang_tree import MisreadCode
@@ -189,6 +189,36 @@ def test_an_array_that_nobody_gives_a_length_is_refused_where_its_elements_are_u
     assert isinstance(read.text, str) and (is_misread_at(problem, 3, NO_LENGTH.format(name="t")) if is_used else problem is None), problem
 
 
+OPAQUE, PAIR = "struct pair; extern const struct pair limit;", "struct pair { int a, b[3]; };"
+OF_A_RECORD = {
+    "a member": (f"{PAIR} int f(int i) {{ return limit.b[i & 1]; }}", True),
+    "its address": (f"{PAIR} static const int *f(int i) {{ return &limit.a + i; }}", True),
+    "an address that is compared": (f"{PAIR} int f(const struct pair *p) {{ return p == &limit; }}", False),
+    "an object that the file defines": (f"{PAIR} const struct pair limit = {{1}}; int f(int i) {{ return limit.b[i & 1]; }}", False),
+    "a type of the header": (f'\n# 9 "include/w.h" 1\n{PAIR}\n# 3 "src/impl.c" 2\nint f(int i) {{ return limit.b[i & 1]; }}', False),
+    "a type name of the header": (f"typedef struct pair limits; extern limits more; {PAIR} int f(int i) {{ return more.b[i & 1]; }}", True),
+}
+
+
+@pytest.mark.parametrize("name", sorted(OF_A_RECORD))
+def test_an_object_whose_type_only_the_editable_file_knows_is_refused(tmp_path, name):
+    declarations, is_used = OF_A_RECORD[name]
+    read = checked_text(tmp_path, f"{START}{OPAQUE} {declarations}\nint main(void) {{ f(0); return 0; }}\n", ())
+    problem, why = array_length_problem([read.tree], read.tells.array_lengths), OWN_RECORD.format(name="more" if "more" in declarations else "limit")
+    assert isinstance(read.text, str) and (is_misread_at(problem, 3, why) if is_used else problem is None), problem
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+@pytest.mark.parametrize(
+    "in_the_harness, outcome", [("", Outcome.INCONCLUSIVE), (PAIR, Outcome.INCONCLUSIVE), (f"{PAIR}\nconst struct pair limit = {{4, {{4, 4, 4}}}};", Outcome.PASS)],
+)
+def test_the_gate_wants_to_see_the_type_or_the_object(tmp_path, in_the_harness, outcome):
+    source = SOURCE.replace("DEFINITION", f"{PAIR} {TABLE}").replace("CLAIM", "limit.b[count & 1] == 4 || limit.b[0] != limit.b[0]")
+    harness = HARNESS.replace("int main(void)", f"{in_the_harness}\nint main(void)")
+    result = run_cbmc(layout_project(tmp_path, source=source, header=HEADER.replace("LAST", "3").replace("#endif", f"{OPAQUE}\n#endif"), harness=harness))
+    assert result.outcome is outcome and (OWN_RECORD.format(name="limit") in result.summary) is (outcome is Outcome.INCONCLUSIVE), result.summary
+
+
 def test_cbmc_lets_one_path_speak_for_all_in_an_array_that_nobody_gives_a_length(tmp_path):
     text = program("extern int t[], u[4];", "if (v > 7) t[2] = 7; if (v > 7) u[2] = 7;", "u[3] == u[3]", "t[2] == 7").replace("[4]", "[]")
     assert judged(tmp_path, text) == ("SUCCESS", "SUCCESS")
@@ -323,10 +353,17 @@ def test_the_inductive_gate_takes_the_length_from_another_file(tmp_path, stored,
 
 
 @pytest.mark.usefixtures("needs_toolchain")
-def test_the_inductive_gate_compares_the_lengths_of_its_own_harness(tmp_path):
-    source = COUNTED.replace("MARKS", "extern int marks[8];").replace("LAST", "2").replace("CLAIM", "1")
+@pytest.mark.parametrize(
+    "declared, claim, why",
+    [
+        ("extern int marks[8];", "1", TWO_LENGTHS.format(name="marks", lengths="3 and 8")),
+        (f"int marks[3]; {OPAQUE} {PAIR}", "limit.b[2] == limit.b[2]", OWN_RECORD.format(name="limit")),
+    ],
+)
+def test_the_inductive_gate_compares_the_editable_code_with_its_own_harness(tmp_path, declared, claim, why):
+    source = COUNTED.replace("MARKS", declared).replace("LAST", "2").replace("CLAIM", claim)
     result = inductive_outcome(tmp_path, source, COUNTDOWN, "extern int marks[3];\n")
-    assert result.outcome is Outcome.INCONCLUSIVE and TWO_LENGTHS.format(name="marks", lengths="3 and 8") in result.summary, result.summary
+    assert result.outcome is Outcome.INCONCLUSIVE and why in result.summary, result.summary
 
 
 @pytest.mark.usefixtures("needs_toolchain")
