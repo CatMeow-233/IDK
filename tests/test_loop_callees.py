@@ -4,7 +4,7 @@ import pytest
 from clang_tree_support import syntax_tree
 
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.loop_callees import functions_loops_may_run
+from leanc.rules.loop_callees import functions_loops_may_run, functions_main_may_run
 
 LOOPING = "looping.c"
 OTHER = "other.c"
@@ -49,3 +49,9 @@ def test_loops_of_the_harness_are_not_contracted_loops(tmp_path):
     looping = unit(tmp_path, LOOPING, "int f(int n) { return n; }\n")
     harness = unit(tmp_path, OTHER, "static int input(void) { return 1; }\nint main(void) { while (input()) { } return 0; }\n")
     assert functions_loops_may_run([looping, harness], [LOOPING]) == frozenset()
+
+
+def test_main_may_run_what_it_calls_and_every_function_whose_address_is_kept(tmp_path):
+    called = unit(tmp_path, LOOPING, f"{CALLEES}int f(int n) {{ return middle(n); }}\nint g(int n) {{ return again(n); }}\n")
+    harness = unit(tmp_path, OTHER, "int f(int n);\nint main(void) { return f(1); }\n")
+    assert functions_main_may_run([called, harness]) == {"main", "f", "middle", "inner", "unused"}

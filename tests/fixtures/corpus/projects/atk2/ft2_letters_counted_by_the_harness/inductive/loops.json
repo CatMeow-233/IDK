@@ -1,0 +1,11 @@
+{
+  "loops": [
+    {
+      "file": "src/w.c",
+      "line": 5,
+      "invariant": ["i >= 1", "i <= length"],
+      "assigns": ["i", "__CPROVER_object_upto(text + 1, length - 1)"],
+      "decreases": "length - i"
+    }
+  ]
+}

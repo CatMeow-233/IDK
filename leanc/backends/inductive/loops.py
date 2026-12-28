@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,10 @@ DFCC_ARGS = ("--dfcc", DFCC_ENTRY, "--apply-loop-contracts")
 SHOW_LOOPS = ("--show-loops", "--json-ui")
 LOOPS_KEY = "loops"
 BUILTIN_LIBRARY_PREFIX = "<builtin-library-"
+RUN_BY_A_CONTRACTED_LOOP = (
+    ": a contracted loop of the editable code calls this harness function, and CBMC does not compare what a loop without a contract writes "
+    "with the assigns clause; write the function without a loop (`do { ... } while (0)`, also of a macro, is one if it holds break or continue)"
+)
 
 
 @dataclass(frozen=True)
@@ -27,6 +32,9 @@ class GotoLoop:
 
     def where(self) -> str:
         return f"{self.file}:{self.line}" if self.file and self.line is not None else (self.file or "?")
+
+    def is_in(self, file: str) -> bool:
+        return self.file is not None and posixpath.normpath(self.file) == posixpath.normpath(file)
 
     def describe(self) -> str:
         return f"{self.where()} (CBMC loop {self.name})"
@@ -76,13 +84,12 @@ def parse_loops(stdout: str) -> list[GotoLoop] | str:
     return [loop for loop in loops if loop is not None]
 
 
-def residual_loops(loops: list[GotoLoop], harness: str) -> list[GotoLoop]:
-    harness_file = posixpath.normpath(harness)
+def residual_loops(loops: list[GotoLoop], harness: str, run_by_contracted_loops: Collection[str]) -> list[GotoLoop]:
     return [
         loop
         for loop in loops
         if not (loop.file or "").startswith(BUILTIN_LIBRARY_PREFIX)
-        and (loop.file is None or posixpath.normpath(loop.file) != harness_file)
+        and (not loop.is_in(harness) or loop.function in run_by_contracted_loops)
     ]
 
 

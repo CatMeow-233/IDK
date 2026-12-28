@@ -65,7 +65,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   含有 CBMC 可能讀法不同的列舉或位元欄位的單元改讀轉換後的副本（`verify_converted/`、`vacuity_converted/`）：CBMC 把列舉運算元當作 `int`，建置則用該列舉的整數型別，
   排在放不進 `int` 的列舉常數之後的常數與位元欄位的指定值，兩邊的型別也不同，所以這些運算元、常數與值外加上明確的轉換；初始化 `_Bool` 位元欄位的值也一樣（CBMC 只保留最低位元）。無法證明 CBMC 的運算與建置相同時
   （也包括 union 與其他值共用大括號的初始值、結果型別放不下運算元的溢位內建函式、當作數使用的位址、保留下來的指向傳回結構中陣列的指標、計算的 `goto`、迴圈條件或步進中的 `break` 或 `continue`，以及跳過宣告後仍使用該變數的 `goto` 或 `case`；`operand-types` 診斷，記在 `details["operand_problem"]`），
-  原本會通過的關卡為 `TOOL_ERROR`（工具逾時則為 `TIMEOUT`），反例照常回報。專案之外的標頭中沒有任何程式碼會執行的 `static` 函式不會造成這個結果。
+  原本會通過的關卡為 `TOOL_ERROR`（工具逾時則為 `TIMEOUT`），反例照常回報。CBMC 會算錯而使反例也不可信的寫法（沒有長度的陣列、其他大小可變的型別、靜態物件遺失或太晚設定的初始值）則不執行 CBMC，關卡為 `UNKNOWN`。專案之外的標頭中沒有任何程式碼會執行的 `static` 函式不會造成這個結果。
   這些單元中浮點值到整數的每個轉換都加上範圍檢查：NaN 或放不進該型別的值是反例（`COUNTEREXAMPLE_FOUND`）。
   CBMC 可能捨入錯誤的除法（次正規數除以 -0.5 與 0.5 之間的數）加上另一種檢查，不成立時是 `UNKNOWN`（`cbmc-limit` 診斷，`details["cbmc_limits"]`），不是反例；同時找到的反例照常回報。程式會執行到的組合語言敘述也一樣，因為 CBMC 略去它的作用。
   CBMC 的檢查類別漏掉的錯誤（成員陣列與二維陣列一列的索引、除以 `-0.0`、位元組既非 0 也非 1 的 `_Bool`、寫入字串常值或 `const` 物件、要求 `unsigned-overflow` 時無號數的 `-x` 等，見規格格式的
@@ -135,7 +135,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 * **inductive 關卡**：只有在每個契約都對應恰好一個 CBMC 迴圈且五個迴圈性質類別（`loop_invariant_base`、`loop_invariant_step`、
   `loop_decreases`、`loop_assigns`、`loop_step_unwinding`）都成立、所有性質都成立、而且 vacuity 執行到達每個 `LEANC_REACH`、
   每個 claimed 函式入口的 `leanc_function:<f>`、每個帶契約迴圈本體的 `leanc_loop:<file>:<line>` 與每次 claimed 呼叫之後的
-  `leanc_return:<f>` 探針時才 PASS。DFCC 之後仍沒有契約的迴圈（harness 與 CBMC 函式庫之外）是 `loop_without_contract`，
+  `leanc_return:<f>` 探針時才 PASS。DFCC 之後仍沒有契約的迴圈（CBMC 函式庫之外；harness 的迴圈只算帶契約的迴圈會執行的，它不能有契約，要由人改寫該 harness 函式）是 `loop_without_contract`，
   CBMC 不會執行（展開它只會得到有界的結果）。未成立的性質從任意狀態出發，可能在真實執行中無法到達，所以是 kind `unproved`、
   原因代碼 `inductive_step_failed` / `suspected_non_termination` / `unwind_insufficient` / `unmodelled_callee` / `property_unproved`，
   永遠不是反例。

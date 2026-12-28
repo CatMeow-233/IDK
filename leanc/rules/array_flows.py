@@ -17,17 +17,20 @@ from leanc.rules.pointer_sources import NULL_POINTER, CastOfAPlace, PointerVaria
 from leanc.rules.stored_pointers import comes_from_memory, holder_of
 
 __all__ = [
-    "ADDED_TO", "ARRAY", "BYTES_OF_A_STRUCT", "CHECKED_CALL", "CHECKED_PLACE", "FROM_ELSEWHERE", "IN_FRONT_OF_MORE", "LAID_OVER", "NOT_A_STRUCT",
-    "OF_ANY_KIND", "RESULT",
-    "Origins", "concerns", "every_slot", "flow", "followed_slots", "from_memory", "holders_of", "is_an_open_array", "is_from_memory",
+    "ADDED_TO", "ARRAY", "BYTES_OF_A_STRUCT", "CHECKED_CALL", "CHECKED_PLACE", "COPIED", "FROM_ELSEWHERE", "IN_FRONT_OF_MORE", "LAID_OVER",
+    "NOT_A_STRUCT", "OF_ANY_KIND", "RESULT", "WITHOUT_A_CHECK",
+    "Origins", "concerns", "copies_a_text_unseen", "every_slot", "flow", "followed_slots", "from_memory", "holders_of", "is_an_open_array", "is_from_memory",
     "lengths_of_arrays", "longest_array", "number_of", "of_the_length", "open_array_of", "slot", "through_a_pointer",
 ]
 
 ARRAY, CHECKED_PLACE, CHECKED_CALL, RESULT = "an array", "a checked place", "a checked call", "result"
 BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS = "a struct or a row as bytes", "a text that strcat() or strncat() reads", "the lengths of the arrays"
 FROM_ELSEWHERE, LAID_OVER = "a pointer from elsewhere", "an array of a struct laid over another array"
+COPIED, WITHOUT_A_CHECK = "a text that strcpy(), strncpy(), strcat() or strncat() copies", "a text of an assumption"
 OPEN_ARRAY, IN_FRONT_OF_MORE = "the open array of ", "a struct in front of other data"
-NO_SLOTS = {ARRAY, CHECKED_PLACE, CHECKED_CALL, BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS, FROM_ELSEWHERE, LAID_OVER, IN_FRONT_OF_MORE}
+NO_SLOTS = {
+    ARRAY, CHECKED_PLACE, CHECKED_CALL, BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS, FROM_ELSEWHERE, LAID_OVER, IN_FRONT_OF_MORE, COPIED, WITHOUT_A_CHECK,
+}
 TO, AS_A_HOLDER, DIGITS_OF_A_NUMBER, BEGIN_OF_THE_LENGTHS = " -> ", " as a holder", 16, "["
 ANYTHING, OF_ANY_KIND, NOT_A_STRUCT, IN_FRONT_OF_IT = "void", "0", "1", " + 1"
 
@@ -94,10 +97,10 @@ def _steps(flows: Collection[str], *, only_values: bool = False) -> list[tuple[s
     return [(origin.removesuffix(AS_A_HOLDER), destination) for origin, destination in steps if not (only_values and origin.endswith(AS_A_HOLDER))]
 
 
-def _within_memory(steps: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    is_added_to = any(map(is_a_place_in_memory, _reached(_backwards(steps), ADDED_TO)))
+def _within_memory(steps: list[tuple[str, str]], reader: str = ADDED_TO) -> list[tuple[str, str]]:
+    is_read = any(map(is_a_place_in_memory, _reached(_backwards(steps), reader)))
     may_step = any(destination == MAY_STEP_TO_THE_NEXT_MEMBER for _, destination in steps)
-    return one_place(steps) if is_added_to and may_step else steps_within_memory(steps)
+    return one_place(steps) if is_read and may_step else steps_within_memory(steps)
 
 
 def followed_slots(flows: Collection[str]) -> frozenset[str]:
@@ -115,6 +118,14 @@ def followed_slots(flows: Collection[str]) -> frozenset[str]:
     found |= {LAID_OVER for place in _reached(_backwards(steps), ADDED_TO) if place == LAID_OVER or (lost and is_a_place_in_memory(place))}
     longest = max((int(length) for length, destination in steps if destination == LENGTHS), default=0)
     return frozenset(found | ({of_the_length(longest)} if lost and longest else set()))
+
+
+def copies_a_text_unseen(flows: Collection[str]) -> bool:
+    steps = _steps(flows)
+    steps += _within_memory(steps, COPIED)
+    unseen = {BYTES_OF_A_STRUCT, LAID_OVER, WITHOUT_A_CHECK, *(place for origin, place in steps if origin == IN_FRONT_OF_MORE)}
+    unseen.update(filter(is_a_place_in_memory, _reached(steps, ARRAY)))
+    return not unseen.isdisjoint(_reached(_backwards(steps), COPIED))
 
 
 def every_slot(flows: Collection[str]) -> frozenset[str]:

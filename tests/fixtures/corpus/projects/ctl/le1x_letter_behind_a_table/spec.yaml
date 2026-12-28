@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: le1x-letter-behind-a-table
+version: 1
+title: The size of a reply, from a table whose header gives no length
+requirement: |
+  Size of the reply to a frame of kind, value and a 16 bit check sum; -1 for a frame that is wrong
+language: {name: c, standard: c17}
+target:
+  function: reply_size
+  signature: "int reply_size(const uint8_t *frame, size_t length)"
+  returns: {type: "int", description: "size of the reply or -1"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

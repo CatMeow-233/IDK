@@ -14,7 +14,7 @@ from leanc.rules.called_pointers import CALLED_POINTER
 from leanc.rules.constant_sites import constant_sites
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import (
-    KNOWN_OBJECT, NO_TRUTH_VALUE, OPEN_ORDER, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY,
+    KNOWN_OBJECT, NO_LENGTH_OF_AN_ARRAY, NO_TRUTH_VALUE, OPEN_ORDER, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY,
     WRITES_TO_A_LITERAL, ZERO_DIVISOR, without_inserted_sizes,
 )
 from leanc.rules.parameter_copies import GIVEN_PREFIX
@@ -106,6 +106,11 @@ int main(void)
     return 0;
 }}
 """
+WITH_LENGTHS = TOGETHER.replace("static const unsigned char kinds[2] = {5, 6};\n", "extern const unsigned char kinds[];\n").replace(
+    "int main(void)\n{\n    struct frame f = {0};\n",
+    "const unsigned char kinds[] = {5, 6};\nstatic const int two = 2;\nstatic long amount = two;\nstatic const struct frame empty;\n"
+    "int main(void)\n{\n    const long count = amount;\n    struct frame list[count];\n    if (count == 2) list[1] = empty;\n",
+)
 KEPT = f"""# 1 "{SOURCE}"
 char *strcat(char *, const char *); char *strcpy(char *, const char *); unsigned long strlen(const char *);
 struct frame {{ unsigned long id; _Bool on; unsigned char kind; unsigned short rest; char name[4], code[4], last; }};
@@ -305,6 +310,25 @@ def test_a_function_that_several_files_define_gets_the_same_checks_in_each(tmp_p
 def test_the_checks_of_a_copied_pointer_a_store_across_members_a_flag_a_table_and_two_helpers_stand_together(tmp_path, checks, arguments, result, failures):
     text = TOGETHER.replace("ARGUMENTS", arguments).replace("RESULT", str(result))
     read = checked_text(tmp_path / "project", text, EVERY_CLASS)
+    every_store = {LostStore(SOURCE, line, "filled") for line in range(1, text.count("\n"))}
+    checked = read.with_exact_stores(every_store).with_pointer_checks(checks)
+    model = known_object_model(checks, read.tells.literals) if checks.are_made else ""
+    assert _failures_of(tmp_path, whole_program(checked) + hidden_place_model() + model, unwind=9) == failures
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("checks", [PointerChecks.NONE, PointerChecks.COPIED_POINTERS, PointerChecks.WITHOUT_OFFSETS])
+@pytest.mark.parametrize(
+    "arguments, result, failures",
+    [
+        ("&list[1], 1, 1, 3", 316, set()), ("&list[1], 1, 1, 3", 16, {"the result of the build"}), ("&list[1], 1, 2, 3", 316, {NO_TRUTH_VALUE}),
+        ("&list[1], 1, 1, 4", 316, {OUTSIDE_THE_POINTED_ARRAY}), ("&list[1], 1, 1, 5", 316, {OUTSIDE_THE_NAMED_ARRAY}),
+    ],
+)
+def test_they_stand_together_on_a_table_and_a_list_whose_lengths_are_written(tmp_path, checks, arguments, result, failures):
+    text = WITH_LENGTHS.replace("ARGUMENTS", arguments).replace("RESULT", str(result))
+    read = checked_text(tmp_path / "project", text, EVERY_CLASS)
+    assert "kinds[2]" in read.text and NO_LENGTH_OF_AN_ARRAY in read.text and "(1 ? ((int)2) : (two))" in read.text
     every_store = {LostStore(SOURCE, line, "filled") for line in range(1, text.count("\n"))}
     checked = read.with_exact_stores(every_store).with_pointer_checks(checks)
     model = known_object_model(checks, read.tells.literals) if checks.are_made else ""

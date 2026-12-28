@@ -34,8 +34,8 @@ def test_code_in_the_size_of_an_array_is_refused_at_its_line(tmp_path, declared)
 @pytest.mark.usefixtures("needs_clang")
 @pytest.mark.parametrize("declared", SHOWN)
 def test_a_size_without_such_code_is_accepted(tmp_path, declared):
-    text = HEAD + FUNCTION.format(declared=declared)
-    assert converted(enum_context(tmp_path), text)[0] == text
+    result = converted(enum_context(tmp_path), HEAD + FUNCTION.format(declared=declared))[0]
+    assert CODE_IN_A_SIZE.partition("`")[0] not in getattr(result, "summary", "")
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

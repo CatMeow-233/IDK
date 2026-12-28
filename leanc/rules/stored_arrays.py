@@ -9,8 +9,8 @@ from leanc.rules.array_check_functions import (
     ARRAY_STORED, CHOSEN_BYTES_FIT, CHOSEN_FITS, ELEMENT_FITS, LENIENT, PART_ROOM, POINTER_MOVED, POINTERS_SEEN_EVERYWHERE, STRICT, prototypes,
 )
 from leanc.rules.array_flows import (
-    ADDED_TO, BYTES_OF_A_STRUCT, CHECKED_CALL, LAID_OVER, NOT_A_STRUCT, OF_ANY_KIND, RESULT, Origins, flow, holders_of, is_an_open_array, is_from_memory,
-    slot, through_a_pointer,
+    ADDED_TO, BYTES_OF_A_STRUCT, CHECKED_CALL, COPIED, LAID_OVER, NOT_A_STRUCT, OF_ANY_KIND, RESULT, WITHOUT_A_CHECK, Origins, flow, holders_of,
+    is_an_open_array, is_from_memory, slot, through_a_pointer,
 )
 from leanc.rules.array_indexes import TextArrays
 from leanc.rules.c_names import LIBC_NAMES
@@ -26,12 +26,14 @@ from leanc.rules.stored_pointers import (
 )
 
 __all__ = [
-    "APPENDING", "StoredArrays", "function_pointer_flows", "refuse_an_array_in_the_place_of_another", "refuse_structs_as_texts", "stored_before_the_start",
+    "APPENDING", "StoredArrays", "flows_of_a_copy", "function_pointer_flows", "refuse_an_array_in_the_place_of_another", "refuse_structs_as_texts",
+    "stored_before_the_start",
 ]
 
 DECLARATION, RETURN, AS_A_PLACE, NOTHING, LOST = "DeclStmt", "ReturnStmt", "(const char *)", ("0", "0"), "~0ul"
 STORED_AT_THE_START = "\n__attribute__((constructor)) static void __VERIFIER_stored_at_the_start{number}(void) {{ {declared}{code}}}\n"
 APPENDING = frozenset({"strcat", "strncat"})
+COPYING = APPENDING | {"strcpy", "strncpy"}
 APPENDS_THROUGH_A_POINTER = (
     "`{name}` is used as a value, and the program keeps or passes on pointers to member arrays in ways in which Lean C cannot see where "
     "{name}() ends then; write a function that calls {name}() by its name and use that one"
@@ -65,8 +67,17 @@ def _functions_used_as_values(root: dict) -> dict[str, dict]:
     return {node["referencedDecl"]["name"]: node for node in references if node["referencedDecl"]["kind"] == FUNCTION_DECL}
 
 
+def flows_of_a_copy(origins: Origins, name: str | None, arguments: list[dict], *, is_checked: bool) -> Iterator[str]:
+    if name in COPYING:
+        yield from () if is_checked else (flow(WITHOUT_A_CHECK, COPIED),)
+        for argument in arguments[:2]:
+            yield from origins.flows(sources(argument), COPIED)
+
+
 def function_pointer_flows(root: dict, texts: TextArrays, followed: Collection[str]) -> Iterator[str]:
     used = _functions_used_as_values(root)
+    if not COPYING.isdisjoint(used):
+        yield from (flow(argument_through_a_pointer(at), COPIED) for at in range(2))
     for name in APPENDING & used.keys():
         both = [argument_through_a_pointer(at) for at in range(2)]
         if not followed.isdisjoint(both):

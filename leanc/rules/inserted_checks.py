@@ -17,6 +17,7 @@ __all__ = [
     "LEFT_VALUE",
     "NOT_A_NUMBER",
     "NOT_NULL",
+    "NO_LENGTH_OF_AN_ARRAY",
     "NO_TRUTH_VALUE",
     "OUTSIDE_THE_ARRAY",
     "OUTSIDE_THE_NAMED_ARRAY",
@@ -53,6 +54,7 @@ OUTSIDE_THE_NAMED_ARRAY = "a library function reads or writes outside the array 
 OUTSIDE_THE_POINTED_ARRAY = "a pointer reads or writes outside the array that it was made from"
 TEXT_BEYOND_THE_ARRAY = "text that does not fit in the array that"
 TEXT_WITHOUT_AN_END = "text that cannot be read to its end in the array that"
+NO_LENGTH_OF_AN_ARRAY = "the length of a variable-length array is not positive, or too large"
 ZERO_DIVISOR = "division by zero (floating point, a zero of either sign)"
 NOT_A_NUMBER = "NaN on * (zero times infinity)"
 BEYOND_THE_FLOAT = "arithmetic overflow on floating-point narrowing"
@@ -72,6 +74,7 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUTSIDE_THE_POINTED_ARRAY: "array_bounds",
     TEXT_BEYOND_THE_ARRAY: "array_bounds",
     TEXT_WITHOUT_AN_END: "precondition_instance",
+    NO_LENGTH_OF_AN_ARRAY: "array_bounds",
     ZERO_DIVISOR: "division-by-zero",
     NOT_A_NUMBER: "NaN",
     BEYOND_THE_FLOAT: "overflow",

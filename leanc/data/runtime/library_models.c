@@ -248,31 +248,77 @@ __CPROVER_HIDE:;
     }
 }
 
+#line 1 "<builtin-library-strcpy>"
+static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
+
+char *strcpy(char *dst, const char *src)
+{
+__CPROVER_HIDE:;
+    leanc_text_copied(dst, src, ~0ul);
+    __CPROVER_size_t i = 0, apart = leanc_bytes_apart(src, dst, 0);
+    char ch;
+    do {
+        ch = src[i];
+        dst[i] = ch;
+        i++;
+    } while (ch != (char)0 && i != apart);
+    __CPROVER_assert(ch == (char)0 && apart != 0, "strcpy src/dst overlap");
+    return dst;
+}
+
+#line 1 "<builtin-library-strncpy>"
+static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
+
+char *strncpy(char *dst, const char *src, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    leanc_text_copied(dst, src, n);
+    __CPROVER_size_t i = 0, apart = leanc_bytes_apart(src, dst, 0);
+    char ch;
+    _Bool end;
+    for (end = 0; i < n; i++) {
+        __CPROVER_assert(
+            i != apart || (end && __CPROVER_POINTER_OFFSET(src) < __CPROVER_POINTER_OFFSET(dst)), "strncpy src/dst overlap");
+        ch = end ? 0 : src[i];
+        dst[i] = ch;
+        end = end || ch == (char)0;
+    }
+    return dst;
+}
+
 #line 1 "<builtin-library-strcat>"
+static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
+
 char *strcat(char *dst, const char *src)
 {
 __CPROVER_HIDE:;
-    __CPROVER_precondition(__CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src), "strcat src/dst overlap");
+    leanc_text_copied(dst, src, ~0ul);
     __CPROVER_size_t i = 0, j = 0;
     while (dst[i] != 0) {
         i++;
     }
-    char *end = dst + i, ch = 1;
-    for (; ch != (char)0; ++j) {
+    __CPROVER_size_t apart = leanc_bytes_apart(src, dst, i);
+    char *end = dst + i, ch;
+    do {
         ch = src[j];
         end[j] = ch;
-    }
+        j++;
+    } while (ch != (char)0 && j != apart);
     char *last = end + j;
+    __CPROVER_assert(ch == (char)0 && apart != 0, "strcat src/dst overlap");
     return dst;
 }
 
 #line 1 "<builtin-library-strncat>"
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
+
 char *strncat(char *dst, const char *src, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
-    __CPROVER_precondition(
-        __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) || src >= dst + n || dst >= src + n,
-        "strncat src/dst overlap");
+    leanc_text_copied(dst, src, n);
     __CPROVER_size_t i = 0, j = 0;
     while (dst[i] != 0) {
         i++;
@@ -288,10 +334,38 @@ __CPROVER_HIDE:;
         last++;
     }
     __CPROVER_assert(
-        __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) || src >= last || end >= src + j,
-        "strncat writes into its source");
+        n == 0 || __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) || src >= last || dst >= src + j,
+        "strncat src/dst overlap");
     return dst;
 }
+
+#line 1 "<builtin-library-leanc_every_text_is_seen>"
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+}
+
+#line 1 "<builtin-library-leanc_a_text_is_unseen>"
+static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    __CPROVER_assert(
+        leanc_bytes_apart(src, dst, 0) >= n,
+        "a text is copied inside one object, in a program that copies texts through pointers behind which Lean C cannot see every array");
+}
+
+#line 1 "<builtin-library-leanc_bytes_apart>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "conversion"
+static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further)
+{
+__CPROVER_HIDE:;
+    __CPROVER_size_t from = __CPROVER_POINTER_OFFSET(one), to = __CPROVER_POINTER_OFFSET(other) + further;
+    return __CPROVER_POINTER_OBJECT(one) != __CPROVER_POINTER_OBJECT(other) ? ~0ul : from < to ? to - from : from - to;
+}
+#pragma CPROVER check pop
 
 #line 1 "<builtin-library-realloc>"
 static void __VERIFIER_leanc_keep_bytes(char *moved, const char *old);

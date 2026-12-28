@@ -34,6 +34,7 @@ from leanc.backends.counterexample.loop_progress import repeated_iterations
 from leanc.backends.counterexample.properties import LIMIT_CLASS, property_class
 from leanc.backends.counterexample.reports import (
     failure_from_cbmc_property,
+    location_of_a_failure,
     unwind_failure,
 )
 from leanc.backends.counterexample.trace import steps_of
@@ -41,7 +42,7 @@ from leanc.foundation.models import Diagnostic, FailureReport, StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.assembly import LEFT_OUT_BY_CBMC
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
-from leanc.rules.library_models import LOST_STORE
+from leanc.rules.library_models import COPIED_BESIDE_AN_UNSEEN_TEXT, LOST_STORE
 from leanc.rules.object_lifetimes import goto_behind
 from leanc.rules.preprocessor import Origin
 from leanc.rules.writable_literals import MAY_WRITE_TO_A_LITERAL
@@ -62,6 +63,8 @@ HOW_TO_STAY_WITHIN_THE_LIMIT = {
     UNSURE_QUOTIENT: "let the harness assume `x == 0 || fabs(x) >= FLT_MIN` (DBL_MIN for a double), or divide float values as "
     "`(float)((double)x / (double)y)`, which gives the same result",
     MAY_WRITE_TO_A_LITERAL: "call the library function by its name, or make the parameter a pointer to const",
+    COPIED_BESIDE_AN_UNSEEN_TEXT: "name the arrays in every strcpy(), strncpy(), strcat() and strncat(), for example `strcpy(person->full, "
+    "person->first)`, without a cast, a stored pointer or a function pointer, or copy the text into a buffer of its own first",
     LEFT_OUT_BY_CBMC: "write the function in C, or call a compiler builtin (`__builtin_bswap32`, `__builtin_add_overflow`) instead",
 }
 FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"
@@ -113,7 +116,7 @@ def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
         if property_class(result.get("property"), result.get("description")) != LIMIT_CLASS:
             real.append(result)
             continue
-        location = location_from_cbmc(result.get("sourceLocation"))
+        location = location_of_a_failure(result)
         place = f"{location.short()}: " if location else ""
         reason = f"{place}{result['description']}; {HOW_TO_STAY_WITHIN_THE_LIMIT[result['description']]}"
         gate.gap_reasons.append(reason)

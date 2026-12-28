@@ -183,7 +183,8 @@ def whole_program(read: ReadUnit) -> str:
     added = [literal_test(read.tells.literals)] if read.tells.literals else []
     added += [array_check_model()] if has_array_checks(read.text) else []
     called = {name for name in (*COMPARISONS, *sorted(APPENDING), COMPARED_BYTES, TEXT_ENDS) if name in read.text}
-    models = library_models(called, (), malloc_may_fail=False, objects=lambda: NO_ARRAY) if called & {COMPARED_BYTES, TEXT_ENDS} else None
+    is_seen = read.tells.every_text_is_seen
+    models = library_models(called, (), malloc_may_fail=False, objects=lambda: NO_ARRAY, every_text_is_seen=is_seen) if called & {COMPARED_BYTES, TEXT_ENDS} else None
     return "".join([read.text, *added, models.text if models else ""])
 
 

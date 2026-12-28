@@ -224,7 +224,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
   它必須是 `for` 或 `while`、寫在該原始行上（不是巨集展開出來的迴圈）、`( )` 標頭在同一檔案中結束、本體是 `{` 區塊
   （不是 `;`，也不是 `<%`）。其他情況都是 `contract_rejected`，從不猜測。
 * claimed 呼叫會到達的每個迴圈（harness 與 CBMC 函式庫之外）都需要契約：DFCC 之後仍沒有契約的迴圈是 `loop_without_contract`，
-  CBMC 不會執行。harness 走不到的迴圈的契約是 `contract_rejected`（請移除它）。
+  CBMC 不會執行。harness 自己的迴圈不需要契約，但帶契約的迴圈會呼叫的 harness 函式不可以有迴圈（同樣是 `loop_without_contract`；`do { ... } while (0)`，包括巨集裡的，只有含 `break` 或 `continue` 時才算迴圈）。harness 走不到的迴圈的契約是 `contract_rejected`（請移除它）。
 * 契約只是提案：CBMC 證明 invariant 在進入時成立、從任意滿足 invariant 的狀態走一步後仍成立、迴圈只寫入 assigns 列出的物件
   （包括被呼叫函式的寫入）、decreases 每步嚴格遞減；沒有任何子句被假設。
 * 迴圈透過指標寫入時，不要移動該指標，也不要把它（或以 `__CPROVER_object_whole` 涵蓋它的物件）列入 assigns：請移動索引（`p[i]`）。
@@ -276,6 +276,7 @@ CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py
 | 類別 | CBMC 漏掉、由 Lean C 補上的 | 拒絕（`operand-types`，`TOOL_ERROR`） |
 |---|---|---|
 | `bounds` | 離開成員陣列或二維陣列一列、但仍在同一物件內的索引（`s.a[-1]`、`grid[r][-1]`、`p->a[4]`）；由 0 往下迴繞的 `size_t` 索引（`n` 為 0 時的 `own[n - 1]`）；`&t[i]`（`i` 可等於長度；`*&t[i]` 與 `(&t[i])->m` 不可）；函式庫函式讀寫超出其引數所來自的成員陣列或一列（`strcpy(p->nick, name)`、`memcpy(p->key, s, n)`、`strlen(p->code)`，也經由 `?:`、區域指標、參數、函式傳回值、存在記憶體中的指標與函式指標）；經由這樣的指標讀寫的元素（`at[i]`、`*at++`、`item->price`）在該陣列之外（指向一列的指標以整個表格為準）；`snprintf(r->name, ...)`、`printf("%s", r->name)`、`atoi(r->digits)` 所寫的成員陣列或一列容不下文字，或文字在其中沒有結尾；函式庫呼叫一定會用到的一列 `t[i]`（`i` 必須小於列數），作為文字傳入的 `&r->name + k`（`k` 必須為 0） | 靜態初始值中落在陣列外、或不是數字而讀不出的成員陣列索引 |
+| `bounds` | 檔案或其他檔案後來才給出長度的陣列（`extern int t[];`）越過末端；harness 中可變長度陣列的長度不是正數 | 沒有受檢查的檔案給出長度的陣列的元素；在兩個檔案中有不同長度的陣列；大小可變的列、型別名稱與指標；這種陣列的 `sizeof`（這一格都是 `UNKNOWN`，不執行 CBMC） |
 | `pointer` | | 由其他型別的指標得到的函式指標（`(int (*)(int))narrow`；CBMC 接受型別相近的函式）；轉換為以 `typeof` 寫出的指標型別 |
 | `div-by-zero` | 浮點數除以 `-0.0` | |
 | 所有強制類別 | CBMC 不計算的運算式：只有 `default` 的 `switch`、`return (void)t[i];`、`__builtin_prefetch` 的位址、`__builtin_expect` 的第二個引數 | |

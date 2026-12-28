@@ -49,7 +49,7 @@ from leanc.backends.inductive.harness_text import ComparedHarness, harness_const
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.library_calls import refused_call_problem
 from leanc.backends.inductive.loop_state import unchecked_loop_state
-from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
+from leanc.backends.inductive.loops import RUN_BY_A_CONTRACTED_LOOP, GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
     UnitRole,
@@ -91,6 +91,7 @@ from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS, refused_models
 from leanc.rules.pointer_stores import LostStore
 from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
+from leanc.rules.loop_callees import functions_loops_may_run
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry
 from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
@@ -458,9 +459,10 @@ class _Builder:
         loops = listed_loops(self.steps, f"{program.mode.value} loops", output)
         if isinstance(loops, BuildProblem):
             return loops
-        residual = residual_loops(loops, self.inductive.harness)
+        run_by_loops = functions_loops_may_run(self.result.trees, self.ctx.spec.sources.editable)
+        residual = residual_loops(loops, self.inductive.harness, run_by_loops)
         if residual:
-            return _residual_problem([self.at_the_written_goto(loop) for loop in residual])
+            return _residual_problem([self.at_the_written_goto(loop) for loop in residual], self.inductive.harness)
         return BuiltProgram(program.mode, program.path, output)
 
     def build(self) -> BuildProblem | None:
@@ -501,11 +503,11 @@ class _Builder:
         return None
 
 
-def _residual_problem(residual: list[GotoLoop]) -> BuildProblem:
+def _residual_problem(residual: list[GotoLoop], harness: str) -> BuildProblem:
     return inconclusive(
         Reason.LOOP_WITHOUT_CONTRACT,
         "after loop-contract instrumentation these loops still have no contract, so CBMC is not run",
-        [loop.describe() for loop in residual],
+        [f"{loop.describe()}{RUN_BY_A_CONTRACTED_LOOP if loop.is_in(harness) else ''}" for loop in residual],
     )
 
 

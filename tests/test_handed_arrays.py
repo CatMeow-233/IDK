@@ -19,7 +19,7 @@ from leanc.backends.inductive import build as build_module, run_inductive
 from leanc.backends.inductive.preprocess import converted_text
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
-from leanc.rules.array_flows import followed_slots
+from leanc.rules.array_flows import CHECKED_CALL, COPIED, flow, followed_slots, slot
 from leanc.rules.inserted_checks import OPEN_ORDER, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
 from leanc.rules.library_models import HIDDEN_PLACE
 from leanc.rules.named_arrays import ARRAY_GIVEN, ARRAY_TAKEN, ELEMENT_FITS
@@ -69,7 +69,8 @@ def test_a_call_that_names_no_array_keeps_its_text_beside_one_that_does(tmp_path
 def test_a_function_of_the_library_is_not_followed(tmp_path):
     flows = checked_text(tmp_path, program_of([("char *at = b ? p->name : malloc(8); set@(at, text); free(at);", 1)]), ()).tells.array_flows
     assert not any("free" in step for step in flows)
-    assert sorted(step for step in flows if "set_0" in step) == ["an array -> set_0:0", "set_0:0 -> a checked call", "set_0:1 -> a checked call"]
+    copied = [flow(slot("set_0", at), place) for at in range(2) for place in (CHECKED_CALL, COPIED)]
+    assert sorted(step for step in flows if "set_0" in step) == sorted(["an array -> set_0:0", *copied])
 
 
 @pytest.mark.usefixtures("needs_cbmc")

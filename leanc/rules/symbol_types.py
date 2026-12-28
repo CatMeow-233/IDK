@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 __all__ = [
+    "COMMON_DEFINITION_TYPE",
     "INDIRECT_FUNCTION_TYPES",
     "LOCAL_TYPES",
     "STRONG_DEFINITION_TYPES",
@@ -19,6 +20,7 @@ UNDEFINED_SYMBOL_TYPE = "U"
 UNDEFINED_TYPES = frozenset({UNDEFINED_SYMBOL_TYPE, "w", "v"})
 WEAK_UNDEFINED_TYPES = frozenset({"w", "v"})
 WEAK_DEFINITION_TYPES = frozenset({"W", "V"})
+COMMON_DEFINITION_TYPE = "C"
 INDIRECT_FUNCTION_TYPES = frozenset({"i", "I"})
 STRONG_TEXT_TYPE = "T"
 TEXT_DEFINITION_TYPES = frozenset({STRONG_TEXT_TYPE, "W"})

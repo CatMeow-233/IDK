@@ -6,7 +6,9 @@ from pathlib import Path
 
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.cbmc.operand_conversions import ClangRunner, PointerChecks, operands_converted, unit_tree, with_arrays_handed_over
+from leanc.backends.cbmc.operand_conversions import (
+    ClangRunner, PointerChecks, array_length_problem, operands_converted, unit_tree, with_arrays_handed_over,
+)
 from leanc.backends.cbmc.program_inputs import checked_program
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
@@ -15,6 +17,7 @@ from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.rules.array_flows import concerns, followed_slots
+from leanc.rules.array_lengths import lengths_by_name, listed_for
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.constant_objects import name_in_the_source, without_objects_of
 from leanc.rules.pointer_stores import LostStore
@@ -58,7 +61,8 @@ def _clang(steps: ToolSteps) -> ClangRunner:
 
 
 def editable_tree(steps: ToolSteps, root: Path, source: str, text: str) -> Unit | BuildProblem:
-    tree = unit_tree(steps.ctx, steps.limits, source, text, root / OPERANDS_DIR, _clang(steps))
+    known = lengths_by_name(checked_program(steps.ctx).array_lengths)
+    tree = unit_tree(steps.ctx, steps.limits, source, text, root / OPERANDS_DIR, _clang(steps), known)
     return of_the_tool(tree) if isinstance(tree, ToolProblem) else tree
 
 
@@ -66,8 +70,13 @@ def converted_harness(
     steps: ToolSteps, root: Path, harness: str, with_probes: str, editable: Sequence[Unit] = (), checks: PointerChecks = PointerChecks.NONE,
     lost: Collection[LostStore] = (),
 ) -> ConvertedHarness | BuildProblem:
-    read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS)
     elsewhere = checked_program(steps.ctx)
+    lengths = frozenset().union(*(listed_for(unit.declarations, elsewhere.array_lengths) for unit in editable))
+    known = lengths_by_name(lengths)
+    read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS, known)
+    of_the_lengths = array_length_problem([*editable, read.tree], lengths | read.tells.array_lengths) if isinstance(read.checked, str) else None
+    if of_the_lengths is not None:
+        return of_the_tool(of_the_lengths)
     [read] = with_arrays_handed_over([read], elsewhere.array_flows)
     program = elsewhere | read.tells
     only_here = followed_slots(program.array_flows) - followed_slots(elsewhere.array_flows)

@@ -62,7 +62,7 @@ RESULT_RE = re.compile(r"^\[main\.assertion\.\d+\] line \d+ (value|arrives) (\w+
 NOT_UNWOUND_RE = re.compile(r"unwinding assertion loop \d+: FAILURE")
 WRONG_RESULTS = {("value", "FAILURE"), ("arrives", "SUCCESS")}
 DO_LOOP_RE = re.compile(r"^\s*do\s*(?:\{|$)", re.MULTILINE)
-LIBRARY_DO_LOOPS = {"strcmp", "strncmp", "strcasecmp", "strncasecmp"}
+LIBRARY_DO_LOOPS = {"strcmp", "strncmp", "strcasecmp", "strncasecmp", "strcat", "strcpy"}
 CONTRACTED_LOOP = "for (int i = 0; i < k; i++) __CPROVER_assigns(i) __CPROVER_loop_invariant(0 <= i && i <= k) __CPROVER_decreases(k - i) { }"
 OWNER_BEHIND_A_LOOP = """static int held;
 static void w_wait(unsigned busy, unsigned tries)

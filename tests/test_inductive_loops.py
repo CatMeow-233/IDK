@@ -59,7 +59,12 @@ def test_residual_loops_exclude_library_and_harness_only():
         GotoLoop("helper.0", "include/tally.h", 5, "helper"),
         GotoLoop("anonymous.0", None, None, None),
     ]
-    assert [item.name for item in residual_loops(loops, HARNESS)] == ["tally_clear.0", "helper.0", "anonymous.0"]
+    assert [item.name for item in residual_loops(loops, HARNESS, ())] == ["tally_clear.0", "helper.0", "anonymous.0"]
+
+
+def test_a_loop_of_the_harness_is_residual_where_a_contracted_loop_runs_it():
+    loops = [GotoLoop("main.0", HARNESS, 12, "main"), GotoLoop("send.0", "./harness/inductive.c", 3, "send"), GotoLoop("strcpy.0", "<builtin-library-strcpy>", 8, "strcpy")]
+    assert [item.name for item in residual_loops(loops, HARNESS, {"send", "strcpy"})] == ["send.0"]
 
 
 def test_residual_loop_description_names_location_and_cbmc_loop():

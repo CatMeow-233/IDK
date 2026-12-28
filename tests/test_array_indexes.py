@@ -84,7 +84,7 @@ int tally_below(const int *a, int n, int x)
 
 
 def _checks_in(text: str) -> list[str]:
-    found = re.findall(rf'__CPROVER_assert\(\((.*?)\) (>= 0 && .*?), "{re.escape(OUTSIDE_THE_ARRAY)}"\)', text)
+    found = re.findall(rf'__CPROVER_assert\(\(([^"]*?)\) (>= 0 && [^"]*?), "{re.escape(OUTSIDE_THE_ARRAY)}"\)', text)
     return [condition.replace(f"({value})", "{v}") for value, condition in found]
 
 

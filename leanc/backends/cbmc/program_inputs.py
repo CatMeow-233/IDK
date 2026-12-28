@@ -13,7 +13,7 @@ from typing import Any
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import APPROVED_BOUNDS, MODES_WITH_THE_TEXT_SCANS, VACUITY_MODES, Mode
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
-from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, WholeProgram, operands_converted, with_arrays_handed_over
+from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, WholeProgram, array_length_problem, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, hidden_place_model, known_object_model
@@ -35,6 +35,7 @@ from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.array_lengths import Lengths, lengths_by_name, uses_of_unknown_objects
 from leanc.rules.clang_nodes import Unit as SyntaxTree
 from leanc.rules.named_arrays import has_array_checks
 from leanc.rules.pointer_stores import LostStore
@@ -332,7 +333,7 @@ def _collision(units: list[_Unit]) -> ToolProblem | None:
 
 
 def _operands_converted(
-    ctx: BackendContext, limits: Limits, unit: _Unit, invocations: list[ToolInvocation]
+    ctx: BackendContext, limits: Limits, unit: _Unit, invocations: list[ToolInvocation], lengths: Lengths
 ) -> ReadUnit:
     def run(what: str, argv: list[str], run_limits: Limits) -> ProcResult:
         proc = ctx.run(argv, limits=run_limits, cwd=snapshot_cwd(ctx))
@@ -341,7 +342,19 @@ def _operands_converted(
 
     whole = unit.verify if unit.vacuity is None else unit.vacuity
     directory = _build_root(ctx) / OPERANDS_DIR / unit.target
-    return operands_converted(ctx, limits, unit.source, whole, directory, run, ctx.spec.effective_cbmc_checks())
+    return operands_converted(ctx, limits, unit.source, whole, directory, run, ctx.spec.effective_cbmc_checks(), lengths)
+
+
+def _reads_a_length(listed: Collection[str], unit: SyntaxTree | None) -> bool:
+    known = lengths_by_name(listed)
+    return unit is not None and any(use["referencedDecl"]["name"] in known for _, use in uses_of_unknown_objects(unit.declarations, listed))
+
+
+def _read(ctx: BackendContext, limits: Limits, units: Iterable[_Unit], invocations: list[ToolInvocation]) -> list[ReadUnit]:
+    read = [(unit, _operands_converted(ctx, limits, unit, invocations, {})) for unit in units]
+    listed = frozenset().union(*(once.tells.array_lengths for _, once in read))
+    known = lengths_by_name(listed)
+    return [_operands_converted(ctx, limits, unit, invocations, known) if _reads_a_length(listed, once.tree) else once for unit, once in read]
 
 
 def _with_text(unit: _Unit, text: str) -> _Unit:
@@ -390,7 +403,7 @@ def prepare_inputs(
     run = _clang_run(ctx, limits, invocations)
     views = tuple(_clang_view(ctx, limits, unit, run) for unit in units)
     project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
-    read_once = [_operands_converted(ctx, limits, unit, invocations) for unit in units]
+    read_once = _read(ctx, limits, units, invocations)
     converted = with_arrays_handed_over(read_once)
     with_every_array = with_arrays_handed_over(read_once, by_any_harness=True) if ctx.spec.inductive else []
     trees = _trees(converted)
@@ -421,6 +434,8 @@ def prepare_inputs(
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
             vacuity.append(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, read.vacuity))
+    of_the_lengths = array_length_problem(trees, program.array_lengths) if trees and not problems else None
+    problems += [of_the_lengths] if of_the_lengths else []
     literals = [_write(root, LITERAL_TEST_UNIT, literal_test(program.literals))] if program.literals else []
     return ProgramInputs(
         as_preprocessed=as_preprocessed,
@@ -430,7 +445,7 @@ def prepare_inputs(
         editable=tuple((unit.source, path) for unit, path in zip(units, verify) if unit.role == EDITABLE_ROLE),
         project_text=project_text,
         clang_views=views,
-        unconverted=problems[-1] if problems else None,
+        unconverted=next((problem for problem in problems if problem.outcome is Outcome.INCONCLUSIVE), problems[-1]) if problems else None,
         trees=trees,
         order=order,
         library=(*arrays, *literals),

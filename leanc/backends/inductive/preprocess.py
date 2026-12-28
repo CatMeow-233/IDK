@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
+from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.operand_conversions import PointerChecks
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
@@ -13,8 +14,9 @@ from leanc.backends.cbmc.preprocess import (
 from leanc.backends.cbmc.program_inputs import checked_program, checked_unit_path, converted_unit_path
 from leanc.backends.cbmc.shell_text import shell_text_problem
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
-from leanc.backends.inductive.problems import BuildProblem, tool_error
+from leanc.backends.inductive.problems import BuildProblem, of_the_tool, tool_error
 from leanc.backends.inductive.steps import ToolSteps
+from leanc.foundation.status import Outcome
 from leanc.lang.c_lexer import CSource
 from leanc.rules.pointer_stores import LostStore
 from leanc.rules.preprocessor import has_linemarker_for
@@ -115,6 +117,9 @@ def _with_exact_stores(ctx: BackendContext, source: str, checks: PointerChecks, 
 def converted_text(
     ctx: BackendContext, source: str, *, checks: PointerChecks, lost: Collection[LostStore] = (), every_array: bool = False
 ) -> str | BuildProblem:
+    read = ctx.read_units.get((source, every_array))
+    if read is not None and isinstance(read.checked, ToolProblem) and read.checked.outcome is Outcome.INCONCLUSIVE:
+        return of_the_tool(read.checked)
     if lost:
         return _with_exact_stores(ctx, source, checks, lost, every_array) or tool_error(f"{source} {NO_CONVERTED_TEXT}")
     converted = converted_unit_path(ctx, source, checks, every_array=every_array)
