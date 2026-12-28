@@ -27,6 +27,10 @@ VARIABLES = {
         "struct point { int x; char y[2]; };", f"{KNOWN}struct point a[n]; for (long i = 0; i < n; i++) a[i].x = i * v; int x = 2 * v; if (n == 4) x = a[2].x;", "x == 2 * v",
         "x == 3 * v", UNKNOWN,
     ),
+    "an element of another array as the length": (
+        "static const long sizes[4] = {1, 2, 3, 4};", "char a[sizes[at] + (']' == '[')]; for (long i = 0; i <= at; i++) a[i] = i; int x = 2; if (sizes[at] == 4) x = (a)[2];", "x == 2",
+        "x != 2", RIGHT,
+    ),
     "rows of a constant length": ("", f"{KNOWN}char a[n][3]; for (long i = 0; i < n; i++) a[i][1] = i; int x = 2; if (n == 4) x = a[2][1];", "x == 2", "x != 2", UNKNOWN),
     "two arrays in one declaration": (SUM, f"{KNOWN}char b[n + 1], a[n]; {FILL}b[n] = 5; if (n == 4) a[2] = 9;", "sum(a, n) == n + (n == 4 ? 8 : 0) && b[n] == 5", "sum(a, n) == n", LOST),
     "a length that the program does not compare": (SUM, f"{SIZES}char a[n]; {FILL}a[at] = 3;", "sum(a, n) == (int)n + 2", "sum(a, n) == (int)n", RIGHT),

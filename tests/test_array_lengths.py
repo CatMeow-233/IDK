@@ -13,7 +13,7 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.operand_conversions import array_length_problem
 from leanc.foundation.status import Outcome
 from leanc.rules.array_lengths import (
-    CHANGED_BY_A_LENGTH, NO_LENGTH, TWO_LENGTHS, UNKNOWN_LENGTH_BEHIND_A_POINTER, UNWRITTEN_LENGTH, lengths_by_name, listed_for,
+    CHANGED_BY_A_LENGTH, NO_LENGTH, TWO_LENGTHS, UNKNOWN_LENGTH_BEHIND_A_POINTER, UNWRITTEN_LENGTH, length_of, lengths_by_name, listed_for,
     refuse_another_program,
 )
 from leanc.rules.clang_tree import MisreadCode
@@ -53,6 +53,14 @@ SHAPES = {
         NODE, f"struct node t[] = {LIST}; t[at % 3].n = 7; int s = 0; for (struct node *p = t; p; p = p->next) s += p->n;", "s == 13 - (int)(at % 3 + 1)", "s == 6", STOPS, 1,
     ),
     "a pointer to the whole array": ("extern int t[]; static int (*const whole)[4] = &t; static void put(unsigned i, int x) { (*whole)[i] = x; t[3] = 5; } int t[4];", "put(at, v);", "t[at] == (at == 3 ? 5 : v)", KEPT, STOPS, 1),
+    "types without a name on one line": (
+        f"extern int t[]; static struct {{ int n; }} a; static struct {{ int n; }} b; {PUT}int t[4];", "put(at, v); b.n = 7;", "t[at] == v && a.n == 0 && b.n == 7", KEPT, LOST, 1,
+    ),
+    "functions of a type written with typeof": (
+        "static int same(int x) { return x; } static int zero(int x) { return x & 0; } extern __typeof__(int (*)(int)) const t[];"
+        "static int call(unsigned i, int x) { return t[i](x); } __typeof__(int (*)(int)) const t[4] = {same, zero, same, same};", "",
+        "call(at, v) == (at == 1 ? 0 : v)", "call(1, 7) == 7", STOPS, 1,
+    ),
     "a pointer set before the definition": ("extern int t[]; static int *const second = &t[1]; int t[4];", "*second = v;", "t[1] == v", KEPT, RIGHT, 1),
 }
 RAW_IS_RIGHT = {
@@ -82,6 +90,30 @@ def test_the_upper_bound_is_checked(tmp_path, length, as_written, access):
     assert bounds_that_fail(tmp_path, converted(tmp_path, text)) == ["array 't' upper bound in t[(signed long int)i]"]
 
 
+ELEMENTS = ["__typeof__(int (*)(int)) const", "const __typeof__(pair[0])", "const __typeof__((*rows)[0])", "const _Atomic(int (*)(int))"]
+
+
+@pytest.mark.parametrize("elements", ELEMENTS)
+def test_code_in_the_type_of_the_elements_is_no_length(tmp_path, elements):
+    use = f"static const int pair[2] = {{1, 2}}, (*rows)[2]; extern {elements} t[]; static int is_set(unsigned i) {{ return i < 71 && t[i] != 0; }}"
+    text = program(f"{use} {elements} t[70];", "is_set(nondet_uint());")
+    assert bounds_that_fail(tmp_path, text) == []
+    assert bounds_that_fail(tmp_path, converted(tmp_path, text)) == ["array 't' upper bound in t[(signed long int)i]"]
+    read = checked_text(tmp_path, program(use, "is_set(nondet_uint());"), ())
+    assert is_misread_at(array_length_problem([read.tree], read.tells.array_lengths), 3, NO_LENGTH.format(name="t"))
+
+
+@pytest.mark.parametrize(
+    "spelled, length",
+    [
+        ("struct (unnamed struct at /a[1]/(*/u.c:3:5)[4]", "4"), ("union (unnamed at u.c:3:5)", None), ("typeof (rows[1])[]", ""), ("typeof(int (*)[3])[2]", "2"),
+        ("int (*const [4])(int)", "4"), ("int (*(*[])(int))[3]", ""), ("int (*)[3]", None), ("int[][3]", ""),
+    ],
+)
+def test_the_first_length_of_the_array_itself_is_read(spelled, length):
+    assert length_of({"type": {"qualType": spelled}}) == length
+
+
 def test_the_index_check_of_lean_c_uses_the_length(tmp_path):
     text = f"{START}extern int t[]; static int get(size_t i) {{ return t[i]; }} int t[4]; int main(void) {{ return get(nondet_uint()); }}\n"
     assert re.search(rf'< 4, "{re.escape(OUTSIDE_THE_ARRAY)}"', converted(tmp_path, text))
@@ -104,6 +136,10 @@ NOT_WRITTEN = {
     "a type name": ("typedef int table[]; extern table t; int f(int i) { return t[i]; } table t = {1, 2};", UNWRITTEN_LENGTH.format(name="t")),
     "a type name with the text of the type": ("typedef int table[]; int f(int i) { extern table t; return t[i]; } int t[3];", UNWRITTEN_LENGTH.format(name="t")),
     "a typeof of the array": ("extern int t[]; __typeof__(t) u = {1, 2, 3}; int f(int i) { return t[i] + u[0]; } int t[4];", CHANGED_BY_A_LENGTH),
+    "a choice between two types without a name": (
+        "extern int t[]; static struct { int n; } a = {1}; static struct { int n; } b; int f(int i) { return t[i] + _Generic(&t, int (*)[5]: a, default: b).n; } int t[4];",
+        CHANGED_BY_A_LENGTH,
+    ),
     "a pointer to an array without a length": ("int f(int (*p)[], int i) { return (*p)[i]; }", UNKNOWN_LENGTH_BEHIND_A_POINTER),
 }
 
@@ -119,6 +155,11 @@ def test_two_programs_that_differ_in_more_than_a_length_are_told_apart():
         return {"kind": "TranslationUnitDecl", "inner": [{"kind": "VarDecl", "name": "t", "type": {"qualType": spelled}} for spelled in types]}
 
     refuse_another_program(tree("int[]", "int (*)[]"), tree("int[4]", "int (*)[4]"))
+    unnamed = ["struct (unnamed at u.c:3:{})", "struct (unnamed struct at u.c:3:{})[2]"]
+    before, moved, swapped = (tree(*(spelled.format(column) for spelled, column in zip(unnamed * 2, columns))) for columns in ((5, 9, 5, 9), (6, 10, 6, 10), (6, 10, 10, 6)))
+    refuse_another_program(before, moved)
+    with pytest.raises(MisreadCode, match="typeof"):
+        refuse_another_program(before, swapped)
     for other in (("int[4]",), ("long[4]", "int (*)[4]"), ("int[4]", "int (*)[4]", "int")):
         with pytest.raises(MisreadCode, match="typeof"):
             refuse_another_program(tree("int[]", "int (*)[]"), tree(*other))

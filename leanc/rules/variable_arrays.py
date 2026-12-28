@@ -57,7 +57,7 @@ def _has_one_variable_length(declaration: dict) -> bool:
 
 
 def _refusal(node: dict) -> MisreadCode:
-    return MisreadCode(VARIABLE_ROWS.format(type=shortened(array_type(node))), source_offset(node) if has_source(node) else None)
+    return MisreadCode(VARIABLE_ROWS.format(type=shortened(type_text(node))), source_offset(node) if has_source(node) else None)
 
 
 def _positive_length(declaration: dict, code: str) -> Wrap:

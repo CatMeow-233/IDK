@@ -7,6 +7,7 @@ from itertools import chain, zip_longest
 
 from leanc.lang.clang_ast import EXTERN_STORAGE, FUNCTION_DECL, PLACE_KEY, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
 from leanc.rules import clang_nodes
+from leanc.rules.c_text import group_spans, without_groups
 from leanc.rules.clang_nodes import ADDRESS_OF, BINARY_OPERATOR, DEREFERENCE, REFERENCE, SUBSCRIPT, UNARY_OPERATOR
 from leanc.rules.clang_tree import (
     CASTS, IMPLICIT_CAST, PARENTHESES, POINTER_CAST, MisreadCode, Wrap, children, end_of_the_name, has_source, nodes, source_offset, spelled_type, without_casts,
@@ -40,7 +41,8 @@ CHANGED_BY_A_LENGTH = (
     "the length of an array that the file completes further down changes other code above, for example a typeof of that array; write the length "
     "at each declaration of the array"
 )
-_PLACE_OF_AN_UNNAMED_TYPE_RE = re.compile(r"\((?:unnamed|anonymous) .* at .*?:\d+:\d+\)")
+_PLACE_OF_AN_UNNAMED_TYPE_RE = re.compile(r"\((?:unnamed|anonymous) .*?:\d+:\d+\)")
+_CODE_IN_A_TYPE_RE = re.compile(r"\btypeof ?(?=\()")
 _LISTED_RE = re.compile(rf"([^{COUNTS}{ONLY_EDITABLE_CODE_SAYS_SO}]*)(.)(.*)")
 _POINTERS_AROUND_THE_ARRAY_RE = re.compile(r"(?:\([*^][^()\[]*)+")
 _EMPTY_BRACKETS_RE = re.compile(rb"[\s)]*(?:\[|<:)(?=\s*(?:\]|:>))")
@@ -53,7 +55,8 @@ def start_of_the_lengths(spelled: str) -> int | None:
 
 
 def array_type(node: dict) -> str:
-    return _PLACE_OF_AN_UNNAMED_TYPE_RE.sub("", spelled_type(node.get("type")))
+    spelled = _PLACE_OF_AN_UNNAMED_TYPE_RE.sub("", spelled_type(node.get("type")))
+    return without_groups(spelled, group_spans(spelled, _CODE_IN_A_TYPE_RE, []))
 
 
 def length_of(node: dict) -> str | None:
@@ -134,15 +137,16 @@ def refuse_unwritten_lengths(root: dict, elsewhere: Lengths) -> None:
         raise MisreadCode(UNKNOWN_LENGTH_BEHIND_A_POINTER, source_offset(array))
 
 
-def _code(root: dict) -> Iterator[tuple[dict, str]]:
+def _code(root: dict) -> Iterator[tuple[dict, str, str]]:
+    numbers: dict[str, int] = {}
     for node in nodes(root):
         if node["kind"] != IMPLICIT_CAST or node["castKind"] not in NO_CHANGE_OF_A_VALUE:
-            yield node, " ".join(str(node.get(key)) for key in ("kind", "name", "opcode", "castKind", "value"))
+            spelled = _PLACE_OF_AN_UNNAMED_TYPE_RE.sub(lambda place: f"#{numbers.setdefault(place[0], len(numbers))}", spelled_type(node.get("type")))
+            yield node, " ".join(str(node.get(key)) for key in ("kind", "name", "opcode", "castKind", "value")), spelled
 
 
 def refuse_another_program(root: dict, with_lengths: dict) -> None:
-    for (node, code), (other, other_code) in zip_longest(_code(root), _code(with_lengths), fillvalue=(root, None)):
-        before, after = (spelled_type(described.get("type")) for described in (node, other))
+    for (node, code, before), (_, other_code, after) in zip_longest(_code(root), _code(with_lengths), fillvalue=(root, None, "")):
         may_be_completed = re.escape(before).replace(r"\[\]", r"\[\d*\]")
         if code != other_code or re.fullmatch(may_be_completed, after) is None:
             raise MisreadCode(CHANGED_BY_A_LENGTH, source_offset(node) if has_source(node) else None)
