@@ -39,7 +39,7 @@ def _refuse_crossings(layers: Iterable[Layer], text: str) -> None:
     for wrap, what in sorted(inserted, key=lambda found: (found[0].begin, -found[0].end)):
         while still_open and still_open[-1][0].end <= wrap.begin:
             still_open.pop()
-        if still_open and still_open[-1][0].end < wrap.end:
+        if still_open and (still_open[-1][0].end < wrap.end or still_open[-1][0].opening == COMMENT_START):
             outer, other = still_open[-1]
             code = text.encode("utf-8")[outer.begin : wrap.end].decode("utf-8", "replace")
             raise RefusedCode(CROSSING.format(one=other, other=what, code=shortened(code)), outer.begin)
@@ -141,6 +141,7 @@ class Insertions:
     array_flows: frozenset[str] = frozenset()
     unions: UnionTexts = UnionTexts()
     steps: tuple[Wrap, ...] = ()
+    numbers: tuple[Wrap, ...] = ()
 
     def with_pointer_checks(self, asked: PointerChecks) -> Insertions | None:
         if not asked.are_made:
@@ -171,6 +172,7 @@ class Insertions:
             Layer("the check of an array", (*self.named_arrays, *self.pointed_elements)),
             Layer("the name of a member array", tuple(self._exact_accesses(program))),
             Layer("a step written as an assignment", self.steps),
+            Layer("the value of a macro of <math.h>", self.numbers),
         )
 
     def refuse_crossings(self, text: str, program: WholeProgram) -> None:

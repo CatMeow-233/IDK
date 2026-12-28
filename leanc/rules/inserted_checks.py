@@ -38,6 +38,7 @@ __all__ = [
     "checked_place",
     "checked_value",
     "copied",
+    "instead_of",
     "places_are_apart",
     "size_in_bytes",
     "size_of_an_element",
@@ -122,6 +123,10 @@ def taken_out(code: bytes, begin: int, end: int, operator: str) -> Wrap | None:
         return None
     start = code.index(operator.encode(), begin)
     return Wrap(start, start + len(operator.removesuffix("=")), COMMENT_START, COMMENT_END)
+
+
+def instead_of(begin: int, end: int, code: str = "") -> Wrap:
+    return Wrap(begin, end, COMMENT_START, f"{COMMENT_END}{code}")
 
 
 def copied(code: str) -> str:

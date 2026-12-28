@@ -49,6 +49,7 @@ from leanc.rules.missing_checks import (
 )
 from leanc.rules.named_arrays import library_access_checks
 from leanc.rules.narrow_steps import narrow_steps
+from leanc.rules.number_macros import number_macros
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.parameter_copies import parameter_copies
@@ -330,16 +331,16 @@ class _Unit:
             *parameter_copies(root, view), *recursion.statements,
         )
         held = (*called_pointers(code), *recursion.values)
-        unions = union_texts(root, view)
+        unions, numbers = union_texts(root, view), number_macros(code)
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((held, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
+        if reserved is not None and any((held, numbers, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         constants = constant_objects(root, view, self.source)
         return Insertions(
             changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
-            array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code),
+            array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code), numbers=numbers,
         )
 
     def read(self, text: str, root: dict, tree: Unit, lengths: frozenset[str]) -> ReadUnit:
