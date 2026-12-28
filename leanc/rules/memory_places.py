@@ -315,6 +315,9 @@ class FunctionPlaces:
         found = {location or ALL_MEMORY, *map(self._variable, named)}
         return frozenset(place._replace(memory=self.program.memory_of(lvalue)) for place in found)
 
+    def behind(self, pointer: dict) -> Location:
+        return self._pointee(pointer) or ALL_MEMORY
+
     def changes_what_it_initialises(self, variable: dict, effects: Effects) -> bool:
         named = (part["referencedDecl"]["id"] for part in nodes(variable) if is_variable(part))
         return variable["id"] in named and any(overlap(self._variable(variable), written) for written in effects.writes)

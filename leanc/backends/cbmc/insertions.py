@@ -141,6 +141,7 @@ class Insertions:
     array_flows: frozenset[str] = frozenset()
     unions: UnionTexts = UnionTexts()
     steps: tuple[Wrap, ...] = ()
+    arguments: tuple[Wrap, ...] = ()
     numbers: tuple[Wrap, ...] = ()
 
     def with_pointer_checks(self, asked: PointerChecks) -> Insertions | None:
@@ -151,13 +152,14 @@ class Insertions:
 
     @property
     def for_clang(self) -> EnumRewrite:
-        around = _in_parentheses((*self.held, *self.optional, *self.mandatory, *self.named_arrays, *self.pointed_elements))
+        around = _in_parentheses((*self.arguments, *self.held, *self.optional, *self.mandatory, *self.named_arrays, *self.pointed_elements))
         inside = _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
     def layers(self, program: WholeProgram, *, with_optional_checks: bool = True) -> tuple[Layer, ...]:
         return (
             Layer("the union around a member, or the braces around a value", tuple(self.unions.beside(program.union_owners))),
+            Layer("the kind of an argument behind the list of parameters", self.arguments),
             Layer("the variable of a pointer that is called or of a value that a recursive call passes", self.held),
             Layer("a check that the spec asks for", self.optional if with_optional_checks else ()),
             Layer("a checked or corrected operation", self.mandatory),

@@ -26,6 +26,7 @@ __all__ = [
     "OUT_OF_RANGE",
     "PROPERTY_CLASS_OF_INSERTED_CHECKS",
     "OPEN_ORDER",
+    "OTHER_ARGUMENT",
     "REPLACED_MEMBER",
     "RIGHT_VALUE",
     "TEXT_BEYOND_THE_ARRAY",
@@ -69,6 +70,9 @@ WRITES_TO_A_LITERAL = "write to a string literal or a const object, which stops 
 NOT_NULL = "a pointer that the program uses is not NULL"
 KNOWN_OBJECT = "CBMC knows the place that a pointer of the program points to"
 CUT_POINTER = "a memory function writes a part of a pointer: count the pointers, not what they point to (sizeof p, not sizeof *p)"
+OTHER_ARGUMENT = (
+    "va_arg reads a type that the caller did not pass there (a char, short or _Bool arrives as int, a float as double), or reads behind the last argument"
+)
 OPEN_ORDER = "one part of an expression changes what another part reads or changes, in an open order; compute one part in a statement of its own first"
 REPLACED_MEMBER = "a struct literal reads what an earlier member of it has replaced; store the literal in a second variable first"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
@@ -89,6 +93,7 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     NOT_NULL: "pointer_dereference",
     KNOWN_OBJECT: "pointer_dereference",
     CUT_POINTER: "pointer_dereference",
+    OTHER_ARGUMENT: "variable-argument",
     OPEN_ORDER: "evaluation-order",
     REPLACED_MEMBER: "evaluation-order",
 }

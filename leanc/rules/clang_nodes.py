@@ -36,6 +36,7 @@ __all__ = [
     "SUBSCRIPT",
     "UNARY_OPERATOR",
     "UNEVALUATED",
+    "VARIABLE_ARGUMENT",
     "FunctionKey",
     "Unit",
     "called_function",
@@ -65,6 +66,7 @@ UNARY_OPERATOR = "UnaryOperator"
 STEPS = frozenset({"++", "--"})
 REFERENCE = "DeclRefExpr"
 UNEVALUATED = "UnaryExprOrTypeTraitExpr"
+VARIABLE_ARGUMENT = "VAArgExpr"
 LOAD = "LValueToRValue"
 ARRAY_DECAY = "ArrayToPointerDecay"
 ADDRESS_OF = "&"

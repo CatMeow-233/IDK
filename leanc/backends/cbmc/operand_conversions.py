@@ -17,6 +17,7 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_values import refuse_address_values
+from leanc.rules.argument_lists import argument_lists
 from leanc.rules.array_flows import concerns, every_slot, followed_slots
 from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_lengths import (
@@ -71,6 +72,7 @@ from leanc.rules.unchecked_conversions import CheckedConversions, bit_fields_of_
 from leanc.rules.unnamed_bit_fields import unnamed_bit_fields
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
+from leanc.rules.variable_arguments import arguments_of_any_type
 from leanc.rules.variable_arrays import lengths_of_constants, refuse_hidden_quotients, variable_array_checks
 from leanc.rules.whole_pointers import whole_pointer_checks
 from leanc.rules.writable_literals import literal_writes, literals_behind_pointers, refuse_added_names, writers_used_as_values
@@ -289,6 +291,7 @@ class _Unit:
         written = (
             *static_values(code), *lengths_of_constants(root, view), *static_literals(root, view), *unnamed_bit_fields(root, view), *null_arms(root),
         )
+        arguments = arguments_of_any_type(code)
         rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root), *written))
         wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
         conversions, negations = CheckedConversions(), ()
@@ -317,6 +320,8 @@ class _Unit:
             *pointer_checks(root),
             *whole_pointer_checks(code, elements),
             *variable_array_checks(root, view),
+            *argument_lists(code),
+            *arguments.read,
         )
 
         def beside_the_quotients(inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
@@ -338,14 +343,14 @@ class _Unit:
         held = (*called_pointers(code), *recursion.values)
         unions, numbers = union_texts(root, view), number_macros(code)
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((held, numbers, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
+        if reserved is not None and any((held, numbers, arguments.passed, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         constants = constant_objects(root, view, self.source)
         return Insertions(
             changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
-            array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code), numbers=numbers,
+            array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code), arguments=arguments.passed, numbers=numbers,
         )
 
     def read(self, text: str, root: dict, tree: Unit, lengths: frozenset[str]) -> ReadUnit:
