@@ -13,7 +13,6 @@ from leanc.lang.c_lexer import CSource
 from leanc.rules.clang_nodes import PARAMETER_DECL, REFERENCE, Unit, inner, nodes, type_text
 from leanc.rules.clang_tree import ENUM_DECL, FIELD_DECL, Wrap, children, end_of_the_name, end_offset, source_offset
 from leanc.rules.clang_tree import nodes as every_node
-from leanc.rules.loop_callees import LOOPS
 from leanc.rules.loop_sites import Insertion, annotate
 
 __all__ = ["LoopNames", "ReadText", "names_for_loops"]
@@ -21,6 +20,7 @@ __all__ = ["LoopNames", "ReadText", "names_for_loops"]
 ID, START_OF_A_VALUE, NOT_THERE, UNNAMED = "id", b"=", -1, " at "
 TYPE_DECLARATIONS = frozenset({RECORD_DECL, ENUM_DECL, TYPEDEF_DECL})
 LOCAL_VARIABLES = frozenset({VAR_DECL, PARAMETER_DECL})
+LOOPS_WITH_A_CONTRACT = frozenset({"ForStmt", "WhileStmt"})
 MOVE_IT = (
     "CBMC gives every static object of {function}() any value after a loop of that function, {name} at {place} included; declare {name} at "
     "file scope"
@@ -69,7 +69,9 @@ def _fresh(name: str, owner: str, taken: set[str]) -> str:
 
 
 def _looping_functions(unit: Unit) -> Iterator[tuple[str, dict]]:
-    return ((name, function) for name, function in unit.functions.items() if any(node[KIND_KEY] in LOOPS for node in nodes(function)))
+    for name, function in unit.functions.items():
+        if function[PLACE_KEY][0] == unit.name and any(node[KIND_KEY] in LOOPS_WITH_A_CONTRACT for node in nodes(function)):
+            yield name, function
 
 
 def _is_static(node: dict) -> bool:

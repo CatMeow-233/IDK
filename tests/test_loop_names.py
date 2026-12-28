@@ -103,6 +103,22 @@ def test_a_name_that_is_also_a_local_one_is_named_in_the_message(tmp_path):
     assert remedy.startswith("second.c and first.c both have a function or an object named kept") and remedy.endswith("rename the static one")
 
 
+OF_A_HEADER = "static int walk(int n)\n{\n    static const int days[1] = {1};\n    LOOP\n    return days[0] + n;\n}\n"
+
+
+def test_a_function_that_only_loops_once_keeps_its_name_and_its_constants(tmp_path):
+    text = OF_A_HEADER.replace("LOOP", "do { n--; } while (0);")
+    names, written = named(tmp_path, ("first.c", text, set()), ("second.c", SECOND, set()))
+    assert written[0] == text and not names.renamed and not names.remedies
+
+
+def test_a_function_of_a_header_keeps_its_name_and_its_constants(tmp_path):
+    texts = [read(tmp_path, name, OF_A_HEADER.replace("LOOP", "while (n > 0) n--;")) for name in ("first.h", "second.h")]
+    in_units = [ReadText(Unit(f"{number}.c", one.unit.declarations), one.text) for number, one in enumerate(texts)]
+    names = names_for_loops(in_units, read(tmp_path, "h.c", "int main(void) { return 0; }\n").unit)
+    assert not names.renamed and not names.remedies and not any(names.wraps.values())
+
+
 def test_names_of_one_file_stay(tmp_path):
     names, written = named(tmp_path, ("first.c", FIRST, {"kept"}), ("other.c", "int other(int n) { return n; }\n", set()))
     assert written[0] == FIRST and not names.renamed
