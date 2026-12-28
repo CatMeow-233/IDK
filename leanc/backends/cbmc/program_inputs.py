@@ -13,7 +13,7 @@ from typing import Any
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import VERIFY_MODES, Mode
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
-from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, WholeProgram, open_array_problem, operands_converted, with_arrays_handed_over
+from leanc.backends.cbmc.operand_conversions import PointerChecks, ReadUnit, WholeProgram, array_length_problem, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, hidden_place_model, known_object_model
@@ -432,8 +432,8 @@ def prepare_inputs(
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
             vacuity.append(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, read.vacuity))
-    without_a_length = open_array_problem(trees, lengths_by_name(program.array_lengths)) if trees and not problems else None
-    problems += [without_a_length] if without_a_length else []
+    of_the_lengths = array_length_problem(trees, program.array_lengths) if trees and not problems else None
+    problems += [of_the_lengths] if of_the_lengths else []
     literals = [_write(root, LITERAL_TEST_UNIT, literal_test(program.literals))] if program.literals else []
     return ProgramInputs(
         as_preprocessed=as_preprocessed,

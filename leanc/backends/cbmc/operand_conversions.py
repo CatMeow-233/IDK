@@ -21,7 +21,8 @@ from leanc.rules.address_values import refuse_address_values
 from leanc.rules.array_flows import concerns, every_slot, followed_slots
 from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_lengths import (
-    NO_LENGTH, OUTSIDE_FUNCTIONS, Lengths, listed_lengths, refuse_another_program, refuse_unwritten_lengths, uses_of_open_arrays, written_lengths,
+    NO_LENGTH, OUTSIDE_FUNCTIONS, Lengths, lengths_by_name, listed_lengths, places_of_two_lengths, refuse_another_program, refuse_unwritten_lengths,
+    uses_of_open_arrays, written_lengths,
 )
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.assembly import assembly_checks
@@ -70,7 +71,7 @@ from leanc.specs.unapplied_flags import without_tool_output
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
-    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "PointerChecks", "ReadUnit", "WholeProgram", "open_array_problem",
+    "NO_OPERAND_AGREEMENT", "OPERAND_RULE_ID", "ClangRunner", "PointerChecks", "ReadUnit", "WholeProgram", "array_length_problem",
     "operands_converted", "unit_tree", "with_arrays_handed_over",
 ]
 
@@ -273,17 +274,24 @@ def with_arrays_handed_over(units: Iterable[ReadUnit], elsewhere: Collection[str
     return [unit.following(followed) if unit.following and concerns(unit.tells.array_flows, followed) else unit for unit in units]
 
 
-def open_array_problem(units: Iterable[Unit], known: Collection[str]) -> ToolProblem | None:
-    units = list(units)
+def _misread_array(unit: Unit, node: dict, why: str) -> ToolProblem:
+    file, line = node[PLACE_KEY]
+    place = Location(file=file, line=line)
+    summary = f"{place.short()}: {why}"
+    found = Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=place)
+    return ToolProblem(Outcome.INCONCLUSIVE, summary, [found], unit.name)
+
+
+def array_length_problem(units: Iterable[Unit], listed: Collection[str]) -> ToolProblem | None:
+    units, known = list(units), lengths_by_name(listed)
+    for unit in units:
+        for declaration, why in places_of_two_lengths(unit.declarations, listed):
+            return _misread_array(unit, declaration, why)
     uses = [(unit, function, use) for unit in units for function, use in uses_of_open_arrays(unit.declarations, known)]
     run = functions_main_may_run(units) | {OUTSIDE_FUNCTIONS} if uses else frozenset()
     for unit, function, use in uses:
         if function in run:
-            file, line = use[PLACE_KEY]
-            place = Location(file=file, line=line)
-            summary = f"{place.short()}: {NO_LENGTH.format(name=use['referencedDecl']['name'])}"
-            found = Diagnostic(tool=TOOL, rule_id=OPERAND_RULE_ID, severity="error", message=summary, location=place)
-            return ToolProblem(Outcome.INCONCLUSIVE, summary, [found], unit.name)
+            return _misread_array(unit, use, NO_LENGTH.format(name=use["referencedDecl"]["name"]))
     return None
 
 

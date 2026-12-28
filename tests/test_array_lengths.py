@@ -5,14 +5,16 @@ import re
 import pytest
 from array_length_support import RIGHT, START, STOPS, bounds_that_fail, cbmc_output, converted, is_misread_at, judged, program
 from check_agreement_support import checked_text
+from inductive_build_support import BOUNDED_HARNESS, INDUCTIVE_HARNESS, RETURN_ONLY
 from inductive_outcome_support import inductive_outcome
 from record_layout_support import HARNESS, layout_project
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.operand_conversions import open_array_problem
+from leanc.backends.cbmc.operand_conversions import array_length_problem
 from leanc.foundation.status import Outcome
 from leanc.rules.array_lengths import (
-    CHANGED_BY_A_LENGTH, NO_LENGTH, TWO_LENGTHS, UNKNOWN_LENGTH_BEHIND_A_POINTER, UNWRITTEN_LENGTH, lengths_by_name, refuse_another_program,
+    CHANGED_BY_A_LENGTH, NO_LENGTH, TWO_LENGTHS, UNKNOWN_LENGTH_BEHIND_A_POINTER, UNWRITTEN_LENGTH, lengths_by_name, listed_for,
+    refuse_another_program,
 )
 from leanc.rules.clang_tree import MisreadCode
 from leanc.rules.inserted_checks import OUTSIDE_THE_ARRAY
@@ -50,6 +52,7 @@ SHAPES = {
     "a local list that points into itself": (
         NODE, f"struct node t[] = {LIST}; t[at % 3].n = 7; int s = 0; for (struct node *p = t; p; p = p->next) s += p->n;", "s == 13 - (int)(at % 3 + 1)", "s == 6", STOPS, 1,
     ),
+    "a pointer to the whole array": ("extern int t[]; static int (*const whole)[4] = &t; static void put(unsigned i, int x) { (*whole)[i] = x; t[3] = 5; } int t[4];", "put(at, v);", "t[at] == (at == 3 ? 5 : v)", KEPT, STOPS, 1),
     "a pointer set before the definition": ("extern int t[]; static int *const second = &t[1]; int t[4];", "*second = v;", "t[1] == v", KEPT, RIGHT, 1),
 }
 RAW_IS_RIGHT = {
@@ -131,7 +134,9 @@ OPEN = {
     "a pointer variable outside the functions": ("static int *first = t; int f(int i) { return i; }", True),
     "a function that a table names": ("static int g(int i) { return t[i]; } static int (*calls[1])(int) = {g}; int f(int i) { return calls[0](i); }", True),
     "a function that nothing calls": ("static inline int g(int i) { return t[i]; } int f(int i) { return i; }", False),
-    "addresses that are compared": ("extern int u[]; int f(int i) { return &t[1] == u + i || !t; }", False),
+    "addresses that are compared": (
+        "extern int u[]; int f(int i) { return &t[1] == u + i || t != u || t < u || t + i > u || t <= u || t >= u || t - u || (t && i) || !t || (_Bool)t; }", False,
+    ),
 }
 
 
@@ -139,7 +144,7 @@ OPEN = {
 def test_an_array_that_nobody_gives_a_length_is_refused_where_its_elements_are_used(tmp_path, name):
     declarations, is_used = OPEN[name]
     read = checked_text(tmp_path, f"{START}extern int t[]; {declarations}\nint main(void) {{ f(1); return 0; }}\n", ())
-    problem = open_array_problem([read.tree], lengths_by_name(read.tells.array_lengths))
+    problem = array_length_problem([read.tree], read.tells.array_lengths)
     assert isinstance(read.text, str) and (is_misread_at(problem, 3, NO_LENGTH.format(name="t")) if is_used else problem is None), problem
 
 
@@ -150,9 +155,15 @@ def test_cbmc_lets_one_path_speak_for_all_in_an_array_that_nobody_gives_a_length
 
 
 def test_the_lengths_of_every_file_are_joined(tmp_path):
-    listed = checked_text(tmp_path, f"{START}int t[4], (*calls[2])(int); static int own[3]; extern int u[]; int f(int n) {{ int local[5] = {{n}}; return local[0]; }}\n", ()).tells
-    assert listed.array_lengths == {"t=4", "calls=2"}
-    assert lengths_by_name([*listed.array_lengths, "t=8"]) == {"t": {"4", "8"}, "calls": {"2"}}
+    text = f"""{START}int t[4], (*calls[2])(int); static int own[3]; extern int u[], told[6]; extern const int made[2] = {{1, 2}};
+int f(int n) {{ extern int in_a_function[7]; int local[5] = {{n}}; return local[0] + own[0]; }}
+# 1 "/usr/include/far.h" 1 3
+static inline int last(void) {{ extern int far[9]; return far[8]; }}
+"""
+    read = checked_text(tmp_path, text, ())
+    assert read.tells.array_lengths == {"t=4", "calls=2", "made=2", "far=9", "told?6", "in_a_function?7"}
+    assert lengths_by_name([*read.tells.array_lengths, "t=8"]) == {"t": {"4", "8"}, "calls": {"2"}, "made": {"2"}, "far": {"9"}}
+    assert listed_for(read.tree.declarations, ["t=3", "told?4", "own=5", "elsewhere=1"]) == {"t=3", "told?4", "own=5"}
 
 
 HEADER = """#ifndef W_H
@@ -198,13 +209,27 @@ def test_a_length_in_a_header_counts_for_a_table_that_only_the_driver_defines(tm
     assert result.outcome is Outcome.PASS, result.summary
 
 
+IN_THE_EDITABLE_FILE = "extern unsigned slots[8];"
+TWO_LENGTHS_OF_ONE_TABLE = {
+    "of a table in another file": (
+        "", "static int g(void) { extern unsigned slots[5]; return slots[0]; }\nint main(void)\n{\n    g();", {"more_sources": (("src/slots.c", OTHER_FILE),)}, "4 and 5",
+    ),
+    "that the harness does not use": (IN_THE_EDITABLE_FILE, "extern unsigned slots[4];\nint main(void)\n{", {}, "4 and 8"),
+    "in a function of the harness": (IN_THE_EDITABLE_FILE, "int main(void)\n{\n    extern unsigned slots[4];", {}, "4 and 8"),
+    "that a function nobody calls uses": (
+        IN_THE_EDITABLE_FILE, "extern unsigned slots[4];\nstatic inline unsigned last(void) { return slots[3]; }\nint main(void)\n{", {}, "4 and 8",
+    ),
+}
+
+
 @pytest.mark.usefixtures("needs_layout_tools")
-def test_the_gate_refuses_two_lengths_of_one_table(tmp_path):
-    source = SOURCE.replace("DEFINITION\n", "").replace("CLAIM", "1")
-    wrong = "static int g(void) { extern unsigned slots[5]; return slots[0]; }\nint main(void)\n{\n    g();"
-    harness = HARNESS.replace("int main(void)\n{", wrong)
-    result = run_cbmc(layout_project(tmp_path, source=source, header=HEADER.replace("LAST", "3"), harness=harness, more_sources=(("src/slots.c", OTHER_FILE),)))
-    assert result.outcome is Outcome.INCONCLUSIVE and TWO_LENGTHS.format(name="slots", lengths="4 and 5") in result.summary, result.summary
+@pytest.mark.parametrize("name", sorted(TWO_LENGTHS_OF_ONE_TABLE))
+def test_the_gate_refuses_two_lengths_of_one_table(tmp_path, name):
+    declared, main, files, lengths = TWO_LENGTHS_OF_ONE_TABLE[name]
+    source, harness = SOURCE.replace("DEFINITION", declared).replace("CLAIM", "1"), HARNESS.replace("int main(void)\n{", main)
+    result = run_cbmc(layout_project(tmp_path, source=source, header=HEADER.replace("LAST", "3"), harness=harness, **files))
+    assert result.outcome is Outcome.INCONCLUSIVE and TWO_LENGTHS.format(name="slots", lengths=lengths) in result.summary, result.summary
+    assert result.details["argv"] == {} and result.failures == []
 
 
 COUNTED = """#include "tally.h"
@@ -235,3 +260,38 @@ def test_the_inductive_gate_reads_a_table_with_its_length(tmp_path, marks, last,
     source = COUNTED.replace("MARKS", marks).replace("LAST", last).replace("CLAIM", claim)
     result = inductive_outcome(tmp_path, source, COUNTDOWN)
     assert result.outcome is outcome and (NO_LENGTH.format(name="marks") in result.summary) is (not marks), result.summary
+
+
+IN_ANOTHER_FILE = {"src/marks.c": '#include "tally.h"\nint marks[3];\n'}
+STORED_IN_THE_HARNESS = """extern int marks[];
+    int was = marks[2];
+    unsigned at = nondet_uint();
+    LEANC_ASSUME(at < 3);
+    marks[at] = 7;
+    assert(marks[2] == RESULT);
+"""
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("stored, outcome", [("(at == 2 ? 7 : was)", Outcome.PASS), ("was", Outcome.INCONCLUSIVE)])
+def test_the_inductive_gate_takes_the_length_from_another_file(tmp_path, stored, outcome):
+    source = COUNTED.replace("MARKS\n", "\n").replace("LAST", "2").replace("CLAIM", "marks[2] == was || (a && x == 1234567)")
+    result = inductive_outcome(tmp_path, source, COUNTDOWN, STORED_IN_THE_HARNESS.replace("RESULT", stored), IN_ANOTHER_FILE)
+    assert result.outcome is outcome and ("property_unproved" in result.summary) is (outcome is not Outcome.PASS), result.summary
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+def test_the_inductive_gate_compares_the_lengths_of_its_own_harness(tmp_path):
+    source = COUNTED.replace("MARKS", "extern int marks[8];").replace("LAST", "2").replace("CLAIM", "1")
+    result = inductive_outcome(tmp_path, source, COUNTDOWN, "extern int marks[3];\n")
+    assert result.outcome is Outcome.INCONCLUSIVE and TWO_LENGTHS.format(name="marks", lengths="3 and 8") in result.summary, result.summary
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+def test_each_harness_may_have_its_own_table_of_one_name(tmp_path):
+    pools = {name: text.replace("int main(void)\n{", f"extern int pool[];\nint pool[{length}];\nint main(void)\n{{\n    pool[1] = 1;") for name, length, text in (
+        (BOUNDED_HARNESS, 4, "int main(void)\n{\n    return 0;\n}\n"), (INDUCTIVE_HARNESS, 8, RETURN_ONLY),
+    )}
+    source = COUNTED.replace("MARKS", "int marks[3];").replace("LAST", "2").replace("CLAIM", "marks[2] == was || (a && x == 1234567)")
+    result = inductive_outcome(tmp_path, source, COUNTDOWN, files=pools)
+    assert result.outcome is Outcome.PASS, result.summary

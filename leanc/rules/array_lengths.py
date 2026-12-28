@@ -13,22 +13,22 @@ from leanc.rules.clang_tree import (
 )
 
 __all__ = [
-    "CHANGED_BY_A_LENGTH", "NO_LENGTH", "TWO_LENGTHS", "UNKNOWN_LENGTH_BEHIND_A_POINTER", "OUTSIDE_FUNCTIONS", "UNWRITTEN_LENGTH", "Lengths", "array_type",
-    "length_of", "lengths_by_name", "listed_lengths", "refuse_another_program", "refuse_unwritten_lengths", "start_of_the_lengths", "uses_of_open_arrays",
-    "written_lengths",
+    "CHANGED_BY_A_LENGTH", "NO_LENGTH", "TWO_LENGTHS", "UNKNOWN", "UNKNOWN_LENGTH_BEHIND_A_POINTER", "OUTSIDE_FUNCTIONS", "UNWRITTEN_LENGTH", "Lengths",
+    "array_type", "length_of", "lengths_by_name", "listed_for", "listed_lengths", "places_of_two_lengths", "refuse_another_program", "refuse_unwritten_lengths",
+    "start_of_the_lengths", "uses_of_open_arrays", "written_lengths",
 ]
 
 Lengths = Mapping[str, frozenset[str]]
-UNKNOWN, OUTSIDE_FUNCTIONS, NAME_AND_LENGTH = "", "", "{name}={length}"
+UNKNOWN, OUTSIDE_FUNCTIONS = "", ""
+COUNTS, ONLY_EDITABLE_CODE_SAYS_SO = "=", "?"
 SUMS, COMPARISONS = frozenset({"+", "-"}), frozenset({"-", "<", ">", "<=", ">=", "==", "!=", "&&", "||"})
-NUMBERS_OF_A_POINTER = frozenset({"PointerToIntegral", "PointerToBoolean"})
-NOT, POINTER, BRACKET = "!", "*", "["
+NULL_TEST, NOT, POINTER, BRACKET = "PointerToBoolean", "!", "*", "["
 NO_CHANGE_OF_A_VALUE = frozenset({POINTER_CAST, "NoOp"})
 UNWRITTEN_LENGTH = (
     "code reads the array `{name}` where its length is not declared yet, and CBMC then loses stores to it and never checks its upper bound; "
     "write the length at each declaration of `{name}`, as in `extern int {name}[4];` (a type name does not show it)"
 )
-TWO_LENGTHS = "the array `{name}` has two lengths, {lengths}; write the same length at each declaration"
+TWO_LENGTHS = "the array `{name}` has two lengths, {lengths}; write the same length at each declaration, in every file and in the harness"
 UNKNOWN_LENGTH_BEHIND_A_POINTER = (
     "CBMC cannot read an element through a pointer to an array without a length; write the length in the type of the pointer, or point to the elements"
 )
@@ -41,6 +41,7 @@ CHANGED_BY_A_LENGTH = (
     "at each declaration of the array"
 )
 _PLACE_OF_AN_UNNAMED_TYPE_RE = re.compile(r"\((?:unnamed|anonymous) .* at .*?:\d+:\d+\)")
+_LISTED_RE = re.compile(rf"([^{COUNTS}{ONLY_EDITABLE_CODE_SAYS_SO}]*)(.)(.*)")
 _POINTERS_AROUND_THE_ARRAY_RE = re.compile(r"(?:\([*^][^()\[]*)+")
 _EMPTY_BRACKETS_RE = re.compile(rb"[\s)]*(?:\[|<:)(?=\s*(?:\]|:>))")
 
@@ -169,7 +170,7 @@ def _array_whose_address(value: dict) -> dict:
 def _addresses_that_stay_numbers(root: dict) -> Iterator[dict]:
     for node in nodes(root):
         is_compared = node["kind"] == BINARY_OPERATOR and node["opcode"] in COMPARISONS and POINTER not in spelled_type(node["type"])
-        if is_compared or node.get("castKind") in NUMBERS_OF_A_POINTER or (node["kind"] == UNARY_OPERATOR and node["opcode"] == NOT):
+        if is_compared or node.get("castKind") == NULL_TEST or (node["kind"] == UNARY_OPERATOR and node["opcode"] == NOT):
             yield from map(_array_whose_address, children(node))
 
 
@@ -188,14 +189,32 @@ def listed_lengths(root: dict, is_editable: Callable[[str], bool]) -> frozenset[
     listed: set[str] = set()
     for array in _arrays(children(root)).values():
         first = next((node for node in array.declarations if array.is_shared and length_of(node)), None)
-        if first is not None and (array.is_defined or PLACE_KEY not in first or not is_editable(first[PLACE_KEY][0])):
-            listed.add(NAME_AND_LENGTH.format(name=array.name, length=array.length({})))
+        if first is not None:
+            counts = array.is_defined or PLACE_KEY not in first or not is_editable(first[PLACE_KEY][0])
+            listed.add(f"{array.name}{COUNTS if counts else ONLY_EDITABLE_CODE_SAYS_SO}{array.length({})}")
     return frozenset(listed)
 
 
-def lengths_by_name(listed: Iterable[str]) -> dict[str, frozenset[str]]:
+def _told(listed: Iterable[str], marks: str) -> dict[str, frozenset[str]]:
     lengths: dict[str, frozenset[str]] = {}
-    for entry in listed:
-        name, _, length = entry.partition(NAME_AND_LENGTH.format(name="", length=""))
-        lengths[name] = lengths.get(name, frozenset()) | {length}
+    for name, mark, length in (_LISTED_RE.fullmatch(entry).groups() for entry in listed):
+        if mark in marks:
+            lengths[name] = lengths.get(name, frozenset()) | {length}
     return lengths
+
+
+def lengths_by_name(listed: Iterable[str]) -> dict[str, frozenset[str]]:
+    return _told(listed, COUNTS)
+
+
+def listed_for(declarations: Iterable[dict], listed: Iterable[str]) -> frozenset[str]:
+    names = {node["name"] for node in chain.from_iterable(map(nodes, declarations)) if node["kind"] == VAR_DECL}
+    return frozenset(entry for entry in listed if _LISTED_RE.fullmatch(entry)[1] in names)
+
+
+def places_of_two_lengths(declarations: list[dict], listed: Iterable[str]) -> Iterator[tuple[dict, str]]:
+    told = {name: lengths for name, lengths in _told(listed, COUNTS + ONLY_EDITABLE_CODE_SAYS_SO).items() if len(lengths) > 1}
+    for array in _arrays(declarations).values() if told else ():
+        if array.is_shared and array.name in told:
+            lengths = " and ".join(sorted(told[array.name]))
+            yield next(filter(length_of, array.declarations), array.declarations[0]), TWO_LENGTHS.format(name=array.name, lengths=lengths)

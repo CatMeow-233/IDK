@@ -7,7 +7,7 @@ from pathlib import Path
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.operand_conversions import (
-    ClangRunner, PointerChecks, open_array_problem, operands_converted, unit_tree, with_arrays_handed_over,
+    ClangRunner, PointerChecks, array_length_problem, operands_converted, unit_tree, with_arrays_handed_over,
 )
 from leanc.backends.cbmc.program_inputs import checked_program
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
@@ -17,7 +17,7 @@ from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.rules.array_flows import concerns, followed_slots
-from leanc.rules.array_lengths import lengths_by_name
+from leanc.rules.array_lengths import lengths_by_name, listed_for
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.constant_objects import name_in_the_source, without_objects_of
 from leanc.rules.pointer_stores import LostStore
@@ -71,11 +71,12 @@ def converted_harness(
     lost: Collection[LostStore] = (),
 ) -> ConvertedHarness | BuildProblem:
     elsewhere = checked_program(steps.ctx)
-    known = lengths_by_name(elsewhere.array_lengths)
+    lengths = frozenset().union(*(listed_for(unit.declarations, elsewhere.array_lengths) for unit in editable))
+    known = lengths_by_name(lengths)
     read = operands_converted(steps.ctx, steps.limits, harness, with_probes, root / OPERANDS_DIR, _clang(steps), MANDATORY_CHECKS, known)
-    without_a_length = open_array_problem([*editable, read.tree], known.keys() | lengths_by_name(read.tells.array_lengths)) if isinstance(read.checked, str) else None
-    if without_a_length is not None:
-        return of_the_tool(without_a_length)
+    of_the_lengths = array_length_problem([*editable, read.tree], lengths | read.tells.array_lengths) if isinstance(read.checked, str) else None
+    if of_the_lengths is not None:
+        return of_the_tool(of_the_lengths)
     [read] = with_arrays_handed_over([read], elsewhere.array_flows)
     program = elsewhere | read.tells
     only_here = followed_slots(program.array_flows) - followed_slots(elsewhere.array_flows)
