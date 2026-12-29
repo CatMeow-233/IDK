@@ -381,7 +381,7 @@ int main(void)
   `vacuous_harness`（`UNKNOWN`）。
 * 其他 `ERROR`：claimed 函式以直接呼叫以外的方式使用（取址、函式指標、同名遮蔽）或從未被呼叫；函式本體中參考 `main`；
   進入 claimed 函式之前執行了任何可編輯函式（假設中的可編輯 predicate、setup 呼叫、claimed 呼叫的引數；每個可編輯函式都會被插入
-  入口檢查）；`main()` 中除了唯一一個位於最後的頂層 `return` 以外的 `return`，或 `main()` 中的 `goto`；`main()` 中從最後一個
+  入口檢查）；`main()` 中除了唯一一個位於最後的頂層 `return`（它的非 0 值是未證明的性質）以外的 `return`，或 `main()` 中的 `goto`；`main()` 中從最後一個
   `LEANC_ASSUME`（沒有就從開頭）到第一次直接 claimed 呼叫結束之間的 `=`、複合指定、`++`、`--`（一般宣告 `T x = ...;` 的 `=` 除外）；
   harness 翻譯單元（包括它引入的標頭）在函式本體中，或在檔案範圍當作值（例如函式指標初始值）使用 `exit`、`abort`、`_Exit`、
   `quick_exit`、`longjmp`、`raise` 等完整性關卡的終止 / 非區域跳躍名稱，以及 `err`、`errx`、`verr`、`verrx`（CBMC 會默默剪掉這些
