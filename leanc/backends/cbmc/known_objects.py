@@ -39,18 +39,21 @@ NOTHING_WRONG, MAY_BE_WRONG = "the first run found nothing wrong", "what the fir
 class SecondRun:
     ways: tuple[PointerChecks, ...]
     proof: Proof
+    ways_to_a_violation: tuple[PointerChecks, ...] = ()
 
     @classmethod
     def of(cls, copied: CopiedPointers, *, is_refused: bool, may_be_cut: bool) -> SecondRun:
-        may_be_cut = copied.in_bytes or copied.in_parts or may_be_cut
+        is_copied_in_parts = copied.in_bytes or copied.in_parts
+        may_be_cut = is_copied_in_parts or may_be_cut
         beside_a_cut_pointer = is_refused and may_be_cut
         if not copied.names:
             of_all = Proof.OF_WHOLE_NUMBERS if may_be_cut else Proof.OF_EVERY_POINTER
             return cls((PointerChecks.EVERY_ACCESS,), Proof.BESIDE_A_CUT_POINTER if beside_a_cut_pointer else of_all)
+        ways = (PointerChecks.COPIED_POINTERS,) if copied.in_parts else (PointerChecks.COPIED_POINTERS, PointerChecks.WITHOUT_OFFSETS)
         if beside_a_cut_pointer:
-            return cls((PointerChecks.COPIED_BESIDE_AN_OPEN_POINTER,), Proof.BESIDE_A_CUT_POINTER)
-        without_offsets = () if copied.in_parts else (PointerChecks.WITHOUT_OFFSETS,)
-        return cls((PointerChecks.COPIED_POINTERS, *without_offsets), Proof.OF_WHOLE_NUMBERS)
+            to_a_violation = () if is_copied_in_parts else ways
+            return cls((PointerChecks.COPIED_BESIDE_AN_OPEN_POINTER,), Proof.BESIDE_A_CUT_POINTER, to_a_violation)
+        return cls(ways, Proof.OF_WHOLE_NUMBERS)
 
 
 def second_run(copied: CopiedPointers, messages: Iterable[dict], units: Sequence[Unit] | None, array_flows: Collection[str]) -> SecondRun:
@@ -58,7 +61,11 @@ def second_run(copied: CopiedPointers, messages: Iterable[dict], units: Sequence
     return SecondRun.of(copied, is_refused=is_refused, may_be_cut=may_cut_a_pointer(units or (), array_flows))
 
 
-def _checked_run(gate: CbmcGate, checks: PointerChecks, proof: Proof) -> CbmcRun | ToolProblem | list[Location]:
+def _holds(run: CbmcRun) -> bool:
+    return all(result.get("status") == PROPERTY_HOLDS for result in run.output.results)
+
+
+def _checked_run(gate: CbmcGate, checks: PointerChecks, proof: Proof, *, may_pass: bool = True) -> CbmcRun | ToolProblem | list[Location]:
     as_written, checked = gate.inputs, with_pointer_checks(gate.ctx, gate.inputs, checks)
     if checked is None:
         return []
@@ -68,7 +75,8 @@ def _checked_run(gate: CbmcGate, checks: PointerChecks, proof: Proof) -> CbmcRun
         problem = ToolProblem(Outcome.ERROR, OUT_OF_MEMORY.format(memory_mb=gate.limits.memory_mb))
     results = [] if problem else run.output.results
     failed = [item for item in results if item.get("description") in (NOT_NULL, KNOWN_OBJECT) and item.get("status") != PROPERTY_HOLDS]
-    if problem is None and not failed and not unproved_pointers(run.output.messages, checked.trees, proof):
+    is_proved = problem is None and not failed and not unproved_pointers(run.output.messages, checked.trees, proof)
+    if is_proved and (may_pass or not _holds(run)):
         gate.runs["verify"] = run
         hold_lost_stores(gate, run)
         return run
@@ -79,7 +87,7 @@ def _checked_run(gate: CbmcGate, checks: PointerChecks, proof: Proof) -> CbmcRun
 
 def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
     messages, trees = run.output.messages, gate.inputs.trees
-    holds = all(result.get("status") == PROPERTY_HOLDS for result in run.output.results)
+    holds = _holds(run)
     copied = copied_pointers(trees or ()) if gate.inputs.unconverted is None else CopiedPointers()
     found = unknown_pointers(messages, trees, through_no_object=bool(copied.names)) + copied.listed()
     program = checked_program(gate.ctx)
@@ -90,6 +98,10 @@ def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
         checked = _checked_run(gate, checks, second.proof)
         if not isinstance(checked, list):
             break
+    for checks in second.ways_to_a_violation if second and isinstance(checked, list) else ():
+        violated = _checked_run(gate, checks, Proof.OF_WHOLE_NUMBERS, may_pass=False)
+        if isinstance(violated, CbmcRun):
+            return violated
     if isinstance(checked, CbmcRun):
         return checked
     if isinstance(checked, ToolProblem):

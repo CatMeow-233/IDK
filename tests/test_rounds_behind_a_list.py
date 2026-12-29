@@ -177,4 +177,5 @@ def test_the_held_checks_prove_every_pointer_only_where_no_part_of_one_can_be_wr
     second = SecondRun.of(copied, is_refused=is_refused, may_be_cut=may_be_cut)
     assert second.proof is PROOFS[copied, is_refused, may_be_cut]
     assert (second.ways[0] is PointerChecks.EVERY_ACCESS) == (not copied.names)
+    assert bool(second.ways_to_a_violation) == (copied.names == ("long",) and second.proof is Proof.BESIDE_A_CUT_POINTER)
     assert (second.ways == (PointerChecks.COPIED_BESIDE_AN_OPEN_POINTER,)) == (bool(copied.names) and second.proof is Proof.BESIDE_A_CUT_POINTER)
