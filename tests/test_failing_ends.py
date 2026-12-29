@@ -15,11 +15,11 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.library_models import known_object_model
-from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
+from leanc.backends.cbmc.operand_conversions import NAME_IN_USE, ReadUnit, operands_converted
 from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
 from leanc.rules.failing_ends import CALLED_THROUGH_A_POINTER
-from leanc.rules.inserted_checks import REPORTED_FAILURE
+from leanc.rules.inserted_checks import CHECKED_VALUE, REPORTED_FAILURE
 from leanc.toolchain.tools import find_clang
 
 HARNESS = "harness/h.c"
@@ -116,6 +116,20 @@ def test_the_checks_stand_together_with_those_of_the_pointers(tmp_path):
 def test_a_success_and_a_function_of_the_harness_itself_get_no_check(tmp_path, text):
     text = f'# 1 "{HARNESS}"\n{text}'
     assert _read(tmp_path, text).text.count(REPORTED_FAILURE) == (text.count("stopped != 5"))
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_the_place_of_each_check_is_shown_to_clang(tmp_path):
+    read = _read(tmp_path, _main("if (x == 1) abort(); if (x == 2) exit(x); return x;", "int x = nondet_int();"))
+    places = {(check.begin, check.end) for check in read.inserted.ends}
+    assert isinstance(read.text, str) and len(places) == 5
+    assert places <= {(shown.begin, shown.end) for shown in read.inserted.for_clang.operands if (shown.opening, shown.closing) == ("(", ")")}
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_a_name_of_the_harness_that_the_check_would_hide_is_refused(tmp_path):
+    problem = _read(tmp_path, f'# 1 "{HARNESS}"\nint main(void) {{ int {CHECKED_VALUE} = 1; return {CHECKED_VALUE}; }}\n').text
+    assert problem.outcome is not Outcome.PASS and NAME_IN_USE.format(name=CHECKED_VALUE) in problem.summary
 
 
 @pytest.mark.usefixtures("needs_clang")
