@@ -35,6 +35,8 @@ _CLASS_HINTS = {
     "enum-range-check": "An enum-typed expression holds a value outside the enumeration.",
     "truth-value": "The byte of a _Bool object was written through another type (a union, a pointer, memcpy) or never got a value, and is "
     "neither 0 nor 1; reading such an object as a _Bool is undefined. Write it as a _Bool; in a harness, give it a value with nondet_bool().",
+    "variable-argument": "va_arg reads an argument behind the list of parameters with another type than the caller passed, or reads more arguments than "
+    "there are, which is undefined in C (C17 7.16.1.1). char, short, _Bool and comparisons arrive as int, float as double: write (float)va_arg(ap, double).",
     "string-literal": "A string literal or an object that is defined const is written, which is undefined in C and stops the compiled program. "
     'Copy it into an array or a variable first (char text[] = "...";).',
 }

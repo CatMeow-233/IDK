@@ -58,7 +58,7 @@ TEXTS_IN_AN_ARRAY = {
     "atoi(k ? p->name : &out[k])": ("k ? (lean_c_length0 = 8, p->name) : &(*({ &out[k]; }))", "0", "lean_c_length0"),
     "atoi(&(k ? p->name : e->end)[c])": ("&(*({ &(k ? (lean_c_length0 = 8, p->name) : (lean_c_length0 = 4, e->end))[(lean_c_step0 = (c))]; }))", "0 + lean_c_step0", "lean_c_length0"),
     "atoi(&*(p->name + k))": ("&*({ (p->name + (lean_c_step0 = (k))); })", "0 + lean_c_step0", "8"), "atoi(({ k++; p->name; }))": ("({ k++; p->name; })", "0", "8"),
-    "atoi(({ if (c) goto end; k++; end: p->name; }))": ("({ if (c) goto end; k++; end: p->name; })", "0", "8"), "atoi(({ __attribute__((nomerge)) (next(), p->name); }))": ("({ __attribute__((nomerge)) (next(), p->name); })", "0", "8"),
+    "atoi(({ if (c) goto end; k++; end: p->name; }))": ("({ if (c) goto end; k++; end: p->name; })", "0", "8"), "atoi(({ __attribute__((nomerge)) (next(), p->name); }))": ("({ __attribute__((nomerge)) (next(), ((char *)(p->name))); })", "0", "8"),
     "atoi(({ k ? p->name : out; }))": ("({ k ? (lean_c_length0 = 8, p->name) : out; })", "0", "lean_c_length0"), "atoi(__extension__ (p->name + k))": ("__extension__ (p->name + (lean_c_step0 = (k)))", "0 + lean_c_step0", "8"),
     "atoi(__extension__ p->name)": ("__extension__ p->name", "0", "8"),
     "atoi(__builtin_choose_expr(1, &*p->name, out))": ("__builtin_choose_expr(1, &*(lean_c_length0 = 8, p->name), out)", "0", "lean_c_length0"),
@@ -104,7 +104,7 @@ LENGTHS = {
     'snprintf(out, 9, "%.*s", k, (*p).rows[1])': '"%.*s" "\\0" "lean_c_lengths:1=4"',
     'printf("%s%s%s%s", &p->name[0], table[1] + 2, p->name + 3 - 1, p->name + 9)': '"%s%s%s%s" "\\0" "lean_c_lengths:0=8,1=3,2=6"',
     'printf("%s%s%s%s", out, plain, p->last, "x")': '"%s%s%s%s"', 'printf("%s", p->name + k)': '"%s"', 'printf(p->name, table[1])': "printf(({ p->name; }), ", 'printf(p->name, out)': "printf(p->name, out)",
-    'printf(__extension__ "%s", p->name)': '__extension__ "%s" "\\0" "lean_c_lengths:0=8"', 'printf(__builtin_choose_expr(1, "%s", "%d"), p->name)': '({ __builtin_choose_expr(1, "%s", "%d"); })',
+    'printf(__extension__ "%s", p->name)': '__extension__ "%s" "\\0" "lean_c_lengths:0=8"', 'printf(__builtin_choose_expr(1, "%s", "%d"), p->name)': '({ __builtin_choose_expr(1, (&*("%s")), (&*("%d"))); })',
     'printf("%s", (__typeof__(c) *)p->name)': '"%s" "\\0" "lean_c_lengths:0=8"',
     'printf("%s%s%s", (char *)p->cells, (char *)(p->cells + k), (char *)(p->cells + k) + 1)': '"%s%s%s" "\\0" "lean_c_lengths:0=8,1=4,2=3"', 'printf("%s", p->codes)': '"%s" "\\0" "lean_c_lengths:0=12"', 'printf("%s", (char *)(p->codes + 1))': '"%s" "\\0" "lean_c_lengths:0=8"',
 }

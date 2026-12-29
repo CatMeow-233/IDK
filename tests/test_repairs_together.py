@@ -10,7 +10,7 @@ from enum_operand_support import SOURCE
 
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.library_models import hidden_place_model, known_object_model
-from leanc.rules.inserted_checks import NO_TRUTH_VALUE, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, WRITES_TO_A_LITERAL
+from leanc.rules.inserted_checks import NO_TRUTH_VALUE, OTHER_ARGUMENT, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, WRITES_TO_A_LITERAL
 from leanc.rules.pointer_stores import LostStore
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
@@ -226,6 +226,50 @@ SHAPES = {
         "int F(int n) { union { struct bits b; unsigned char raw[2]; } u = {{(unsigned)n, 2, 3}}; u.b.low += u.raw[0] / 16 + 1.5f; u.b.small--; "
         "u.raw[0] ^= 1; u.b.high++; return u.b.low * 100 + u.b.high * 10 + u.b.small; }"
     ),
+    "arguments_of_every_kind": (
+        "static float F_v(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); float s = 0; for (int i = 0; i < n; i++) { "
+        "union cell c = __builtin_va_arg(ap, union cell); s += (float)__builtin_va_arg(ap, double) / 3.0f + c.bytes[i & 3]; "
+        "s += __builtin_va_arg(ap, const int *)[i]; s -= __builtin_va_arg(ap, int); } __builtin_va_end(ap); return s; }\n"
+        "int F(int n) { int row[2] = {4, 5}; const int *p = row, *q = row + 1; signed char low = 7; union cell c = {{(unsigned char)n, 1}}; "
+        "return n ? (int)(F_v(2, cells[n], shares[n] / 2.0f, p, q - p > 0, c, F_v(0) + 1, q - 1, low++) * 100.0f) + F(n - 1) : low; }"
+    ),
+    "a_list_handed_to_a_recursion": (
+        "static int F_v(int n, __builtin_va_list ap) { __builtin_va_list b; __builtin_va_copy(b, ap); int own = __builtin_va_arg(ap, int), "
+        "less = n > 1 ? F_v(n - 1, ap) : 0; own += __builtin_va_arg(b, int) * less; __builtin_va_end(b); return own; }\n"
+        "static int F_s(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int r = n ? F_v(n, ap) : 0; __builtin_va_end(ap); return r; }\n"
+        "int F(int n) { union cell c = cells[n]; return F_s(3, c.bytes[0], n, 2) * 100 + F_s(n & 1, 7); }"
+    ),
+    "infinite_quotients": (
+        "static float F_q(int n) { static const float t[2] = {(__builtin_inff ()), 3.0f}; float f = 9.0f; f /= n ? t[n & 1] : -(__builtin_inff ()); "
+        "return __builtin_isfinite(f / 3.0f) && __builtin_isless(f, t[0]) ? f + F(0) : __builtin_nanf(\"\"); }\n"
+        "int F(int n) { union { float level; unsigned bits; } u = {n ? F_q(n) : 0.5f}; int i = 0; double d[2] = {(__builtin_huge_val ()), u.level}; "
+        "int r = __builtin_isinf_sign(d[i++]); r += __builtin_isunordered(d[i], u.level) * 2; return n ? r * 100 + (int)(u.level * 2) : i; }"
+    ).replace("static float F_q", "int F(int n); static float F_q", 1),
+    "a_text_or_nothing": (
+        "static const char *F_t(int n) { struct names p = {\"ab\", \"\"}; return n ? F_t(n - 1) ? \"yes\" : 0 : (n < 0 ? 0 : p.last[0] ? 0 : \"end\"); }\n"
+        "int F(int n) { const char *t = F_t(n) ?: 0, *u = n & 1 ? 0 : \"abc\"; return (t ? t[0] : 1) * 10 + (u ? (int)(u + 2 - u) + u[1] : 3); }"
+    ),
+    "a_table_or_nothing": (
+        "int F(int n) { struct message list[2] = {messages[n], {1, {{2, n}}}}, *end = (n >= 0 ? list : 0) + 1; end->as.parts[n & 1] += (float)n / 3.0f; "
+        "const int *p = (n < 4 ? list[1].as.parts : (void *)0) + (n & 1); struct names s = {\"ab\", \"\"}; strcpy(n > 4 ? 0 : s.last, n < 9 ? s.first : 0); signed char low = 127; low++; int r = n ? F(0) / n : 0; "
+        "return (int)(end - (n < 9 ? list : 0)) * 100 + *p + (low < 0, (n < 9 ? list : 0))[1].kind + s.last[0] + (n < 9 ? cells : 0)[n].bytes[1] + r; }"
+    ),
+    "numbers_compared_as_they_are_read": (
+        "static int F_c(__builtin_va_list ap) { __builtin_va_list b; __builtin_va_copy(b, ap); int n = 0; while (!__builtin_isnan(__builtin_va_arg(b, double))) n++; __builtin_va_end(b); return n; }\n"
+        "static int F_v(int m, int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, m); int k = F_c(ap), r = 0; for (int i = 0; i < k; i++) "
+        "r += __builtin_isless(__builtin_va_arg(ap, double), shares[i] / 3.0f) * 2 + __builtin_isgreater(shares[i] / 2.0f, 1.0f / (i + 1)); __builtin_va_end(ap); return r * 10 + k; }\n"
+        "int F(int n) { float f = shares[n]; f /= 7.0f; return F_v(1, 2, f, n / 4.0, __builtin_nanf(\"\")) + (n ? F(n - 1) : 0); }"
+    ),
+    "a_table_of_literals": (
+        "static const struct message F_t[2] = {(struct message){1, {{5, 6}}}, ((struct message){2, {.bits = {3, 4, 127}}})};\n"
+        "int F(int n) { static union cell c = (union cell){.word = 0x01020304u}; static struct message m = (struct message){3, {.text = \"xyz\"}}; "
+        "m.as.bits.small++; c.bytes[n]++; return F_t[n & 1].as.parts[0] * 10 + F_t[1].as.bits.small + c.bytes[n] + m.as.bits.small; }"
+    ),
+    "a_gap_between_bit_fields": (
+        "struct F_g { unsigned low : 4; int : 0; unsigned high : 4; signed char small; }; union F_u { struct F_g g; unsigned char raw[8]; };\n"
+        "int F(int n) { union F_u u = {{1, 2, 126}}; u.g.high = u.g.high + n; u.g.small++; u.g.low += (float)n / 2.0f; u.raw[4] ^= 1; "
+        "return u.g.low * 100 + u.g.high * 10 + u.g.small + (int)sizeof u; }"
+    ),
     "heap_of_messages": (
         "static int F_t(struct message *m, int n) { return n < 0 ? 0 : (int)m[n].as.whole + F_t(m, n - 1) + F_t(m, -1); }\n"
         "int F(int n) { struct message *m = calloc(4, sizeof *m); if (!m) return n * n; for (int i = 0; i < 4; i++) m[i].as.parts[0] = i * 2; "
@@ -333,6 +377,21 @@ WRONG = {
         "int F(int n) { union { char *text; const char *name; char own[8]; } u = {.name = \"abc\"}; char spare[2]; if (n < 3) u.text = spare; "
         "F_s(u.text); return 0; }",
         WRITES_TO_A_LITERAL,
+    ),
+    "a_union_read_as_a_number": (
+        "static int F_v(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int r = __builtin_va_arg(ap, int); r += (int)__builtin_va_arg(ap, long); "
+        "__builtin_va_end(ap); return r; }\n"
+        "int F(int n) { return F_v(1, n > 1 ? cells[n].bytes[0] : n, cells[n]); }",
+        OTHER_ARGUMENT,
+    ),
+    "a_quotient_read_as_a_float": (
+        "static float F_v(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); float f = 9.0f; f /= __builtin_va_arg(ap, float); __builtin_va_end(ap); "
+        "return f; }\nint F(int n) { return F_v(1, shares[n] / 3.0f) > 1.0f; }",
+        OTHER_ARGUMENT,
+    ),
+    "a_nan_as_a_number": (
+        "int F(int n) { union { struct bits b; float f; } u = {.f = n > 2 ? (__builtin_nanf (\"\")) : 1.0f}; struct bits b = {1, 1, 0}; b.small += u.f; return b.small; }",
+        OUT_OF_RANGE,
     ),
     "a_truth_value_in_a_union": (
         "int F(int n) { union { _Bool on; unsigned char raw[2]; } u = {.raw = {1, 0}}; u.raw[0] += (float)n * 0.5f; return u.on ? 1 : 0; }",

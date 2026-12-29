@@ -18,6 +18,7 @@ from leanc.foundation.status import Outcome
 from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_reads import AddressRead, address_reads
 from leanc.rules.address_values import refuse_address_values
+from leanc.rules.argument_lists import argument_lists
 from leanc.rules.array_flows import concerns, every_slot, followed_slots
 from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_lengths import (
@@ -33,6 +34,7 @@ from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import IntegerType, MisreadCode, RefusedCode, Wrap, integer_types, parsed_tree, wrapped
 from leanc.rules.constant_objects import constant_objects
 from leanc.rules.constant_values import EvaluatedCode
+from leanc.rules.decayed_arrays import decayed_arrays
 from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.ended_objects import objects_that_change_unseen
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
@@ -51,6 +53,7 @@ from leanc.rules.missing_checks import (
 )
 from leanc.rules.named_arrays import library_access_checks
 from leanc.rules.narrow_steps import narrow_steps
+from leanc.rules.number_macros import number_macros
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.parameter_copies import parameter_copies
@@ -61,14 +64,17 @@ from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.recursive_calls import recursive_code
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
+from leanc.rules.static_literals import static_literals
 from leanc.rules.static_values import static_values
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import truth_value_checks, truth_values_behind_pointers
 from leanc.rules.typeof_types import names_of_types
 from leanc.rules.union_arrays import UnionTexts, union_texts
 from leanc.rules.unchecked_conversions import CheckedConversions, bit_fields_of_numbers, checked_conversions, checked_enum_reads, refuse_unreported_wraps
+from leanc.rules.unnamed_bit_fields import unnamed_bit_fields
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
+from leanc.rules.variable_arguments import arguments_of_any_type
 from leanc.rules.variable_arrays import lengths_of_constants, refuse_hidden_quotients, variable_array_checks
 from leanc.rules.whole_pointers import whole_pointer_checks
 from leanc.rules.writable_literals import literal_writes, literals_behind_pointers, refuse_added_names, writers_used_as_values
@@ -295,7 +301,10 @@ class _Unit:
         refuse_folded_literals(root, view)
         refuse_hidden_quotients(root, view)
         code = EvaluatedCode.of(root, view, elements.integers)
-        written = (*static_values(code), *lengths_of_constants(root, view))
+        written = (
+            *static_values(code), *lengths_of_constants(root, view), *static_literals(root, view), *unnamed_bit_fields(root, view),
+        )
+        arguments = arguments_of_any_type(code)
         rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root), *written))
         wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
         conversions, negations = CheckedConversions(), ()
@@ -324,6 +333,8 @@ class _Unit:
             *pointer_checks(root),
             *whole_pointer_checks(code, elements),
             *variable_array_checks(root, view),
+            *argument_lists(code),
+            *arguments.read,
         )
 
         def beside_the_quotients(inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
@@ -343,9 +354,9 @@ class _Unit:
             *parameter_copies(root, view), *recursion.statements,
         )
         held = (*called_pointers(code), *recursion.values)
-        unions = union_texts(root, view)
+        unions, numbers = union_texts(root, view), number_macros(code)
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((held, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
+        if reserved is not None and any((held, numbers, arguments.passed, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         constants = constant_objects(root, view, self.source)
@@ -353,7 +364,16 @@ class _Unit:
             changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
             array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code), address_reads=tuple(address_reads(code)),
+            arguments=arguments.passed, numbers=numbers,
         )
+
+    def with_decayed_arrays(self, text: str, root: dict, tree: Unit) -> tuple[str, dict, Unit] | ToolProblem:
+        arrays = decayed_arrays(root)
+        if not arrays:
+            return text, root, tree
+        problem = self.changed_meaning(clang_view(text), EnumRewrite(arrays, ()))
+        syntax = problem or self.syntax(wrapped(text, arrays))
+        return syntax if isinstance(syntax, ToolProblem) else (wrapped(text, arrays), *syntax)
 
     def read(self, text: str, root: dict, tree: Unit, lengths: frozenset[str]) -> ReadUnit:
         whole = self.read_every_function(text, root, tree, lengths)
@@ -363,8 +383,13 @@ class _Unit:
         return whole if used == text else self.read_every_function(used, root, tree, lengths)
 
     def read_every_function(self, text: str, root: dict, tree: Unit, lengths: frozenset[str], followed: Collection[str] = ()) -> ReadUnit:
-        view, elements = clang_view(text), ElementKinds(names_of_types(root), self.integers)
+        view = clang_view(text)
         try:
+            decayed = self.with_decayed_arrays(text, root, tree)
+            if isinstance(decayed, ToolProblem):
+                return ReadUnit(decayed, tree)
+            text, root, tree = decayed
+            view, elements = clang_view(text), ElementKinds(names_of_types(root), self.integers)
             inserted = self.insertions(root, view, elements, followed)
         except RefusedCode as refused:
             return ReadUnit(self.refused(refused, view, text), tree)

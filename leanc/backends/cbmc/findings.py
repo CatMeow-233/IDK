@@ -43,6 +43,7 @@ from leanc.backends.counterexample.reports import (
 from leanc.backends.counterexample.trace import steps_of
 from leanc.foundation.models import Diagnostic, FailureReport, Location, StageResult
 from leanc.foundation.status import Outcome
+from leanc.rules.argument_lists import LIST_USED_AGAIN
 from leanc.rules.assembly import LEFT_OUT_BY_CBMC
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
 from leanc.rules.library_models import COPIED_BESIDE_AN_UNSEEN_TEXT, LOST_STORE
@@ -77,6 +78,7 @@ HOW_TO_STAY_WITHIN_THE_LIMIT = {
     MAY_WRITE_TO_A_LITERAL: "call the library function by its name, or make the parameter a pointer to const",
     COPIED_BESIDE_AN_UNSEEN_TEXT: "name the arrays in every strcpy(), strncpy(), strcat() and strncat(), for example `strcpy(person->full, "
     "person->first)`, without a cast, a stored pointer or a function pointer, or copy the text into a buffer of its own first",
+    LIST_USED_AGAIN: "hand over a copy made with va_copy(), or start the list again with va_end() and va_start()",
     LEFT_OUT_BY_CBMC: "write the function in C, or call a compiler builtin (`__builtin_bswap32`, `__builtin_add_overflow`) instead",
 }
 FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"

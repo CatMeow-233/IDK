@@ -282,6 +282,8 @@ CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py
 | 所有強制類別 | CBMC 不計算的運算式：只有 `default` 的 `switch`、`return (void)t[i];`、`__builtin_prefetch` 的位址、`__builtin_expect` 的第二個引數 | |
 | 不屬於任何類別，每個規格都檢查 | 位元組既非 0 也非 1 的 `_Bool`：union 的成員，以及在轉換 `_Bool *` 的原始檔中的變數、陣列元素與 `*p`（`*(_Bool *)&byte`、`memcpy(&flag, &byte, 1)`）；宣告為 `inline` 而不帶 `static` 的函式，只要任一原始檔或 harness 轉換 `_Bool *` 就檢查；若其他型別的位元組可能進入 `_Bool`（`memcpy(&message, wire, sizeof message)`），則檢查程式中的每個 `_Bool`，包括結構成員。CBMC 把這樣的值當作真，編譯後的程式只看最低位元 | |
 | 不屬於任何類別，每個規格都檢查 | 寫入字串常值或具有靜態儲存期的 `const` 物件，不論經由哪個指標（`char *`、去掉 `const` 的型別轉換、`strchr` 或 `strtol` 給出的指標）或函式庫函式（`strcpy`、`memcpy`）。CBMC 丟棄前一種寫入、執行後一種，編譯後的程式則當掉 | |
+| 不屬於任何類別，每個規格都檢查 | `va_arg` 讀取的型別不是呼叫者傳入的型別（`char`、`short`、`_Bool` 以 `int` 傳入，`float` 以 `double` 傳入），或讀到最後一個引數之後；CBMC 只檢查該型別不大於引數 | 參數清單之後的引數，其 struct 同時含有浮點數與其他成員或沒有名稱；當作普通指標使用的 `va_list`；同名而參數清單不同的兩個函式型別（都是 `UNKNOWN`，不執行 CBMC） |
+| 不屬於任何類別，每個規格都檢查 | 交給可能讀取它的函式之後再次使用的 `va_list`，或函式持有期間以另一個名稱改變的 `va_list`：不成立時是 `UNKNOWN`（`cbmc-limit`），不是反例；請交出 `va_copy()` 的副本 | |
 | 不屬於任何類別，每個規格都檢查 | 標頭檔或 harness 中的組合語言敘述不會被執行到（CBMC 略去它的作用）；不成立時是 `UNKNOWN`（`cbmc-limit`），不是反例。文字為空的屏障、`pause`、`nop` 與記憶體柵欄不加檢查 | |
 | `unsigned-overflow` | 無號數的 `-x`（CBMC 的檢查方向相反：`x` 不為 0 時通過）；`-1u` 也是迴繞 | `offsetof(struct s, m[i - 1])` 這類非常數索引；位元欄位的宣告型別比計算型別寬時的 `+=`、`-=`、`*=` |
 | `conversion` | 放不進位元欄位的值、由位元欄位讀入較小型別的值、轉換為列舉型別的值；沒有同時要求 `unsigned-overflow` 時 `unsigned char` 與 `unsigned short` 的 `++`、`--` | 位元欄位的 `++`、`--` 與結果可能放不下的複合指定（請寫 `s.n = s.n + 1`）；`__builtin_choose_expr` 或 `_Generic` 中的位元欄位 |
@@ -290,7 +292,7 @@ CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py
 | `enum-range` | 經指標讀取的列舉成員（`p->mode == ON`） | 經指標讀取、列舉型別沒有名稱的成員 |
 
 不在任何類別中：靜態初始值等常數運算式中的迴繞與截斷、無號數 `<<` 移出的位元（與 clang 的 `unsigned-integer-overflow` 相同）、數學函式的結果
-（`nan`、`float-overflow` 只看運算子與轉換）、由空指標算出而沒有存取的位址（`&p->m`）、整個 struct 的位元組以其他型別寫入後（`memcpy(&s, bytes, sizeof s)`）其 `_Bool` 成員的值、在另一個原始檔中轉換指標後才讀取的 `_Bool`。窄的無號型別的 `++`、`--` 超出範圍時，CBMC 以
+（`nan`、`float-overflow` 只看運算子與轉換；`nan` 也會回報 `x / INFINITY`，儘管結果是 0）、由空指標算出而沒有存取的位址（`&p->m`）、整個 struct 的位元組以其他型別寫入後（`memcpy(&s, bytes, sizeof s)`）其 `_Bool` 成員的值、在另一個原始檔中轉換指標後才讀取的 `_Bool`。窄的無號型別的 `++`、`--` 超出範圍時，CBMC 以
 `unsigned-overflow` 回報，雖然 C 先提升為 `int` 再轉換；窄的有號型別只由 `conversion` 回報。`wp` 關卡以 Frama-C 的執行期守衛檢查 `unsigned-overflow` 與
 `conversion`；它不產生目標的寫法（無號數的 `-x`、負值轉換為較寬的無號型別、轉換為可能放不下該值的列舉型別、由列舉型別轉換為放不下其所有值的型別，複合指定中的轉換也算）在要求該類別時不會是 `PROVED`，並指明檔案與行；
 浮點值轉換為列舉型別，以及 Frama-C 丟棄的運算式（值未被使用：`(void)(7 / a);`、`n = (7 / a, 1);`、`*p++;`），不論要求哪些類別都不會是 `PROVED`；

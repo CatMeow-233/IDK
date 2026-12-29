@@ -40,7 +40,7 @@ def _refuse_crossings(layers: Iterable[Layer], text: str) -> None:
     for wrap, what in sorted(inserted, key=lambda found: (found[0].begin, -found[0].end)):
         while still_open and still_open[-1][0].end <= wrap.begin:
             still_open.pop()
-        if still_open and still_open[-1][0].end < wrap.end:
+        if still_open and (still_open[-1][0].end < wrap.end or still_open[-1][0].opening == COMMENT_START):
             outer, other = still_open[-1]
             code = text.encode("utf-8")[outer.begin : wrap.end].decode("utf-8", "replace")
             raise RefusedCode(CROSSING.format(one=other, other=what, code=shortened(code)), outer.begin)
@@ -145,6 +145,8 @@ class Insertions:
     unions: UnionTexts = UnionTexts()
     steps: tuple[Wrap, ...] = ()
     address_reads: tuple[AddressRead, ...] = ()
+    arguments: tuple[Wrap, ...] = ()
+    numbers: tuple[Wrap, ...] = ()
 
     def with_pointer_checks(self, asked: PointerChecks) -> Insertions | None:
         if not asked.are_made:
@@ -154,13 +156,14 @@ class Insertions:
 
     @property
     def for_clang(self) -> EnumRewrite:
-        around = _in_parentheses((*self.held, *self.optional, *self.mandatory, *self.named_arrays, *self.pointed_elements))
+        around = _in_parentheses((*self.arguments, *self.held, *self.optional, *self.mandatory, *self.named_arrays, *self.pointed_elements))
         inside = _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
     def layers(self, program: WholeProgram, *, with_optional_checks: bool = True) -> tuple[Layer, ...]:
         return (
             Layer("the union around a member, or the braces around a value", tuple(self.unions.beside(program.union_owners))),
+            Layer("the kind of an argument behind the list of parameters", self.arguments),
             Layer("the variable of a pointer that is called or of a value that a recursive call passes", self.held),
             Layer("a check that the spec asks for", self.optional if with_optional_checks else ()),
             Layer("a checked or corrected operation", self.mandatory),
@@ -175,6 +178,7 @@ class Insertions:
             Layer("the check of an array", (*self.named_arrays, *self.pointed_elements)),
             Layer("the name of a member array", tuple(self._exact_accesses(program))),
             Layer("a step written as an assignment", self.steps),
+            Layer("the value of a macro of <math.h>", self.numbers),
         )
 
     def with_address_reads(self, text: str, program: WholeProgram) -> str:

@@ -10,7 +10,7 @@ from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, VAR_DECL
 from leanc.rules import clang_tree
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import (
-    BINARY_OPERATOR, CALL, COMPOUND_ASSIGNMENT, LOAD, PARENTHESES, STEPS, FunctionKey, Unit, called_function, inner, nodes, type_text,
+    BINARY_OPERATOR, CALL, COMPOUND_ASSIGNMENT, LOAD, PARENTHESES, STEPS, VARIABLE_ARGUMENT, FunctionKey, Unit, called_function, inner, nodes, type_text,
 )
 from leanc.rules.clang_tree import IMPLICIT_CAST, INITIALISER_LIST, POINTER_CAST, Wrap, source_offset, without_casts
 from leanc.rules.inserted_checks import OPEN_ORDER, REPLACED_MEMBER, asserted_before
@@ -33,7 +33,6 @@ __all__ = [
 ]
 
 ATOMIC_BUILT_IN = "AtomicExpr"
-VARIABLE_ARGUMENT = "VAArgExpr"
 STATEMENT_EXPRESSION = "StmtExpr"
 CODE_THAT_FINISHES_FIRST = frozenset({CALL, STATEMENT_EXPRESSION})
 READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
@@ -44,7 +43,8 @@ READ_ONLY_LIBRARY_FUNCTIONS = frozenset(
 )
 MAY_CHANGE_ERRNO = TEXT_WRITERS | STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
 COPYING_LIBRARY_FUNCTIONS = ("memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat")
-WRITTEN_ARGUMENT = {**dict.fromkeys(MAY_CHANGE_ERRNO, 1), **dict.fromkeys((*COPYING_LIBRARY_FUNCTIONS, *TEXT_WRITERS), 0)}
+STEPS_OF_A_LIST = ("__builtin_va_start", "__builtin_va_copy", "__builtin_va_end")
+WRITTEN_ARGUMENT = {**dict.fromkeys(MAY_CHANGE_ERRNO, 1), **dict.fromkeys((*COPYING_LIBRARY_FUNCTIONS, *TEXT_WRITERS, *STEPS_OF_A_LIST), 0)}
 CHANGES_MEMORY = Effects(frozenset({ALL_MEMORY}), frozenset({ALL_MEMORY}))
 UNFIXED_ORDER = (
     "one part of this expression or initializer changes what another part reads or changes, and the compiler may evaluate "
@@ -228,8 +228,11 @@ class _EvaluationOrder:
         kind = node[KIND_KEY]
         if kind == CALL:
             yield from self._accesses_of_a_call(function, node)
-        elif kind in (ATOMIC_BUILT_IN, VARIABLE_ARGUMENT):
+        elif kind == ATOMIC_BUILT_IN:
             yield from _of_unknown_places(CHANGES_MEMORY, node)
+        elif kind == VARIABLE_ARGUMENT:
+            moved = frozenset({function.behind(inner(node)[0])})
+            yield from _of_unknown_places(Effects(moved, moved), node)
         elif kind.endswith(INLINE_ASSEMBLY):
             yield from _of_unknown_places(self.program.unknown_code, node)
         elif node.get("castKind") == LOAD or _is_an_assignment(node):
