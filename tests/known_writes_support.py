@@ -18,13 +18,14 @@ RECORDS = """enum hue { RED, BLUE, SIX = 6 }; struct two { size a, b; }; struct 
 struct cell { struct part part; size level; char name[4]; struct cell *next; char tail[4]; size words[2]; struct cell *behind_words; size grid[2][2]; struct pair pairs[2]; struct bits fields[2];
     struct cell *behind_fields; union { char text[4]; size number; } either; char *ends[1]; size count, more; long whens[1]; size many, some; _Bool flags[1]; char mark, seal; short few; struct cell *behind_flags;
     size lanes __attribute__((vector_size(8))); struct cell *behind_lanes; _Complex float waves[1]; struct cell *behind_waves; _Atomic size counts[2]; struct cell *last; long when; float share; enum hue hue; };
-struct table { size count, more; struct { struct cell *link; } rows[2]; }; struct slot { size kind, more; union { struct cell *link; unsigned long number; } as; };
+struct table { size count, more; struct { struct cell *link; } rows[2]; }; struct slot { size kind, more; union { struct cell *link; void *any; } as; };
 struct longer { struct part part; struct cell *link; size low, high; }; struct other { struct cell *link; size low, high, a, b; }; struct front { struct cell *first; size low, high; }; struct view { size *at; };
 union kept { struct cell *cell; unsigned long number; }; union shown { struct cell *cell; struct two *two; }; union halves { struct cell *cell; size half[2]; }; union shared { struct cell *cell; double share; };
 static struct cell end, one;
 """
 HELPERS = """static void *spare; static size *seen; static void put(size *at, int i) { at[i] = 0; } static void wipe(void *place, unsigned long length) { memset(place, 0, length); }
 static size *same(size *at) { return at; } static void give(void **to, void *from) { *to = from; } static struct view view_of(size *at) { struct view view = {at}; return view; } static unsigned long passed(unsigned long n) { return n; }
+static void *again(void) { static void *block; if (!block) block = malloc(sizeof(struct longer)); return block; }
 static int cells(const struct cell *cell) { int count = 0; for (; cell; cell = cell->next) count++; return count; }
 """
 ROOM = "(rare ? 6 : 0)"
@@ -96,23 +97,32 @@ HELD = {**HELD_PLACES, **HELD_CHANGES, **HELD_NUMBERS, **HELD_STATEMENTS, **HELD
 FAR = "(rare ? 2 : 0)"
 CUT = {
     "a base record that memset() clears": "{ struct part *part = (struct part *)&one; memset(part, 0, rare ? 12 : 8); }",
-    "a second record of one name": "{ struct two { size a; } small = {1}, *at = &small; at->a = 0; }",
+    "a second record of one name": "{ struct two { size a; } small, *at = &small; at->a = 0; }",
     "a base record that moves": "{ struct part *part = (struct part *)&one; part[rare].low = 0; }",
     "a base record that becomes another one": "{ struct part *part = (struct part *)&one; ((struct longer *)part)->low = 0; }",
     "one block as two records": "{ void *block = malloc(sizeof(struct longer)); struct longer *longer = block; struct other *other = block; if (longer) { longer->link = &end; other->high = 0; one.next = longer->link; } }",
     "a block that a function gives twice": "{ if (!spare) spare = malloc(sizeof(struct longer)); struct longer *longer = spare; struct other *other = spare; if (longer) { longer->link = &end; other->high = 0; one.next = longer->link; } }",
+    "a block that a function keeps and gives twice": "{ struct longer *longer = again(); struct other *other = again(); if (longer) { longer->link = &end; other->high = 0; one.next = longer->link; } }",
+    "the first part of a block that moves": "{ struct part *part = malloc(sizeof(struct longer)); struct longer *longer = (struct longer *)part; if (part) { longer->link = &end; part[rare].low = 0; one.next = longer->link; } }",
     "a number as a pointer to another type": "{ union kept kept = {&one}; struct two *two = (struct two *)kept.number; two[rare].a = 0; }",
     "a number that is moved": "{ union kept kept = {&one}; kept.number += rare ? 8 : 0; kept.cell->part.low = 0; }",
+    "a number that is moved by half of a pointer": "{ struct cell *links[2] = {&end, &end}; union { struct cell **at; unsigned long number; } kept = {links}; kept.number += rare ? 4 : 0; *kept.at = 0;"
+    " one.next = links[1]; }",
     "a number that a function moves": "{ union kept kept = {&one}; unsigned long number = passed(kept.number + 8 * rare); kept.number = number; kept.cell->part.low = 0; }",
     "a number that memcpy() moves": "{ struct cell *cell = &one; unsigned long number; memcpy(&number, &cell, 8); number |= rare; memcpy(&cell, &number, 8); cell->part.low = 0; }",
     "half of a number": "{ union kept kept = {&end}; union { unsigned long all; size half[2]; } number = {kept.number}; number.half[0] = 0; kept.number = number.all; one.next = kept.cell; }",
+    "a number that was an int for a while": "{ union kept kept = {&end}; size low = (size)kept.number; kept.number = low; one.next = kept.cell; }",
     "bytes of a number": "{ union kept kept = {&end}; unsigned long number = kept.number; ((char *)&number)[rare] = 0; kept.number = number; one.next = kept.cell; }",
     "a number kept in a double": "{ union shared shared = {&end}; shared.share = shared.share * 0.5; one.next = shared.cell; }",
     "half of a pointer in a union": "{ union halves halves = {&end}; halves.half[0] *= !rare; one.next = halves.cell; }",
     "a pointer to two types in a union": "{ union shown shown = {&one}; shown.two->b = 0; }",
     "a link and more as bytes": "{ struct front front = {&end, 1, 2}; struct cell *links[2] = {&end, &end}; memcpy(&front.first, links, sizeof links); front.low = 0; one.next = front.first; }",
     "a table that ends in a record": "{ struct table table = {1, 2, {{&end}, {0}}}; memset(&table, 0, rare ? 12 : 8); one.next = table.rows[0].link; }",
+    "a table cleared by a number of bytes": "{ struct table table = {1, 2, {{&end}, {0}}}; if (rare) memset(&table, 0, 12); one.next = table.rows[0].link; }",
+    "a record without a name": "{ struct { size low, high; struct cell *link; } plain = {1, 2, &end}; memset(&plain, 0, rare ? 12 : 8); one.next = plain.link; }",
+    "half of a pointer as a bit-field": "{ union { struct cell *cell; unsigned long low : 32; } half = {&end}; half.low *= !rare; one.next = half.cell; }",
     "a copy that ends in a record": "{ struct table table = {1, 2, {{&end}, {0}}}, none = {0}; memcpy(&table, &none, rare ? 12 : 8); one.next = table.rows[0].link; }",
+    "a copy of another record": "{ struct front front = {&end, 1, 2}; struct longer longer; memcpy(&longer, &front, sizeof longer); one.next = longer.link; }",
     "a record that ends in a union": "{ struct slot slot = {1, 2, {&end}}; memset(&slot, 0, rare ? 12 : 8); one.next = slot.as.link; }",
     "a link that moves over two numbers": "{ struct front front = {&end, 1, 2}; struct cell **at = &front.first; at[1] = &end; front.low = 0; one.next = at[rare]; }",
     "links copied from two numbers": "{ struct front front = {&end, 0, 0}; struct cell *links[2]; memcpy(links, &front.first, 16); one.next = links[rare]; }",
@@ -121,9 +131,14 @@ CUT = {
     "a member that a function moves": f"put(&one.level, {FAR});",
     "a member that a function gives back": f"same(&one.level)[{FAR}] = 0;",
     "a member in a record": f"view_of(&one.level).at[{FAR}] = 0;",
+    "a member in a compound literal": f"{{ struct view *view = &(struct view){{&one.level}}; view->at[{FAR}] = 0; }}",
+    "a member in a second record of one name": f"{{ struct view {{ size *at; size more; }} view = {{&one.level}}; view.at[{FAR}] = 0; }}",
     "a member in a table": f"{{ size *table[1] = {{&one.level}}; table[0][{FAR}] = 0; }}",
     "a member that a variable keeps": f"{{ seen = &one.level; seen[{FAR}] = 0; }}",
     "a member through a pointer to void": f"{{ void *at; give(&at, &one.level); ((size *)at)[{FAR}] = 0; }}",
+    "a member behind a pointer to a pointer to void": f"{{ size *at; give((void **)&at, &one.level); at[{FAR}] = 0; }}",
+    "an element that an overflow built-in writes": f"__builtin_add_overflow(0u, 0u, one.words + {FAR});",
+    "an element that an atomic exchange writes": f"{{ size zero = 0, other = 0; __atomic_exchange(&other, &zero, one.words + {FAR}, 5); }}",
     "a member behind a function pointer": f"{{ void (*called)(size *, int) = put; called(&one.level, {FAR}); }}",
     "a member that moves in a loop": "{ size *at = &one.level; for (int i = 0; i < (rare ? 2 : 0); i++) at++; *at = 0; }",
     "a member that an assumption writes": f"__CPROVER_assume((*(&one.level + {FAR}) = 0, 1));",
@@ -132,6 +147,7 @@ CUT = {
     "a row of another length": f"{{ size (*row)[4] = (size (*)[4])one.words; (*row)[{FAR}] = 0; }}",
     "a pointer in an atomic object": f"{{ size *_Atomic at = &one.level; at[{FAR}] = 0; }}",
     "a pointer that an atomic built-in stores": f"{{ size *at = 0; __atomic_store_n(&at, &one.level, 5); at[{FAR}] = 0; }}",
+    "a character found behind a member": "{ char *found = strchr(&one.mark, 'a'); if (found) *found = 0; }",
     "strcpy() as a value": "{ char *(*copy)(char *, const char *) = strcpy; copy(&one.mark, rare ? \"abcdef\" : \"\"); }",
     "a function without a model": "{ void swab(const void *, void *, long); swab(&end, &one.level, rare ? 12 : 4); }",
     "a cast to a union": "{ union shown shown = (union shown)&one; shown.two->b = 0; }",
@@ -190,6 +206,8 @@ KNOWN = {
     "an end that a member keeps": "strtol(\"5\", &one.ends[0], 10);",
     "one member as bytes": "{ struct cell *cell = &end; memset(&one.next, 0, sizeof one.next); memcpy(&one.last, &cell, sizeof cell); memcpy(&one.part, &end.part, sizeof one.part); }",
     "a sum in a member": "{ size sum; __builtin_add_overflow(one.level, 1u, &sum); one.level = sum; }",
+    "the first element behind a member": "{ size *at = &one.level; at[0] = 1; }",
+    "an address that is only compared": "{ size *at = &one.level, *behind = &at[1]; if (at != behind) *at = 1; }",
     "the start of a pointer": "{ struct cell *cell = &one; cell[0].level = 1; *(cell + 0) = end; one.next = &end + 0; }",
 }
 FEW_HELPERS = """static void *made(unsigned long length) { void *block = malloc(length); if (block) memset(block, 0, length); return block; } static void set(size *at) { *at = 1; }

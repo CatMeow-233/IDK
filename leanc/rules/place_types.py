@@ -99,7 +99,7 @@ class Shapes:
         return self._any_part("pointer", place, lambda part, shape: shape is None and (self.carries(part) or not _is_a_number(part)))
 
     def is_unknown(self, place: str) -> bool:
-        return self._any_part("unknown", place, lambda part, shape: part == UNKNOWN_TYPE or (shape is None and self.is_another_in_each_file(part)))
+        return self._any_part("unknown", place, lambda part, _: part == UNKNOWN_TYPE)
 
     def first_members(self, place: str) -> Iterator[str]:
         shape = self.of(element(place))
