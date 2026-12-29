@@ -12,10 +12,12 @@ from leanc.lang.clang_ast import placed_declarations
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import parsed_tree
 from leanc.rules.symbol_names import (
+    CALLING_CONVENTIONS,
     FILE_SCOPE_ASSEMBLY,
     NAMES_OF_THE_LINKER,
     OTHER_SYMBOL,
     SECOND_NAMES_IN_GLIBC,
+    TWO_CONVENTIONS,
     TWO_SECTIONS,
     WEAK_WITHOUT_A_DEFINITION,
     names_cbmc_may_misread,
@@ -77,6 +79,47 @@ SECTION_AFTER_A_FUNCTION = {
     "a declaration in the function": 'static void put(int v) { extern int first; first = v; }\nextern int first __attribute__((section(".data.x"))); int first;\n',
 }
 CALLED_AFTER_A_STORE = "static long probe(void) { first = 1; put(5); return first; }\n"
+
+MS = "__attribute__((ms_abi))"
+MS_CALL = f"typedef int {MS} call(int);\n"
+CALLED_IN_TWO_WAYS = {
+    "a function": (f"int {MS} first(int a) {{ return a; }}", "int first(int);", "first"),
+    "a function declared by a type": (f"{MS_CALL}call first;", "int first(int);", "first"),
+    "an old-style definition": (f"int {MS} first(a) int a; {{ return a; }}", "int first();", "first"),
+    "another attribute": (f"int {MS} first(int);", "int __attribute__((vectorcall)) first(int);", "first"),
+    "a declaration in a function": (f"int {MS} first(int);", "static int f(void) { extern int first(int); return first(1); }", "first"),
+    "a pointer that a function takes": (f"int first(int (*given)(int) {MS});", "int first(int (*given)(int));", "first"),
+    "two pointers in another order": (
+        f"{MS_CALL}int first(call *given, int (*other)(int));", f"int first(int (*given)(int), int (*other)(int) {MS});", "first",
+    ),
+    "a pointer that a function returns": (f"{MS_CALL}call *first(void);", "int (*first(void))(int);", "first"),
+    "an object": (f"int (*first[2])(int) {MS};", "extern int (*first[2])(int);", "first"),
+    "a member": (f"struct ops {{ int (*run)(int) {MS}; }};", "struct ops { int (*run)(int); };", "ops.run"),
+    "a member of a record with a type name": (f"{MS_CALL}typedef struct {{ call *run; }} ops;", "typedef struct { int (*run)(int); } ops;", "ops.run"),
+    "the same name with another meaning": (f"{MS_CALL}extern call *first;", "typedef int call(int);\nextern call *first;", "first"),
+}
+CALLED_IN_ONE_WAY = {
+    "the same attribute": (f"int {MS} first(int a) {{ return a; }}", f"int {MS} first(int);"),
+    "the same attribute in a type": (f"{MS_CALL}typedef call *user;\nextern user first;", f"extern int (*first)(int) {MS};"),
+    "the convention of the target": ("int __attribute__((sysv_abi)) first(int);", "int first(int);"),
+    "a convention of another target": ("int (*first)(int) __attribute__((stdcall));", "extern int (*first)(int);"),
+    "a function that does not return": ("void first(int) __attribute__((noreturn));", "void first(int);"),
+    "a static function": (f"static int {MS} first(int a) {{ return a; }}", "int first(int);"),
+    "a record without its members": (f"struct ops {{ int (*run)(int) {MS}; }};\nint first(struct ops *);", "struct ops;\nint first(struct ops *);"),
+    "two records without a name": (f"struct {{ int (*run)(int) {MS}; }} first;", "struct { int (*run)(int); } second;"),
+    "a type that names itself": ("typedef struct call call;\nstruct call { call *next; };\nint first(call *);", "struct call;\nint first(struct call *);"),
+}
+OTHER_CONVENTIONS = {
+    "aarch64_sve_pcs", "aarch64_vector_pcs", "amdgpu_kernel", "anyregcc", "cdecl", "fastcall", "m68k_rtd", "pascal", "pcs(\"aapcs\")",
+    "regparm(3)", "riscv_vector_cc", "stdcall", "sysv_abi", "thiscall",
+}
+NOT_IN_THIS_CLANG, SPELLED_IN_A_TYPE_ONLY = {"preserve_none"}, {"inteloclbicc"}
+MANY_REGISTERS = (
+    "struct pair {{ long a; double b; }};\nstruct big {{ long a[3]; }};\ndouble other(double);\n"
+    "double {way} first(int i, double d, _Bool b, struct pair p, struct big g, int j, int k, int m, float q)\n"
+    "{{ return other(i + d + b + p.a + p.b + g.a[2] + j + k + m + q) + i; }}\n"
+    "double second(int i) {{ struct pair p = {{i, i}}; struct big g = {{{{i}}}}; return first(i, 1, 1, p, g, 4, 5, 6, 7) + other(i); }}\n"
+)
 
 
 def _library(name: str) -> str:
@@ -207,3 +250,29 @@ def test_the_wp_rule_names_the_line(tmp_path, needs_clang):
     assert problems_at_lines(tmp_path, text) == [
         (2, f"second: {OTHER_SYMBOL}"), (3, f'".set third, first": {FILE_SCOPE_ASSEMBLY}'),
     ]
+
+
+@pytest.mark.parametrize("case", CALLED_IN_TWO_WAYS)
+def test_an_attribute_for_the_way_of_calling_is_in_every_declaration(case, tmp_path, needs_clang):
+    first, second, name = CALLED_IN_TWO_WAYS[case]
+    for texts in ((first, second), (second, first)):
+        assert _found(tmp_path, *texts, rule=names_every_verifier_may_misread) == {TWO_CONVENTIONS: {name}}
+
+
+@pytest.mark.parametrize("texts", CALLED_IN_ONE_WAY.values(), ids=CALLED_IN_ONE_WAY)
+def test_a_call_that_the_build_makes_in_one_way_is_not_reported(texts, tmp_path, needs_clang):
+    assert _found(tmp_path, *texts) == _found(tmp_path, *reversed(texts)) == {}
+
+
+def _machine_code(directory, way: str, level: str) -> str:
+    (directory / "way.c").write_text(MANY_REGISTERS.format(way=way), encoding="utf-8")
+    argv = [str(find_clang()), "-w", level, "-S", "-o", "-", "way.c"]
+    return subprocess.run(argv, cwd=directory, capture_output=True, text=True, check=True).stdout
+
+
+def test_the_list_holds_every_attribute_that_changes_how_this_build_calls(tmp_path, needs_clang):
+    def changes(name: str) -> bool:
+        return any(_machine_code(tmp_path, way, level) != _machine_code(tmp_path, "", level) for way in [f"__attribute__(({name}))"] for level in ("-O0", "-O2"))
+
+    named = CALLING_CONVENTIONS - SPELLED_IN_A_TYPE_ONLY
+    assert {name for name in named | OTHER_CONVENTIONS if changes(name)} == named - NOT_IN_THIS_CLANG
