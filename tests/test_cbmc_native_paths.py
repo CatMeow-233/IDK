@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
-from native_replay_support import HEADER, SIMPLE, SOURCE, replay_project
+from native_replay_support import HEADER, SIMPLE, SOURCE, change_the_text_of_cbmc, replay_project
 
 from leanc.backends.cbmc import native_paths, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_PATHS_ARE_EVIDENCE, NATIVE_PATHS_LABEL
@@ -228,16 +226,7 @@ READS_ONE_MORE = SIMPLE.replace("    return 0;", "    (void)nondet_int();\n    r
     ],
 )
 def test_a_formula_that_lacks_one_run_is_noticed(change, seen, tmp_path, monkeypatch, needs_toolchain):
-    written = native_paths.with_looks_in_the_harness
-
-    def with_another_text(*arguments) -> tuple[str, ...]:
-        units = written(*arguments)
-        (at,) = [at for at, unit in enumerate(units[:2]) if change[0] in Path(unit).read_text(encoding="utf-8")]
-        other = Path(units[at]).with_name("other.i")
-        other.write_text(Path(units[at]).read_text(encoding="utf-8").replace(*change), encoding="utf-8")
-        return (*units[:at], str(other), *units[at + 1 :])
-
-    monkeypatch.setattr(native_paths, "with_looks_in_the_harness", with_another_text)
+    change_the_text_of_cbmc(monkeypatch, *change)
     assert seen in lost(run_cbmc(replay_project(tmp_path, READS_ONE_MORE)))
 
 

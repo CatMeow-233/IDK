@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from native_replay_support import HEADER, replay_project
+from native_replay_support import HEADER, change_the_text_of_cbmc, replay_project
 
 from leanc.backends.cbmc import native_paths, native_replay, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_PATHS_LABEL, NOT_FIXED_BY_THE_PROGRAM
@@ -104,20 +104,14 @@ def test_a_number_that_the_compiled_program_does_not_fix_refuses_no_program(what
     assert (NOT_FIXED_BY_THE_PROGRAM in statement) == (NOT_FIXED in found)
 
 
-WRONG_ONLY_IN_THE_BUILD = SOURCE.replace("return value * 2;", """
-    static const double limits[3] = { 10.0, 250.0, 1e300 * 1e300 };
-    union { double number; unsigned long bits; } change;
-    change.number = limits[value % 3] - limits[2];
-    return value * 2 + (int)(change.bits >> 63) * (value % 3 == 2);""")
-
-
-def test_a_wrong_number_beside_a_filling_byte_and_an_address_is_found(tmp_path, needs_toolchain):
+def test_a_wrong_number_beside_a_padding_byte_and_an_address_is_found(tmp_path, monkeypatch, needs_toolchain):
+    change_the_text_of_cbmc(monkeypatch, "value * 2;", "value * 2 + (value == 7);")
     seen = "uint8_t raw[8], links[8];\n    int *own = &value;\n    memcpy(links, &own, sizeof own);\n    written(raw, 7);\n    int state = twice(value);\n    LEANC_REACH(\"called\");"
     harness = harness_with(seen).replace("assert(twice(value) == value + value);", "")
-    result = run_cbmc(replay_project(tmp_path, harness, WRONG_ONLY_IN_THE_BUILD, RECORDS, unwind=UNWIND))
+    result = run_cbmc(replay_project(tmp_path, harness, SOURCE, RECORDS, unwind=UNWIND))
     assert result.outcome is Outcome.INCONCLUSIVE and result.details[DETAIL_KEY][MISSING] > 0, result.summary
     (found,) = [item for item in result.diagnostics if item.rule_id == RULE_ID]
-    assert "`state` is " in found.message and names(result) == {"raw[1]", *(f"links{at}" for at in EIGHT)}
+    assert "`state` is 14 at " in found.message and names(result) == {"raw[1]", *(f"links{at}" for at in EIGHT)}
 
 
 def places_of(symbol: str, program: Path) -> int:
