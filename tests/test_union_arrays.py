@@ -478,6 +478,37 @@ def test_the_gate_checks_the_bytes_of_a_message(tmp_path, letters, claim, outcom
         assert " ".join(build_cbmc_argv(ctx, mode=mode, inputs=[part for part in argv if part.endswith(".i")])).startswith(without_selection)
 
 
+ITEM = """#ifndef W_H
+#define W_H
+#include <stddef.h>
+struct item { int kind; union { int parts[2]; char text[8]; long whole; } as; };
+unsigned w_tally(const unsigned char *table, size_t count);
+int w_part(struct item item);
+#endif
+"""
+PART = """#include "w.h"
+int w_part(struct item item)
+{
+    struct { union { int a[2]; long b; } u; int c; } odd = {1, 2, 3};
+    return item.as.parts[1] + (odd.c > 5);
+}
+"""
+PARTS = """#include "w.h"
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    struct item item = {7, {{table[0], 2}}};
+    return w_part(item) == CLAIM ? (unsigned)count : 9999;
+}
+"""
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("claim, outcome", [("2", Outcome.ERROR), ("3", Outcome.FAIL)])
+def test_a_refused_unit_reads_the_same_unions_as_the_others(tmp_path, claim, outcome):
+    result = run_cbmc(layout_project(tmp_path, source=PARTS.replace("CLAIM", claim), header=ITEM, more_sources=(("src/part.c", PART),)))
+    assert result.outcome is outcome and "src/part.c:4: CBMC does not set the values of `{1, 2, 3}`" in result.summary, result.summary
+
+
 COUNTED = """#include "tally.h"
 union message { unsigned number; unsigned char raw[200]; };
 int tally_below(const int *a, int n, int x)

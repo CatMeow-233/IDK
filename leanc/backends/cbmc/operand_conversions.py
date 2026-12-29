@@ -63,7 +63,7 @@ from leanc.rules.static_values import static_values
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import truth_value_checks, truth_values_behind_pointers
 from leanc.rules.typeof_types import names_of_types
-from leanc.rules.union_arrays import union_texts
+from leanc.rules.union_arrays import UnionTexts, union_texts
 from leanc.rules.unchecked_conversions import CheckedConversions, bit_fields_of_numbers, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
@@ -142,6 +142,9 @@ class ReadUnit:
 
     def with_order_checks(self, checks: tuple[Wrap, ...]) -> ReadUnit:
         return replace(self, inserted=replace(self.inserted, order=checks))
+
+    def with_unions_as_written(self) -> ReadUnit:
+        return replace(self, inserted=replace(self.inserted, unions=UnionTexts()))
 
     def with_exact_stores(self, lost: Collection[LostStore], records: Collection[str] = ()) -> ReadUnit:
         hidden = tuple(hidden_places(self.checked, self.inserted.stores, lost, records))
