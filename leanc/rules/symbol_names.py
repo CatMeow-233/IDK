@@ -43,7 +43,7 @@ Places = dict[tuple[str, int], str]
 Declared = tuple[tuple[Any, ...], Any, dict]
 
 SYMBOL_KEY = "mangledName"
-SECTION = "SectionAttr"
+SECTION, HIDDEN_ARGUMENTS = "SectionAttr", frozenset({"PassObjectSizeAttr"})
 WEAK = "WeakAttr"
 ASSEMBLY_OUTSIDE_FUNCTIONS = "FileScopeAsmDecl"
 NO_ASSEMBLY = '""'
@@ -85,7 +85,7 @@ TWO_SECTIONS = (
     "objects or functions; write the same attribute in every declaration"
 )
 TWO_CONVENTIONS = (
-    "some declarations of this name have an attribute for the way the build calls a function (ms_abi, vectorcall, preserve_most or the like) "
+    "some declarations of this name have an attribute for the way the build calls a function (ms_abi, vectorcall, preserve_most, pass_object_size or the like) "
     "and others have none or another one, so the caller can put a value where the function does not read it, and no verifier sees that; write "
     "the attribute in every declaration, best by including one header"
 )
@@ -216,7 +216,8 @@ def _ways_of_calling(unit: Unit) -> Iterator[Declared]:
     for owner, node in _shared_or_static(unit):
         parts = [node, *(child for child in inner(node) if child[KIND_KEY] == PARAMETER_DECL)] if owner is None else []
         for position, part in enumerate(parts):
-            yield (position, node[NAME_KEY]), _conventions(type_text(part), meanings), node
+            hidden = {child[KIND_KEY] for child in inner(part)} & HIDDEN_ARGUMENTS
+            yield (position, node[NAME_KEY]), _conventions(type_text(part), meanings) | hidden, node
     for name, member in _members(records, typedefs):
         yield (name,), _conventions(type_text(member), meanings), member
 
