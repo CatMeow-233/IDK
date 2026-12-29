@@ -12,7 +12,9 @@ from leanc.rules.clang_nodes import (
     called_function, inner,
 )
 from leanc.rules.clang_tree import TRANSLATION_UNIT, TYPEDEF_DECL, spelled_type, without_parentheses
+from leanc.rules.known_forms import ATOMIC_ACCESS, has_an_unknown_form
 from leanc.rules.library_models import OWN_ALLOCATORS
+from leanc.rules.loose_pointers import loose_pointers
 from leanc.rules.pointer_bytes import COPIERS, UNION, Layouts, are_bytes, fields_of, holds_a_pointer, library_name, pointee, start_of
 from leanc.rules.pointer_checks import code_of_assumptions, code_run_by_assumptions, points_to_data
 from leanc.rules.pointer_sources import OTHER_TYPE, SUMS, is_a_pointer, is_an_array
@@ -69,6 +71,8 @@ def _is_of_an_array(start: dict) -> bool:
 def _writes_through_a_pointer(node: dict) -> bool:
     if is_an_assignment(node):
         return bool(pointers_to(inner(node)[0]))
+    if node["kind"] == ATOMIC_ACCESS:
+        return True
     return node["kind"] == CALL and (called := called_function(node)) is not None and bool(written_through(called, inner(node)[1:]))
 
 
@@ -181,4 +185,6 @@ def may_cut_a_pointer(units: Iterable[Unit], array_flows: Collection[str]) -> bo
         or program.stores_a_result_unchecked()
         or program.writes_in_an_assumption()
         or program.packs_a_pointer()
+        or has_an_unknown_form(program.units)
+        or bool(loose_pointers(program.units))
     )
