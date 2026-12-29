@@ -290,6 +290,8 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | 帶契約的迴圈呼叫 harness 中含有迴圈的函式（例如記錄傳送次數的替身） | DFCC 拿沒有契約的迴圈與一個沒有人設定的寫入集比較，之後不再檢查：未列入 assigns 的寫入通過，迴圈只像執行了兩次（語料 `atk2/ft2_letters_counted_by_the_harness`） | 這種迴圈視為沒有契約 → `INCONCLUSIVE`（`loop_without_contract`） |
 | 帶契約的迴圈緊接在條件跳躍之後（`if (c) { while (...) } else ...`；函式經由指標呼叫時還有 `if (c) goto x; for (; ...)`） | goto-instrument 把該跳躍改接到迴圈，`else` 分支從證明中消失，錯誤的程式得到 `VERIFIED_INDUCTIVE`（語料 `atk2/lc1_refusal_beside_a_loop`、`lc2_exit_in_front_of_a_loop`） | 每個迴圈（harness 的也是）在獨立區塊中，前面有一個恆成立的假設；連結後的程式再檢查每個迴圈開頭與 do 條件之前的跳躍 → `INCONCLUSIVE` |
 | assigns 列出位元欄位，或漏列同一位元組中的鄰居 | 欄位保留舊值，鄰居的寫入沒有被回報（`atk2/lc3_flag_that_keeps_its_value`、`lc4_flag_beside_a_counter`） | 位元欄位沒有位址 → `contract_rejected` |
+| 寫入跨到下一個位元組的位元欄位（`unsigned mode : 4, level : 8;`），assigns 只涵蓋第一個位元組（union 的 `char` 成員、`__CPROVER_object_upto(p, 1)`） | DFCC 只以欄位寬度比較第一個位元組，第二個位元組保留舊值（`atk2/lc13_level_in_two_bytes`） | 寫入之前先把整個 struct 寫回自己，與 assigns 比較 → `INCONCLUSIVE` |
+| 可編輯程式碼使用插入文字的名稱（`lean_c_front`），或讀取自己的名稱（`sizeof(__func__)`）而該 static 函式會被改名 | 寫入落到插入的變數；CBMC 計算出另一個長度（`atk2/lc11_name_of_the_inserted_code`、`lc12_length_of_its_own_name`） | `lean_c_` 名稱 → `ERROR` 或 `contract_rejected`；這種函式不改名 → `INCONCLUSIVE` |
 | 內層迴圈在第一輪就結束（也可能在輔助函式中，或只在條件中寫入），外層契約漏列它的一項 | DFCC 只在完整的一輪之後比較兩份清單（`atk2/lc5_position_moved_by_a_helper` 到 `lc7_blanks_read_by_the_condition`） | 迴圈之前、在自己的一條路徑上，把每一項與外層的清單比較 → `INCONCLUSIVE` |
 | 以 `NULL` 或 0 作為可變引數函式的第一個額外引數（`mark(t, NULL)`） | DFCC 把可寫清單放在額外引數之後，函式收到的清單是空指標，寫入全部不檢查（`atk2/lc8_mark_with_a_closing_null`） | 連結後的程式中引數比參數多的呼叫 → `INCONCLUSIVE` |
 | 任何一種讓歸納證明漏掉一段程式的錯誤 | 錯誤的斷言通過 | 第二道防線：同一個連結後的程式不帶契約、迴圈截斷後再檢查（最多約 10 秒）；失敗的檢查取消成功 |
@@ -314,7 +316,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 * **函式庫模型中的迴圈（D20，fail closed）**：`goto-instrument --dfcc` 自己連結 CPROVER 函式庫模型；呼叫 `strlen`、`strcpy`、
   `strncpy`、`strncat` 會產生假的寫入集失敗，這種程式碼永遠無法通過本關卡（不完備，從不是錯誤的通過）。`abs`、`malloc`、`free`
   沒有問題；Lean C 在插裝後的 `main()` 開頭呼叫 `free((void *)0)`，讓 DFCC 一定能連結 `free` 的模型。
-* **仍被拒絕的正確程式（fail closed）**：迴圈中的 `malloc` / `free`；從位元組邊界開始的位元欄位列在 assigns 中（CBMC 在那裡是對的）；會寫入的可變引數函式；
+* **仍被拒絕的正確程式（fail closed）**：迴圈中的 `malloc` / `free`；從位元組邊界開始的位元欄位列在 assigns 中（CBMC 在那裡是對的）；寫入可能跨位元組的位元欄位而 assigns 只涵蓋 struct 的一部分（即使涵蓋了該欄位）；會寫入的可變引數函式；
   可編輯程式碼中含 `break` 或 `continue` 的 `do { ... } while (0)`；從迴圈中呼叫自己、而深度是常數的函式；在離開內層迴圈途中改變的區域變數；受保護標頭檔中
   含迴圈的 inline 函式。除最後一項之外，訊息都寫明解決辦法。
 * **第二道檢查只到界限為止**：不帶契約的執行看不到需要超過 `verification.unwind` 輪、或約 10 秒內算不完的反例，也看不到沒有斷言注意到的遺漏。
