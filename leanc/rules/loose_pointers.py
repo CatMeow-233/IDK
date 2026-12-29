@@ -90,7 +90,7 @@ class _Program:
 
     def is_made_for(self, maker: Maker, wanted: str) -> bool:
         place, holds_a_pointer = maker.place, self.shapes.holds_a_pointer
-        if maker.form is Form.UNKNOWN or any(map(self.shapes.is_unknown, (place, wanted))):
+        if any(map(self.shapes.is_unknown, (place, wanted))):
             return False
         if maker.form is Form.WHOLE and not holds_a_pointer(place) and not holds_a_pointer(wanted):
             return True

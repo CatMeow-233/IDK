@@ -12,7 +12,7 @@ from leanc.rules.clang_nodes import (
     called_function, inner,
 )
 from leanc.rules.clang_tree import TRANSLATION_UNIT, TYPEDEF_DECL, spelled_type, without_parentheses
-from leanc.rules.known_forms import ATOMIC_ACCESS, has_an_unknown_form
+from leanc.rules.known_forms import has_an_unknown_form
 from leanc.rules.library_models import OWN_ALLOCATORS
 from leanc.rules.loose_pointers import loose_pointers
 from leanc.rules.pointer_bytes import COPIERS, UNION, Layouts, are_bytes, fields_of, holds_a_pointer, library_name, pointee, start_of
@@ -71,8 +71,6 @@ def _is_of_an_array(start: dict) -> bool:
 def _writes_through_a_pointer(node: dict) -> bool:
     if is_an_assignment(node):
         return bool(pointers_to(inner(node)[0]))
-    if node["kind"] == ATOMIC_ACCESS:
-        return True
     return node["kind"] == CALL and (called := called_function(node)) is not None and bool(written_through(called, inner(node)[1:]))
 
 

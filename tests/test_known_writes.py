@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Sequence
 from pathlib import Path
 
 import known_object_support
@@ -30,6 +30,10 @@ def handed_over(tmp_path: Path, text: str) -> ReadUnit:
     return with_arrays_handed_over([read_unit(tmp_path, text)])[0]
 
 
+def the_tables_refuse(units: Sequence[Unit]) -> bool:
+    return has_an_unknown_form(units) or loose_pointers(units) != set()
+
+
 def functions_alone(unit: Unit) -> Iterator[Unit]:
     shared = [declaration for declaration in unit.declarations if not declaration.get("name", "").startswith("form_")]
     for declaration in unit.declarations:
@@ -56,7 +60,7 @@ def moved(tmp_path_factory) -> dict[str, Unit]:
 
 @pytest.mark.parametrize("name", [*CUT, *BY_NAME])
 def test_a_write_that_no_check_holds_may_cut_a_pointer(moved, name):
-    assert may_cut_a_pointer([moved[name]], ())
+    assert the_tables_refuse([moved[name]]) and may_cut_a_pointer([moved[name]], ())
 
 
 @pytest.fixture(scope="module")
@@ -66,12 +70,12 @@ def kept(tmp_path_factory) -> dict[str, Unit]:
 
 @pytest.mark.parametrize("name", KNOWN)
 def test_an_ordinary_write_keeps_its_place(kept, name):
-    assert not has_an_unknown_form([kept[name]]) and loose_pointers([kept[name]]) == set()
+    assert not the_tables_refuse([kept[name]])
 
 
 @pytest.mark.parametrize("name", UNKNOWN_DECLARATIONS)
 def test_a_declaration_that_no_table_names_may_cut_a_pointer(tmp_path, name):
-    assert may_cut_a_pointer([read_unit(tmp_path, alone("one.level = 1;", UNKNOWN_DECLARATIONS[name])).tree], ())
+    assert the_tables_refuse([read_unit(tmp_path, alone("one.level = 1;", UNKNOWN_DECLARATIONS[name])).tree])
 
 
 INVENTED = {
@@ -128,8 +132,7 @@ def test_the_files_of_a_program_are_read_together(tmp_path, name):
     first, is_known = FILES[name]
     second = file_of(ANOTHER_FILE[name], with_records=False)
     units = [read_unit(tmp_path, text).tree for text in (file_of(first), second)]
-    assert (has_an_unknown_form(units) or loose_pointers(units) != set()) == (not is_known)
-    assert not has_an_unknown_form(units[1:]) and loose_pointers(units[1:]) == set()
+    assert the_tables_refuse(units) != is_known and not the_tables_refuse(units[1:])
 
 
 def test_a_program_that_cannot_be_read_may_cut_a_pointer(tmp_path):
