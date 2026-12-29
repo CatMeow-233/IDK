@@ -51,7 +51,9 @@ from leanc.backends.cbmc.program_inputs import (
     prepare_inputs,
 )
 from leanc.backends.cbmc.properties import (
+    CLAIMS_DETAIL,
     PropertyTally,
+    count_claims,
     count_listed_harness_assertions,
     tally_properties,
 )
@@ -368,6 +370,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if rejected is not None:
         return rejected
     tally = tally_properties(results)
+    gate.details[CLAIMS_DETAIL] = count_claims(results, ctx.spec.sources.editable)
     _record_tally(gate, tally, verify_run)
     if ctx.spec.target.function in gate.bodiless_functions:
         return _target_without_body(gate, tally)

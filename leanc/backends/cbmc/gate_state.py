@@ -48,6 +48,7 @@ from leanc.backends.cbmc.loop_bounds import BoundsSearch, SearchBeside, SearchEn
 from leanc.backends.cbmc.object_sizes import BlocksOfAnySize, blocks_of_any_size, object_sizes
 from leanc.backends.cbmc.output import program_version
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
+from leanc.backends.cbmc.properties import CLAIMS_DETAIL
 from leanc.backends.cbmc.second_solver import how_it_ran, own_solver_s, solver_name, solver_statements
 from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.symbol_table import SymbolTable
@@ -131,6 +132,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
         "coverage": None,
+        CLAIMS_DETAIL: None,
         "harness_assumptions": None,
         "editable_assumptions": None,
         "static_state": [],
@@ -222,6 +224,7 @@ class CbmcGate:
             unmeasured_release=unmeasured,
             unreached_code=self.details["unreached_code"],
             target_entered=self.details["target_entered"],
+            claims=self.details[CLAIMS_DETAIL],
             own_models=self.details["library_models"]["own"],
             native_replay=self.details["native_replay"],
             smaller_bounds=self.runs["verify"].smaller if "verify" in self.runs else {},

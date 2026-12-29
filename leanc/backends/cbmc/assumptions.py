@@ -39,6 +39,11 @@ UNREACHED_CODE_BASIS = (
     "after an assumption that blocks every path, code on the line of its function's closing brace, a static function that "
     "nothing refers to, a function with a __CPROVER_HIDE label"
 )
+WITH_ITS_ASSERTIONS = " - plus every assertion of the approved harness; other properties are not checked"
+WITHOUT_A_CLAIM = (
+    " - and nothing else: the approved files state no claim about a result (no assertion, no failing exit; printing is none), so a wrong "
+    "result would not be reported"
+)
 TARGET_ENTERED = {
     True: " calling {target}()",
     False: "; no execution enters {target}()",
@@ -245,6 +250,7 @@ def scope_assumptions(
     unmeasured_release: str | None = None,
     unreached_code: dict | None = None,
     target_entered: bool | None = None,
+    claims: int | None = None,
     own_models: Sequence[str] = (),
     native_replay: dict | None = None,
     smaller_bounds: Mapping[str, int] | None = None,
@@ -255,7 +261,7 @@ def scope_assumptions(
         _unwinding_statement(ctx, version, smaller_bounds or {}),
         "checked property classes: "
         + ", ".join(ctx.spec.effective_cbmc_checks())
-        + " - plus every assertion of the approved harness; other properties are not checked",
+        + (WITHOUT_A_CLAIM if claims == 0 else WITH_ITS_ASSERTIONS),
         (
             f"inputs as constrained by the approved harness {verification.harness} (its code and its LEANC_ASSUME preconditions)"
             f"{TARGET_ENTERED[target_entered].format(target=ctx.spec.target.function)}; executions outside these constraints are not covered"

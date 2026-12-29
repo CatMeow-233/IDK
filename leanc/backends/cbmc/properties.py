@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, PROPERTY_VIOLATED
@@ -10,8 +11,11 @@ from leanc.backends.counterexample.properties import (
     is_unwinding_property,
     property_class,
 )
+from leanc.rules.inserted_checks import PROPERTY_CLASS_OF_INSERTED_CHECKS, REPORTED_FAILURE
 
 HARNESS_ENTRY_POINT = "main"
+CLAIMS_DETAIL = "claims_of_the_approved_files"
+CLASSES_OF_CLAIMS = (HARNESS_ASSERTION_CLASS, PROPERTY_CLASS_OF_INSERTED_CHECKS[REPORTED_FAILURE])
 
 
 @dataclass
@@ -83,3 +87,14 @@ def count_listed_harness_assertions(results: list[dict], harness: str) -> int:
         ):
             listed += 1
     return listed
+
+
+def _is_a_claim(result: dict, editable: Collection[str]) -> bool:
+    if property_class(result.get("property"), result.get("description")) not in CLASSES_OF_CLAIMS or _is_of_a_library_model(result):
+        return False
+    location = location_from_cbmc(result.get("sourceLocation"))
+    return location is None or not any(_same_path(location.file, source) for source in editable)
+
+
+def count_claims(results: list[dict], editable: Collection[str]) -> int:
+    return sum(_is_a_claim(result, editable) for result in results)
