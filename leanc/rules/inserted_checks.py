@@ -16,6 +16,7 @@ __all__ = [
     "INSERTED_PREFIX",
     "KNOWN_OBJECT",
     "LEFT_VALUE",
+    "MISSING_RETURN",
     "NOT_A_NUMBER",
     "NOT_NULL",
     "NO_LENGTH_OF_AN_ARRAY",
@@ -74,6 +75,7 @@ OPEN_ORDER = "one part of an expression changes what another part reads or chang
 REPLACED_MEMBER = "a struct literal reads what an earlier member of it has replaced; store the literal in a second variable first"
 REPORTED_FAILURE = "the harness reports a failure here: abort(), or a status other than 0 from exit() or main()"
 UNREACHABLE_CODE = "the program reaches __builtin_unreachable(), which is undefined"
+MISSING_RETURN = "a function that returns a value ends here without a return"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
     OUTSIDE_THE_ARRAY: "array_bounds",
@@ -96,6 +98,7 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     REPLACED_MEMBER: "evaluation-order",
     REPORTED_FAILURE: "reported-failure",
     UNREACHABLE_CODE: "unreachable-code",
+    MISSING_RETURN: "missing-return",
 }
 
 

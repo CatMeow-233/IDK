@@ -48,6 +48,7 @@ from leanc.rules.member_arrays import ElementKinds, pointer_accesses
 from leanc.rules.missing_checks import (
     dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
 )
+from leanc.rules.missing_returns import missing_returns
 from leanc.rules.named_arrays import library_access_checks
 from leanc.rules.narrow_steps import narrow_steps
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
@@ -334,7 +335,7 @@ class _Unit:
         declared = (*texts.declarations, *accesses_by_the_library.variables)
         statements = (
             *loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *declared, *assembly_checks(root, view),
-            *parameter_copies(root, view), *recursion.statements,
+            *parameter_copies(root, view), *recursion.statements, *missing_returns(root, elements),
         )
         held = (*called_pointers(code), *recursion.values)
         unions = union_texts(root, view)
