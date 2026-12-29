@@ -80,6 +80,16 @@ def test_code_that_is_written_again_has_the_new_name_of_a_private_object(tmp_pat
     assert result.outcome is Outcome.PASS, result.summary
 
 
+@pytest.mark.parametrize("kind, step", [("short", "seen++"), ("signed char", "seen--"), ("short", "++seen"), ("int", "seen+=0.5f")])
+def test_a_step_directly_behind_the_new_name_of_a_private_object_is_kept(tmp_path, kind, step):
+    second = f"static {kind} seen;\nint other(const int *a, int n) {{ seen = ({kind})(a[0] & 7); return seen; }}\n"
+    text = f"static {kind} seen;\n" + function(f"    seen = 0;\n{_loop(f'{step};')}    int own = seen;\n    return own + other(a, n) * 0;")
+    turns = _turns(["seen"], "-i <= seen", "seen <= i")
+    right, wrong = (checked(tmp_path / str(at), text, [turns], claim, header=OTHER, second=(second, [])) for at, claim in enumerate(["-n <= c && c <= n", "c == 9"]))
+    assert right.outcome is Outcome.PASS, right.summary
+    assert only_codes(wrong) == {Reason.PROPERTY_UNPROVED}, wrong.summary
+
+
 FIELDS = "struct f { unsigned a : 5, b : 6, c : 9; };\nstatic struct f kept;\n"
 COPIED = """union word { int *p; double d; };
 static int marks[4];
@@ -139,6 +149,19 @@ def test_a_struct_that_two_files_share_with_two_meanings_is_still_refused(tmp_pa
     text = f"struct node {{ int v, w; }};\nint both(struct node *n);\n{COUNTED.replace('last', 'more').replace('&more', '3').replace('total(', 'both(')}".replace("struct node more = {x & 7, 0}, ", "struct node ")
     result = checked(tmp_path, text, [_turns(["s"], "s == i")], "c - n == 3", more={"src/b.c": "struct node { int w, v; };\nint both(struct node *n) { return n->v; }\n"})
     assert result.outcome is Outcome.ERROR and "the members of struct node are not the same" in result.summary, result.summary
+
+
+TABLE = "struct table { struct { int key, value; } items[4]; union { int whole; short half[2]; } marks[2]; int n; };\n"
+IN_A_TABLE = function(f"    struct table t = {{0}};\n    t.n = n;\n{_loop('t.items[i].key = i; t.items[i].value = a[i] & 7;')}    return x > 0 ? t.n : 0;")
+
+
+def test_a_struct_without_a_name_in_an_array_of_the_header_is_known_to_both_gates(tmp_path):
+    turns = _turns(["t.items"], "t.n == n")
+    right, wrong = (checked(tmp_path / str(at), IN_A_TABLE, [turns], claim, header=TABLE) for at, claim in enumerate(["0 <= c && c <= n", "c == n"]))
+    assert right.outcome is Outcome.PASS, right.summary
+    assert only_codes(wrong) == {Reason.PROPERTY_UNPROVED}, wrong.summary
+    behind = IN_A_TABLE.replace("t.items[i].key = i;", "__typeof__(t.items[0]) *at = &t.items[i]; at->key = i;")
+    assert checked(tmp_path / "behind", behind, [turns], "0 <= c && c <= n", header=TABLE).outcome is Outcome.PASS
 
 
 PICKS = "struct two { int a, b; };\nstatic int pick(int n, ...) { return n & 1; }\n"

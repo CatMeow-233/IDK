@@ -39,6 +39,11 @@ def _text_with(layers: Iterable[Layer], text: str, in_a_copy: Callable[[str], st
     return wrapped(text, wraps)
 
 
+def _is_lost_in(taken_out: Wrap, wrap: Wrap) -> bool:
+    is_in_front_of_it = wrap.end == taken_out.begin and not wrap.opening
+    return taken_out.opening == COMMENT_START and not is_in_front_of_it
+
+
 def _refuse_crossings(layers: Iterable[Layer], text: str) -> None:
     inserted: dict[Wrap, str] = {}
     for layer in layers:
@@ -47,7 +52,7 @@ def _refuse_crossings(layers: Iterable[Layer], text: str) -> None:
     for wrap, what in sorted(inserted.items(), key=lambda found: (found[0].begin, -found[0].end)):
         while still_open and still_open[-1][0].end <= wrap.begin:
             still_open.pop()
-        if still_open and (still_open[-1][0].end < wrap.end or still_open[-1][0].opening == COMMENT_START):
+        if still_open and (still_open[-1][0].end < wrap.end or _is_lost_in(still_open[-1][0], wrap)):
             outer, other = still_open[-1]
             code = text.encode("utf-8")[outer.begin : max(outer.end, wrap.end)].decode("utf-8", "replace")
             raise RefusedCode(CROSSING.format(one=other, other=what, code=shortened(code)), outer.begin)

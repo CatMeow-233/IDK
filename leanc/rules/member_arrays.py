@@ -12,7 +12,8 @@ from leanc.rules.constant_values import EvaluatedCode
 
 __all__ = ["ElementKinds", "PointerAccess", "may_be_one_kind", "pointer_accesses", "records_by_name", "type_name"]
 
-POINTER_KIND, UNKNOWN_KIND = "pointer", "a type written with typeof"
+POINTER_KIND, UNKNOWN_KIND, UNNAMED_KIND = "pointer", "a type written with typeof", "a struct without a name"
+UNNAMED = "(unnamed "
 ADDITIONS = frozenset({"+", "-"})
 INTEGER_LITERAL = "IntegerLiteral"
 STATEMENT_EXPRESSION = "StmtExpr"
@@ -31,12 +32,19 @@ def may_be_one_kind(kinds: Collection[str], others: Collection[str]) -> bool:
     return bool(kinds and others) and (UNKNOWN_KIND in {*kinds, *others} or not set(kinds).isdisjoint(others))
 
 
+def _known_in_every_unit(kinds: Iterable[str]) -> frozenset[str]:
+    return frozenset(UNNAMED_KIND if UNNAMED in kind else kind for kind in kinds)
+
+
 class ElementKinds:
     def __init__(self, typedefs: dict[str, set[str]], integers: dict[str, IntegerType]) -> None:
         self.typedefs = typedefs
         self.integers = integers
 
     def of(self, spelled: str) -> frozenset[str]:
+        return _known_in_every_unit(self._in_this_unit(spelled))
+
+    def _in_this_unit(self, spelled: str) -> set[str]:
         pending, seen, kinds = [spelled], set(), set()
         while pending:
             spelled = pending.pop()
@@ -49,7 +57,7 @@ class ElementKinds:
                 pending.extend(alias for alias in aliases if type_name(alias) != name)
                 if any(type_name(alias) == name for alias in aliases):
                     kinds.add(self._kind(name))
-        return frozenset(kinds)
+        return kinds
 
     def _kind(self, name: str) -> str:
         integer = self.integers.get(name)
@@ -76,12 +84,12 @@ class ElementKinds:
         while pending:
             types = {(spelled_type(node.get(key)), node["kind"]) for node in nodes(pending.pop()) for key in TYPE_KEYS}
             for spelled, declared_as in types:
-                kinds = self.of(spelled)
+                kinds = self._in_this_unit(spelled)
                 if "[" in spelled and (declared_as == FIELD_DECL or UNKNOWN_KIND in kinds):
                     found |= kinds
                 for name in kinds:
                     pending.extend(records.pop(name, ()))
-        return frozenset(found)
+        return _known_in_every_unit(found)
 
 
 def records_by_name(declarations: Iterable[dict]) -> dict[str | None, list[dict]]:
