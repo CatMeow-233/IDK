@@ -35,7 +35,7 @@ class Writer(NamedTuple):
     length: int
 
 
-LIBRARY = {name: Writer((0, 1) if name in COPIERS else (0,), 2) for name in WRITERS}
+LIBRARY = {name: Writer((0, 1) if name in COPIERS else (0,), 1 if name == "bzero" else 2) for name in WRITERS}
 
 
 def _writer(call: dict, writers: Mapping[str, Writer]) -> Writer | None:
