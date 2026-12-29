@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from loop_bounds_support import search_at_once, used_bounds
-from native_replay_support import HEADER, SIMPLE, SOURCE, replay_project
+from native_replay_support import HEADER, ONLY_IN_THE_BUILD, SIMPLE, SOURCE, replay_project
 from verdict_runs_support import ALREADY_OVER, OBJECT_BITS, bounds_of, every_part, marks_missing_in, recorded_steps
 
 from leanc.backends.cbmc import block_size_search, native_paths, run_cbmc
@@ -103,8 +104,24 @@ def test_a_look_that_cannot_be_written_beside_the_other_insertions_changes_no_ve
     assert compared(run_cbmc(replay_project(tmp_path, SIMPLE))) == {NOT_COMPARED: "each would end inside the other"}
 
 
-HELPERS_OF_THE_HARNESS = """#include <string.h>
+HELPERS_OF_THE_HARNESS = """#include <math.h>
+#include <stdarg.h>
+#include <string.h>
 struct pair { int first; short second; float share; };
+struct level { int kind; union { float most; unsigned bits; } as; };
+static struct level levels[2] = { { 1, { INFINITY } }, { 2, { .bits = 7 } } };
+static int spread(struct pair *pairs, int count, ...)
+{
+    va_list list;
+    va_start(list, count);
+    for (int i = 0; i < count; i++) {
+        pairs[i].first = va_arg(list, int);
+        pairs[i].share = (float)va_arg(list, double) / 3.0f;
+        pairs[i].second++;
+    }
+    va_end(list);
+    return count;
+}
 typedef int (*step)(int);
 static const step steps[] = { twice, twice };
 static int seen(struct pair pair, int depth)
@@ -140,9 +157,52 @@ int main(void)
     assert(seen(pair, 2) == value + 36 && letters.word == 513);
     assert(other.first == value && strlen(text) == (value > 40 ? 4 : 2));
     assert(pair.share - other.share == 0.0f && small == (unsigned char)(250 + value));
+    struct pair pairs[3] = { { 0, 0, 0.0f } }, *chosen = value > 9 ? pairs : 0;
+    assert(spread(chosen ? pairs : &pair, chosen ? 3 : 1, small, 3.0f, (char)value, 4.5, value > 9, pair.share) == (chosen ? 3 : 1));
+    assert((value > 9 ? pairs : 0) == chosen && (chosen ? pairs[0].first : pair.first) == small);
+    assert(isless(pairs[2].share, levels[0].as.most) && !isfinite(levels[0].as.most) && levels[1].as.bits == 7);
     return 0;
 }
 """
+
+
+PRIVATE_NAME = {
+    "src/a.c": "typedef int level;\nstatic level next(level n) { return n + 1; }\nint after(int n) { return next(n); }\n",
+    "src/b.c": "int level = 3;\n",
+    "src/c.c": "extern int level;\nint first(void) { return level; }\n",
+}
+BESIDE_A_PRIVATE_NAME = """
+int main(void)
+{
+    int value = nondet_int();
+    LEANC_ASSUME(value >= 0 && value < 90);
+    int found = twice(value);
+    LEANC_REACH("called");
+    assert(found >= 0 && after(value) == value + 1 && first() == 3);
+    return 0;
+}
+"""
+
+
+def _project(name: str, tmp_path: Path) -> BackendContext:
+    if name == "pointers":
+        return every_part_replayed(tmp_path)
+    header = HEADER.replace("int twice(int value);", "int twice(int value); int after(int n); int first(void);")
+    return replay_project(tmp_path, BESIDE_A_PRIVATE_NAME, ONLY_IN_THE_BUILD, header, more_sources=PRIVATE_NAME)
+
+
+@pytest.mark.parametrize("name", ["pointers", "numbered files"])
+def test_the_looks_go_into_the_text_that_the_run_of_the_verdict_read(name, tmp_path, monkeypatch):
+    asked, written = [], native_paths.with_looks_in_the_harness
+    monkeypatch.setattr(native_paths, "with_looks_in_the_harness", lambda ctx, inputs, *more: asked.append(inputs) or written(ctx, inputs, *more))
+    result = run_cbmc(_project(name, tmp_path))
+    judged, argv = asked[0], result.details["argv"]
+    assert judged.verify[-1] in argv["pointers" if name == "pointers" else "verify"] and judged.vacuity[-1] in argv["vacuity"]
+    assert judged.read[-1][1].with_looks((), judged.program) == Path(judged.vacuity[-1]).read_text(encoding="utf-8")
+    if name == "pointers":
+        return
+    assert [Path(unit).name for unit in judged.verify] == ["0_p.i", "2_a.i", "1_b.i", "3_c.i", "4_h.i"]
+    assert result.outcome is Outcome.INCONCLUSIVE and "`found` is " in result.summary and " at harness/h.c:" in result.summary, result.summary
 
 
 def test_the_numbers_of_a_harness_whose_text_the_other_insertions_change(tmp_path):

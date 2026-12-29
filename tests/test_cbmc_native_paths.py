@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from native_replay_support import HEADER, SIMPLE, SOURCE, change_the_text_of_cbmc, replay_project
+from native_replay_support import HEADER, ONLY_IN_THE_BUILD, SIMPLE, SOURCE, change_the_text_of_cbmc, replay_project
 
 from leanc.backends.cbmc import native_paths, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_PATHS_ARE_EVIDENCE, NATIVE_PATHS_LABEL
@@ -65,15 +65,6 @@ int main(void)
         assert(i * value <= 69 * value);
     free(block);
     return 0;
-}
-"""
-ONLY_IN_THE_BUILD = """#include "p.h"
-static const double limits[3] = { 10.0, 250.0, 1e300 * 1e300 };
-int twice(int value)
-{
-    union { double number; unsigned long bits; } change;
-    change.number = limits[value % 3] - limits[2];
-    return value * 2 + (int)(change.bits >> 63) * (value % 3 == 2);
 }
 """
 

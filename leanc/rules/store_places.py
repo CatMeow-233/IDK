@@ -13,7 +13,7 @@ from leanc.rules.pointer_bytes import pointee
 from leanc.rules.pointer_sources import SUMS, is_a_pointer, variable_of
 from leanc.rules.pointer_stores import is_an_assignment, pointers_with_their_holders
 
-__all__ = ["STORED_AT", "StoredPlace", "StoredPlaces", "stored_places"]
+__all__ = ["IS_BEHIND", "STORED_AT", "StoredPlace", "StoredPlaces", "stored_places"]
 
 STORED_AT, IS_BEHIND = f"{INSERTED_PREFIX}stored_at", f"{INSERTED_PREFIX}is_behind"
 KEPT = f"({{ __auto_type {STORED_AT} = "

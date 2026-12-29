@@ -27,6 +27,15 @@ SIMPLE = """int main(void)
     return 0;
 }
 """
+ONLY_IN_THE_BUILD = """#include "p.h"
+static const double limits[3] = { 10.0, 250.0, 1e300 * 1e300 };
+int twice(int value)
+{
+    union { double number; unsigned long bits; } change;
+    change.number = limits[value % 3] - limits[2];
+    return value * 2 + (int)(change.bits >> 63) * (value % 3 == 2);
+}
+"""
 BIASED_HEADER = HEADER + "extern int _end;\n#define BIAS (_end - 5)\n"
 BIASED_SOURCE = '#include "p.h"\nint twice(int value)\n{\n    return value * 2 + (value == 7 ? BIAS : 0);\n}\n'
 OWN_END = "int _end = 5;\n"
