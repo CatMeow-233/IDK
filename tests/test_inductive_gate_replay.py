@@ -24,7 +24,7 @@ from inductive_gate_support import (
 )
 from inductive_replay_support import mutated
 
-import leanc.backends.inductive.build as inductive_build
+import leanc.backends.inductive.linking as linking
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, CHANGED_WITHOUT_EDITABLE_FILES, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.cbmc.execution import STOPPED_RUN_RULE
@@ -52,7 +52,7 @@ OTHER_HARNESS_TEXT = {"stdout": "CBMC version 5.95.1\n"}
 
 @pytest.fixture(autouse=True)
 def a_failed_run_is_not_repeated(monkeypatch):
-    monkeypatch.setattr(inductive_build, "inductive_library", with_one_kind_of_block)
+    monkeypatch.setattr(linking, "inductive_library", with_one_kind_of_block)
 
 
 @pytest.fixture

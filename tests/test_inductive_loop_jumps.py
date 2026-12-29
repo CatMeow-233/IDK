@@ -5,7 +5,7 @@ from contracted_loops_support import checked, function
 from inductive_gate_support import codes
 from inductive_soundness_support import only_codes
 
-from leanc.backends.inductive import annotation, build
+from leanc.backends.inductive import annotation, linking
 from leanc.backends.inductive.bounded_look import REFUTED
 from leanc.backends.inductive.linked_program import LOST_JUMP
 from leanc.backends.inductive.loops import NO_CONTRACT_FOR_A_DO_LOOP
@@ -89,7 +89,7 @@ def test_a_loop_whose_jump_would_be_lost_gives_no_verdict(tmp_path, needs_cbmc, 
 
 def test_the_run_without_the_contracts_takes_a_wrong_success_away(tmp_path, needs_cbmc, monkeypatch):
     _without_the_declaration_in_front(monkeypatch)
-    monkeypatch.setattr(build, "linked_program_problem", lambda *given: None)
+    monkeypatch.setattr(linking, "linked_program_problem", lambda *given: None)
     result = checked(tmp_path, SIMPLE[0] + function(SIMPLE[1]), SIMPLE[2], "c == n")
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
     assert REFUTED.format(unwind=6) + "assertion c == n at harness/inductive.c:" in result.summary

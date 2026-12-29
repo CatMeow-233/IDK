@@ -6,7 +6,7 @@ from inductive_build_support import TALLY_SOURCE
 from inductive_gate_support import codes, with_one_kind_of_block
 from inductive_soundness_support import below_contract, below_gate
 
-import leanc.backends.inductive.build as inductive_build
+import leanc.backends.inductive.linking as linking
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, parse_symbol_table
 from leanc.backends.inductive.assigned_ranges import has_assigned_ranges
@@ -177,7 +177,7 @@ def test_the_gate_forgets_the_last_element_of_a_range(tmp_path, declared, array)
 
 
 def test_the_gate_names_the_contract_of_a_range_that_cbmc_cannot_forget(tmp_path, monkeypatch):
-    monkeypatch.setattr(inductive_build, "inductive_library", with_one_kind_of_block)
+    monkeypatch.setattr(linking, "inductive_library", with_one_kind_of_block)
     result = _sevens(tmp_path, ROWS_ON_THE_HEAP, "seen[1]")
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result)[0] is Reason.CONTRACT_REJECTED, result.summary
     assert f"{TALLY_SOURCE}:{SEVENS_LINE}: __CPROVER_object_upto(seen[1], ((last + 1) * 4))" in result.summary

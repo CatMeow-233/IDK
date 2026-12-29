@@ -7,7 +7,7 @@ from inductive_build_support import INDUCTIVE_HARNESS, TALLY, TALLY_SOURCE, buil
 
 from leanc.backends.cbmc.harness_definitions import CONST_LEFT_OUT, DETACHED_NAME, INCOMPATIBLE_TYPES, SEVERAL_SYMBOLS
 from leanc.backends.inductive import InductiveBuild
-from leanc.backends.inductive import build as inductive_build
+from leanc.backends.inductive import linking
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 
@@ -60,7 +60,7 @@ def test_units_that_do_not_fit_together_are_refused_before_linking(tmp_path, cas
 
 
 def test_the_linked_table_holds_one_symbol_for_each_shared_name(tmp_path, monkeypatch):
-    monkeypatch.setattr(inductive_build, "link_order", lambda units, before: list(range(len(units))))
-    monkeypatch.setattr(inductive_build, "shared_name_problem", lambda units: None)
+    monkeypatch.setattr(linking, "link_order", lambda units, before: list(range(len(units))))
+    monkeypatch.setattr(linking, "shared_name_problem", lambda units: None)
     build = _build(tmp_path, {FIRST: PRIVATE["typedef"], SECOND: DEFINER, THIRD: SHARER})
     assert build.problem.summary.startswith(SEVERAL_SYMBOLS) and build.problem.details == ("t_level",), build.problem
