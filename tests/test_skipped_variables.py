@@ -59,6 +59,9 @@ PASSED = {
     "table_of_functions": _skipped("int (*const s[2])(int) = {one, two}; int i = 0;", "i = 1;", "s[i](3)"),
     "several": _skipped("int s = 1, u = s + 1, *p = &u, t[2] = {s, u}, v = t[1];", "s = 9; *p = 4; t[0] = v;", "s + u + *p + t[0] + t[1] + v"),
     "other_storage": _skipped("volatile int s = 1; register int u = 2; __auto_type l = 3L;", "s = 9; u = 3; l = 5;", "s + u + (int)l"),
+    "name_of_other_things": _skipped(
+        "int s = 1;", "s = 9;", "s + q.s + g[n & 1]", start='struct s { int s; } q = {.s = 2}, *p = &q; const char *g = "s s"; p->s++; if (n > 90) { int s = n; goto s; s: r += s; }'
+    ),
     "name_of_an_inner_block": "static int F(int n) { int r = 0; { if (n > 1) { int s = n; r += s; } if (n < 1) goto out; int s = 1; "
     "if (n & 1) { s = 9; F(0); } r += s; out: ; } return r; }",
 }
@@ -86,6 +89,11 @@ REFUSED = {
     "an_array_of_a_constant_type": _skipped("whole s[2] = {1}; const int *p = s;", "p = &low;", "*p"),
     "a_type_without_a_name": _skipped("struct { int z; } s = {1};", "s.z = 9;", "s.z"),
     "a_name_in_use": "static int F(int n) { int r = 0, s = n; { if (s < 1) goto out; int s = 1; if (n & 1) { s = 9; F(0); } r += s; out: ; } return r; }",
+    "a_name_in_a_typeof": "static long s = 1; " + _skipped("short s = 1;", "s = 9;", "s", start="__typeof__(s) sum = n; r = sum > 9;"),
+    "a_name_in_the_typeof_of_its_block": "static long s = 1; " + _skipped("__typeof__(s) u = n; short s = 1;", "s = 9;", "s + u"),
+    "a_name_in_the_length_of_an_array": "static long s = 1; " + _skipped("short s = 1;", "s = 9;", "s", start="char t[sizeof(s)]; r = sizeof(t);"),
+    "a_name_in_a_designator": "enum { NONE, s }; " + _skipped("short s = 1;", "s = 9;", "s", start="const int t[3] = {[s] = 4}; r = t[1];"),
+    "an_accented_name": "static long é = 1; " + _skipped("short é = 1;", "é = 9;", "é", start="__typeof__(é) sum = n; r = sum > 9;"),
     "a_name_of_a_type": "typedef struct { int z; } s; " + _skipped("s s = {1};", "s.z = 9;", "s.z"),
 }
 LEFT_ALONE = {
@@ -122,7 +130,7 @@ def test_a_declaration_that_a_goto_reaches_again_leaves_any_value(tmp_path, decl
 @pytest.mark.parametrize("name", REFUSED)
 def test_a_declaration_that_cannot_be_moved_is_refused_with_its_name(tmp_path, name):
     read = checked_text(tmp_path, HEAD + TYPES + named({"wrong": REFUSED[name]}), ())
-    assert not isinstance(read.text, str) and CANNOT_BE_MOVED.format(name="s") in read.text.summary
+    assert not isinstance(read.text, str) and CANNOT_BE_MOVED.format(name="é" if name == "an_accented_name" else "s") in read.text.summary
 
 
 @pytest.mark.usefixtures("needs_clang")

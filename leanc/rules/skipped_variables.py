@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Iterator, Mapping
+from functools import cached_property
 from itertools import product
 from math import prod
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, RECORD_DECL, VAR_DECL
 from leanc.rules import clang_tree
+from leanc.rules.c_text import LITERAL
 from leanc.rules.clang_nodes import CONSTANT, LOAD, REFERENCE, inner, is_automatic, nodes, own_qualifiers, parts_of_the_object, type_text
-from leanc.rules.clang_tree import ENUM_DECL, TYPEDEF_DECL, RefusedCode, Wrap, end_offset, source_offset
+from leanc.rules.clang_tree import ENUM_DECL, TYPEDEF_DECL, RefusedCode, Wrap, end_of_the_name, end_offset, source_offset
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, DECLARATION, GOTO, LABEL, declared_in, statement_end
 from leanc.rules.skipped_declarations import CASES, SWITCH
@@ -27,6 +29,8 @@ MOST_COPIED_ELEMENTS = 64
 _WORD_RE = re.compile(r"\w+")
 _CONSTANT_RE, _CONSTANT_OR_ARRAY_RE = re.compile(rf"\b{CONSTANT}\b"), re.compile(rf"\b{CONSTANT}\b|\[")
 _LENGTH_RE = re.compile(r"\[(\d+)\]")
+_NAME = r"[\w$\\\x80-\xff]+"
+_NAME_OF_AN_OBJECT_RE = re.compile(rf"{LITERAL}|\.\.\.|(?:\.|->|(?<![\w$])(?:struct|union|enum|goto)\s)\s*{_NAME}|(?P<name>{_NAME})")
 _NOT_A_NAME_RE = re.compile(r"\bunnamed\b.* at |\btypeof\b|\b__attribute__\b")
 
 
@@ -107,11 +111,24 @@ class _Function:
         self.code, everything = list(nodes(function)), list(clang_tree.nodes(function))
         self.named = [(source_offset(node), node["referencedDecl"]) for node in everything if node["kind"] == REFERENCE]
         self.declared = {node["id"]: source_offset(node) for node in everything if node["kind"] == VAR_DECL}
+        self.shown = {node["loc"]["offset"] for node in everything if "offset" in (node.get("loc") or {})}
+        self.shown |= {source_offset(node) for node in everything if node["kind"] in (REFERENCE, LABEL)}
+        self.begin, self.end = source_offset(function), end_offset(function)
         self.types = [(source_offset(node), node["name"]) for node in everything if node["kind"] in LOCAL_TYPES and "name" in node]
         self.jumps = list(_jumps(self.code))
         self.goes_back = any(jump.target < jump.source for jump in self.jumps)
         self.changed = _changed_variables(self.code)
         self.switches = {id(inner(node)[-1]): node for node in self.code if node["kind"] == SWITCH}
+
+    @cached_property
+    def names_not_shown(self) -> list[tuple[int, str]]:
+        code = self.data[self.begin : self.end].decode("latin-1")
+        named = ((self.begin + found.start(), found["name"]) for found in _NAME_OF_AN_OBJECT_RE.finditer(code))
+        return [(place, name) for place, name in named if name is not None and place not in self.shown]
+
+    def is_named_unseen(self, variable: dict, places: range) -> bool:
+        spelled = self.data[variable["loc"]["offset"] : end_of_the_name(variable)].decode("latin-1")
+        return any(name == spelled and place in places for place, name in self.names_not_shown)
 
     def home_of(self, block: dict) -> dict | None:
         entering = {jump.source for jump in self.jumps if jump.enters(source_offset(block), end_offset(block))}
@@ -124,6 +141,8 @@ class _Function:
         name, before = variable["name"], range(source_offset(home), variable["loc"]["offset"])
         others = (other for place, other in self.named if place in before and other.get("name") == name)
         if name in self.typedefs or any(self.declared.get(other["id"], -1) not in before for other in others):
+            return None
+        if self.is_named_unseen(variable, before):
             return None
         found = _Type.of(variable, {name for place, name in self.types if place in before}, self.typedefs)
         is_too_long = found is not None and "init" in variable and prod(found.lengths) > MOST_COPIED_ELEMENTS
