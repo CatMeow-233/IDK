@@ -154,6 +154,9 @@ PROVED_BY_THE_CHECK_ALONE = {
     (STORED, "object_descriptor(f::1::p$object, unknown)"): False,
     (CHECKED.replace("f::", "strstr::"), "unknown"): False,
     ("strtol::nptr!0@1", "unknown", AN_OBJECT): False,
+    (CHECKED.replace("f::", "f$link1::"), "unknown"): True,
+    (CHECKED.replace("f::", "g$link1::"), "unknown"): False,
+    ("leanc_text_ends$link1::1::final!0@1", "unknown", AN_OBJECT): False,
     ("f::1::p!0@1", "unknown"): False,
     (f"{CHECKED}..next", "unknown"): False,
 }

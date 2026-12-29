@@ -42,6 +42,7 @@ THROUGH_NO_OBJECT_RE = re.compile(
     r"(?:symex::invalid_object(?:\$\d+)?|[\w:$]+\$object)[!@#\d]*(?:\.\.\w+|\[\[\d+\]\])*(?: \+ [^,]*)?"
 )
 RENAMING_RE = re.compile(r"[!@#]\d+|\$object\b")
+RENAMED_FUNCTION_RE = re.compile(r"\b(?!leanc_)(\w+)\$link\d+(?=::)")
 SCOPE_RE = re.compile(r"\b(\w+)::(?:\$?\w+::)*")
 READ_THROUGH_RE = re.compile(r"byte_extract_\w+\(.*, pointer_offset\((\w+::[^()]*)\), .*")
 READ_FROM_BYTES_RE = re.compile(r"byte_extract_\w+\(([^(),]+), \d+, [^(),]*\*\)")
@@ -202,7 +203,7 @@ def pointers_made_from_integers(units: Iterable[Unit]) -> Iterator[str]:
 
 
 def _judged_accesses(messages: Iterable[dict]) -> Iterator[tuple[str, Sequence[str]]]:
-    accesses = ((message[POINTER_KEY], message[TARGETS_KEY]) for message in messages if TARGETS_KEY in message)
+    accesses = ((RENAMED_FUNCTION_RE.sub(r"\1", message[POINTER_KEY]), message[TARGETS_KEY]) for message in messages if TARGETS_KEY in message)
     return (access for access in accesses if _is_judged(*access))
 
 
