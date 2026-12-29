@@ -27,7 +27,7 @@ enum replay_exit {
 };
 enum input_kind { INPUT_BYTES = 0, INPUT_UNKNOWN = 1, INPUT_NULL_POINTER = 2 };
 enum leaf_kind { LEAF_SIGNED = 's', LEAF_BOOL = 'b', LEAF_FLOAT = 'f', LEAF_POINTER = 'p', LEAF_CONTINUED = '.' };
-enum { KEEPS_RUNS = 1, REPLAYS_EVERY_PATH = 2 };
+enum { KEEPS_RUNS = 1, REPLAYS_EVERY_PATH = 2, NOT_ENDED_HERE = -1 };
 enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, COPIES_AT_RANDOM = 256, MAX_RUNS_CUT_SHORT = 3 };
 enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 8192, MAX_CHANGED_BYTES = 1 << 16 };
 enum { MAX_NUMBERS = 128, MAX_KEPT_TEXT = 4 << 20, MOST_TEXT_OF_THE_NUMBERS = 128 * MAX_NUMBERS };
@@ -712,7 +712,7 @@ static int replayed(const struct path *path, uint64_t end)
     if (started >= end || used_ms >= request.total_ms) {
         return REPLAY_NOT_STARTED;
     }
-    shared->ended_with = REPLAY_NO_RESULT;
+    shared->ended_with = NOT_ENDED_HERE;
     shared->logged = 0;
     shared->inputs.count = 0;
     shared->looks.count = 0;

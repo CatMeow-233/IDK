@@ -277,7 +277,7 @@ def test_every_input_runs_in_its_own_process(tmp_path, needs_clang):
     ("ends", "how"),
     [
         ("abort();", "signal 6"), ("raise(SIGABRT);", "signal 6"), ("raise(SIGTRAP);", "signal 5"), ("exit(1);", "exit status 1"),
-        ("_Exit(200);", "exit status 200"), ("exit(60);", "exit status 60"), ("exit(256 + 61);", "exit status 61"),
+        ("_Exit(200);", "exit status 200"), ("exit(60);", "exit status 60"), ("exit(256 + 61);", "exit status 61"), ("exit(67);", "exit status 67"),
         ('__asm__ volatile("syscall" : : "a"(60), "D"(9) : "rcx", "r11", "memory");', "exit status 9"),
     ],
 )
