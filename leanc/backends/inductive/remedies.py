@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 
+from leanc.backends.counterexample.names import HIDDEN_EXPRESSION
 from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.findings import Finding
 from leanc.foundation.reasons import Reason
@@ -28,6 +29,10 @@ CHANGED_ON_THE_WAY_OUT = (
     "{variable} is declared in the body of a contracted loop and changed after the test that leaves the loop; declare it in front of that loop "
     "and list it in the assigns clause, or keep the new value in a second variable"
 )
+NOT_LISTED_AS_A_WHOLE = (
+    "the assigns clause does not cover all that is written at this place; a bit-field can lie in two bytes, so the clause must list its whole "
+    "struct (*c)"
+)
 RUNS_ITSELF = (
     "{function}() may call itself from this loop, and CBMC keeps one value of the decreases clause for all of its calls, so it cannot show the "
     "end of the loop when the depth is a constant; let the harness choose the depth, for example `int depth = nondet_int(); "
@@ -41,6 +46,7 @@ _COMPARED_RE = re.compile(r"Check that \*\(\(struct \*\)(?P<address>&)?(?P<entry
 _COMPARED_MEMORY_RE = re.compile(
     r"Check that (?:array_replace|havoc_object)\(\((?:const )?void \*\)(?:\(char \*\)&?)?(?P<entry>.+?)(?:, \.\.\.)?\) is allowed by the assigns clause"
 )
+WRITTEN_AS_A_WHOLE = f"Check that *{HIDDEN_EXPRESSION} is assignable"
 _ASSIGNABLE_RE = re.compile(r"Check that (?P<variable>[A-Za-z_]\w*) is assignable")
 _VARIANT_RE = re.compile(r"Check variant decreases after step for loop \S+")
 ALLOCATION_CHECKS = ("Check that ptr is freeable", "dynamic allocation is allowed")
@@ -75,6 +81,8 @@ class _Remedies:
         compared = _compared_entry(failure.description)
         if compared is not None:
             return NOT_COVERED.format(entry=compared, function=function)
+        if failure.description == WRITTEN_AS_A_WHOLE:
+            return NOT_LISTED_AS_A_WHOLE
         assigned = _ASSIGNABLE_RE.fullmatch(failure.description)
         if assigned is not None and self._is_declared_in_a_loop(function, assigned["variable"]):
             return CHANGED_ON_THE_WAY_OUT.format(variable=assigned["variable"])

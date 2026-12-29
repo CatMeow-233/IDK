@@ -90,6 +90,7 @@ from leanc.backends.inductive.symbols import claimed_problems, return_kinds
 from leanc.foundation.reasons import Reason
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
+from leanc.rules.bit_field_writes import written_with_their_structs
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
 from leanc.rules.library_models import BYTE_ARRAY_BUILT_INS, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS, refused_models
@@ -314,7 +315,10 @@ class _Builder:
         names = names_for_loops(texts, harness) if len(texts) == len(reads) else LoopNames()
         self.result.names = names
         self.contracts = self.contracts.with_names(names.renamed)
-        self.run_by_loops = names.as_checked(functions_loops_may_run([*self.result.trees, harness], self.ctx.spec.sources.editable))
+        run_by_loops = functions_loops_may_run([*self.result.trees, harness], self.ctx.spec.sources.editable)
+        for read in texts:
+            names.wraps[read.unit.name] += written_with_their_structs(read.unit, run_by_loops)
+        self.run_by_loops = names.as_checked(run_by_loops)
         return names
 
     def check_harness_constants(self) -> BuildProblem | None:
