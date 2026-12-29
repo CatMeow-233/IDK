@@ -305,11 +305,12 @@ class FunctionPlaces:
         known = dict.fromkeys(self.private & {name for name, _ in self.stored}, "")
         parameters = {name: name for name in self.positions}
         behind = [(name, self._pointee(value) or ALL_MEMORY) for name, value in self.stored if name in known]
+        starts = [(name, place.name if place.kind in BEHIND_A_VARIABLE else "") for name, place in behind]
         for _ in known:
             roots: dict[str, set[str]] = {}
-            for name, place in behind:
-                is_a_pointer = place.kind in BEHIND_A_VARIABLE
-                roots.setdefault(name, set()).add((parameters | known).get(place.name, "") if is_a_pointer else "")
+            for name, start in starts:
+                if start != name:
+                    roots.setdefault(name, set()).add((parameters | known).get(start, ""))
             found = {name: min(sources) if len(sources) == 1 else "" for name, sources in roots.items()}
             if found == known:
                 break

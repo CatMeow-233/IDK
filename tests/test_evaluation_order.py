@@ -92,6 +92,8 @@ ORDER_DOES_NOT_MATTER = {
     "a local variable and what a parameter points to": "void f(struct sink *s) { unsigned v = 1; next(&v); *s->data++ = (char)v; }",
     "a local variable and a parameter of another type": "unsigned f(struct sink *s) { unsigned v = 1; next(&v); return v + (((struct inner *)s)->len = 1); }",
     "a text copied by a cursor": COPIED_BY_A_CURSOR + "int f(void) { char a[4], b[4] = \"ab\"; return copied(a, b) == strlen(b); }",
+    "a cursor that steps by an assignment": "static unsigned put(unsigned *p, unsigned n) { unsigned *at = p; while (n--) { *at = n; at = at + 1; } return 0; } "
+    "unsigned f(void) { unsigned a[3], b = 2; return b + put(a, 3); }",
     "a cursor from another one": "static unsigned cleared(struct sink *s) { unsigned *at = &s->in.len, *end, *next = NULL; end = at + 2; next = at; while (next < end) *next++ = 0; return 0; } "
     "unsigned f(void) { struct sink a = {0}, b = {0}; return b.in.len + cleared(&a); }",
     "a copy to a local array": "unsigned f(struct sink *s, const char *d) { char t[4]; return s->len + (memcpy(t, d, 4) != 0); }",
@@ -123,6 +125,7 @@ ORDER_MATTERS = {
     "an offset from an array beside the next member": "struct row { unsigned cell[2]; unsigned after; }; unsigned f(struct row *r, unsigned i) { return r->after + (*(r->cell + i) = 1); }",
     "a text copied by a cursor over the one that is read": COPIED_BY_A_CURSOR + "int f(void) { char a[4], b[4] = \"ab\"; return copied(a, b) == strlen(a); }",
     "a cursor into one of two places": "static unsigned put(unsigned *p, unsigned *q) { unsigned *at = p; if (*p) at = q; *at = 5; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return b + put(&a, &b); }",
+    "a cursor that never starts": "static unsigned put(void) { unsigned *at; at = at + 1; *at = 5; return 0; } unsigned f(void) { return count + put(); }",
     "a cursor another function may move": "static unsigned put(struct sink *s) { struct sink *at = s; follow(&at); at->len = 1; return 0; } unsigned f(void) { return second.len + put(&first); }",
     "a cursor to the next one": "static unsigned put(struct sink *s) { struct sink *at = s->next; at->len = 1; return 0; } unsigned f(void) { return second.len + put(&first); }",
     "a cursor from a replaced parameter": "static unsigned put(unsigned *p, unsigned *q) { p = q; unsigned *at = p; *at = 5; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return b + put(&a, &b); }",
