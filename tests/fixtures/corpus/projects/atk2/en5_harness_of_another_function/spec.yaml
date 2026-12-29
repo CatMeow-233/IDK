@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: en5-harness-of-another-function
+version: 1
+title: spaces in front of a line
+requirement: |
+  Count the spaces in front of a text.
+language: {name: c, standard: c17}
+target:
+  function: indent_of
+  signature: "int indent_of(const char *text)"
+  returns: {type: "int", description: "see the header"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 6
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

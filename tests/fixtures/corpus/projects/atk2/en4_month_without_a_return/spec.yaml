@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: en4-month-without-a-return
+version: 1
+title: the days of a month
+requirement: |
+  30, 31, or 28 and 29 in February.
+language: {name: c, standard: c17}
+target:
+  function: days_of
+  signature: "int days_of(enum month_kind kind, int leap)"
+  returns: {type: "int", description: "see the header"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 6
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]
