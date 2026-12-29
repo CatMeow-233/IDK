@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -11,13 +11,13 @@ from leanc.lang.clang_ast import (
 )
 from leanc.lang.c_lexer import CSource
 from leanc.rules.clang_nodes import PARAMETER_DECL, REFERENCE, Unit, inner, nodes, type_text
-from leanc.rules.clang_tree import ENUM_DECL, FIELD_DECL, Wrap, children, end_of_the_name, end_offset, source_offset
+from leanc.rules.clang_tree import ENUM_DECL, Wrap, children, end_of_the_name, end_offset, source_offset
 from leanc.rules.clang_tree import nodes as every_node
 from leanc.rules.loop_sites import Insertion, annotate
 
 __all__ = ["LoopNames", "ReadText", "names_for_loops"]
 
-ID, START_OF_A_VALUE, NOT_THERE, UNNAMED = "id", b"=", -1, " at "
+ID, START_OF_A_VALUE, NOT_THERE, UNNAMED, TAG, DECLARATION = "id", b"=", -1, " at ", "tag-", "Decl"
 TYPE_DECLARATIONS = frozenset({RECORD_DECL, ENUM_DECL, TYPEDEF_DECL})
 LOCAL_VARIABLES = frozenset({VAR_DECL, PARAMETER_DECL})
 LOOPS_WITH_A_CONTRACT = frozenset({"ForStmt", "WhileStmt"})
@@ -29,10 +29,19 @@ RENAME_IT = (
     "{others} and {source} both have a function or an object named {name}, and CBMC mixes up its variables in the loop contracts of {source}; "
     "rename the static one"
 )
+TWO_MEANINGS = (
+    "{source} and another file use the type name {name} for two types, and goto-instrument 5.95.1 cannot keep them apart in the loop contracts "
+    "of {source}; rename the type in one of the files"
+)
 AT_FILE_SCOPE = "static __typeof__({type}) {name}; "
 SAME_OBJECT = ' __asm__("{name}") '
-_TAG_RE = re.compile(r"(?<![\w$])(?:struct|union)\s+([A-Za-z_]\w*)(?![\w$])")
+BYTE_BY_BYTE, RESULT_OF_A_CALL = "latin-1", "return_value_"
+_ATTRIBUTE = r"__attribute__\s*\(\((?:[^()]|\([^()]*\))*\)\)\s*"
+_SPELLED_NAME_RE = re.compile(
+    rf"(?:(?P<member>\.|->)\s*|(?<![\w$])(?P<tag>struct|union|enum)(?![\w$])\s*(?:{_ATTRIBUTE})*)?(?<![\w$])(?P<name>[A-Za-z_]\w*)(?![\w$])"
+)
 _WORD_RE, _NO_WORD_RE = re.compile(r"[A-Za-z_]\w*"), re.compile(r"\W")
+_NAME_OF_THE_FUNCTION_RE = re.compile(r"(?<![\w$])__(?:func|FUNCTION|PRETTY_FUNCTION)__(?![\w$])")
 
 
 @dataclass(frozen=True)
@@ -41,31 +50,62 @@ class ReadText:
     text: str
     in_clauses: frozenset[str] = frozenset()
 
+    @property
+    def code(self) -> str:
+        return CSource(self.text.encode("utf-8").decode(BYTE_BY_BYTE)).code_nodirectives
+
 
 @dataclass
 class LoopNames:
     wraps: dict[str, list[Wrap]] = field(default_factory=lambda: defaultdict(list))
     renamed: dict[str, dict[str, str]] = field(default_factory=lambda: defaultdict(dict))
-    tags: dict[str, dict[str, str]] = field(default_factory=lambda: defaultdict(dict))
+    types: dict[str, dict[str, str]] = field(default_factory=dict)
+    names_of_types_only: dict[str, frozenset[str]] = field(default_factory=dict)
+    types_in_conflict: dict[str, None] = field(default_factory=dict)
     remedies: list[str] = field(default_factory=list)
+    written: dict[str, str] = field(default_factory=dict)
+    taken: set[str] = field(default_factory=set)
 
-    def with_own_tags(self, source: str, text: str) -> str:
-        code, own = CSource(text).code, self.tags[source]
-        ends = [(tag.end(), own[tag[1]].removeprefix(tag[1])) for tag in _TAG_RE.finditer(code) if tag[1] in own]
-        return annotate(text, [Insertion(end, suffix) for end, suffix in ends])
+    def fresh(self, name: str, owner: str) -> str:
+        wanted = f"{name}_in_{_NO_WORD_RE.sub('_', owner)}"
+        found = next(new for new in (wanted, *(f"{wanted}_{number}" for number in range(2, len(self.taken) + 3))) if new not in self.taken)
+        self.taken.add(found)
+        self.written[found] = name
+        return found
 
-    def as_written(self, name: str) -> str:
-        return next((old for names in self.renamed.values() for old, new in names.items() if new == name), name)
+    def give_own_types(self, source: str, types: Iterable[str]) -> None:
+        spelled = {name: name.removeprefix(TAG) for name in types if _WORD_RE.fullmatch(name.removeprefix(TAG))}
+        only_types = self.names_of_types_only.get(source, frozenset())
+        unclear = {name for name, word in spelled.items() if name == word and name not in only_types}
+        self.types_in_conflict |= dict.fromkeys(TWO_MEANINGS.format(source=source, name=name) for name in sorted(unclear))
+        own = {name: self.fresh(spelled[name], PurePosixPath(source).stem) for name in sorted(spelled.keys() - unclear)}
+        self.types.update({source: own} if own else {})
+
+    def with_own_types(self, source: str, text: str) -> str:
+        own = self.types.get(source)
+        if own is None:
+            return text
+        found = ((name, _name_of_a_type(name)) for name in _SPELLED_NAME_RE.finditer(CSource(text).code))
+        return annotate(text, [Insertion(name.end(), own[key].removeprefix(name["name"])) for name, key in found if key in own])
+
+    def as_written(self, text: str) -> str:
+        if not self.written:
+            return text
+        new_names = rf"(?<![\w$])({RESULT_OF_A_CALL})?({'|'.join(self.written)})(?!\w)"
+        return re.sub(new_names, lambda new: f"{new[1] or ''}{self.written[new[2]]}", text)
 
     def as_checked(self, names: Collection[str]) -> frozenset[str]:
         return frozenset({new for renamed in self.renamed.values() for old, new in renamed.items() if old in names}.union(names))
 
 
-def _fresh(name: str, owner: str, taken: set[str]) -> str:
-    wanted = f"{name}_in_{_NO_WORD_RE.sub('_', owner)}"
-    found = next(new for new in (wanted, *(f"{wanted}_{number}" for number in range(2, len(taken) + 3))) if new not in taken)
-    taken.add(found)
-    return found
+def _name_of_a_type(name: re.Match[str]) -> str | None:
+    return None if name["member"] else TAG + name["name"] if name["tag"] else name["name"]
+
+
+def _names_of_types_only(unit: Unit) -> frozenset[str]:
+    named = [node for part in unit.declarations for node in every_node(part, children) if NAME_KEY in node and node[KIND_KEY].endswith(DECLARATION)]
+    others = {node[NAME_KEY] for node in named if node[KIND_KEY] not in TYPE_DECLARATIONS}
+    return frozenset(node[NAME_KEY] for node in named if node[KIND_KEY] == TYPEDEF_DECL) - others
 
 
 def _looping_functions(unit: Unit) -> Iterator[tuple[str, dict]]:
@@ -88,11 +128,6 @@ def _declared_at_file_scope(unit: Unit) -> Mapping[str, list[dict]]:
         if node[KIND_KEY] in (FUNCTION_DECL, VAR_DECL) and NAME_KEY in node:
             declared[node[NAME_KEY]].append(node)
     return declared
-
-
-def _records(unit: Unit) -> Mapping[str, list[tuple[str | None, str]]]:
-    defined = (node for node in unit.declarations if node[KIND_KEY] == RECORD_DECL and NAME_KEY in node and node.get("completeDefinition"))
-    return {node[NAME_KEY]: [(part.get(NAME_KEY), type_text(part)) for part in inner(node) if part[KIND_KEY] == FIELD_DECL] for node in defined}
 
 
 def _private_names_of_loops(read: ReadText) -> list[str]:
@@ -122,10 +157,21 @@ def _spells(text: str, name: str, ends: Collection[int]) -> bool:
     return all(data[:end].endswith(spelled) for end in ends)
 
 
+def _is_spelled_elsewhere(read: ReadText, name: str, ends: Collection[int]) -> bool:
+    every = (node for part in read.unit.declarations for node in every_node(part, children) if node.get(NAME_KEY) == name)
+    declared = {end_of_the_name(node) for node in every if "offset" in (node.get("loc") or {})}
+    words = (word for word in _SPELLED_NAME_RE.finditer(read.code) if _name_of_a_type(word) == name)
+    return any(word.end() not in declared.union(ends) for word in words)
+
+
+def _holds_its_own_name(read: ReadText, name: str) -> bool:
+    function = read.unit.functions.get(name)
+    return function is not None and _NAME_OF_THE_FUNCTION_RE.search(read.code, source_offset(function), end_offset(function)) is not None
+
+
 @dataclass
 class _Names:
-    taken: set[str]
-    found: LoopNames = field(default_factory=LoopNames)
+    found: LoopNames
 
     def move_an_object(self, read: ReadText, function: str, declared: dict, own_types: set[str | None]) -> None:
         name, spelled = declared[NAME_KEY], type_text(declared)
@@ -137,7 +183,7 @@ class _Names:
             file, line = declared[PLACE_KEY]
             self.found.remedies.append(MOVE_IT.format(function=function, name=name, place=f"{file}:{line}"))
             return
-        new = _fresh(name, function, self.taken)
+        new = self.found.fresh(name, function)
         at_file_scope = Wrap(begin, begin, "", AT_FILE_SCOPE.format(type=spelled, name=new))
         self.found.wraps[read.unit.name] += [at_file_scope, Wrap(value, value, "", SAME_OBJECT.format(name=new))]
 
@@ -149,30 +195,24 @@ class _Names:
 
     def rename(self, read: ReadText, old: str, others: Sequence[str]) -> None:
         source, ends = read.unit.name, _ends_of_the_name(read.unit, old)
-        if _is_a_local_name(read, old) or not _spells(read.text, old, ends):
+        is_known = _spells(read.text, old, ends) and not _is_spelled_elsewhere(read, old, ends)
+        if not is_known or _is_a_local_name(read, old) or _holds_its_own_name(read, old):
             self.found.remedies.append(RENAME_IT.format(others=", ".join(others), source=source, name=old))
             return
-        new = _fresh(old, PurePosixPath(source).stem, self.taken)
+        new = self.found.fresh(old, PurePosixPath(source).stem)
         self.found.renamed[source][old] = new
         self.found.wraps[source] += [Wrap(end, end, "", new.removeprefix(old)) for end in ends]
 
-    def give_own_tags(self, source: str, records: Mapping[str, Mapping[str, list]]) -> None:
-        for tag, members in records[source].items():
-            if any(tag in others and others[tag] != members for others in records.values()):
-                self.found.tags[source][tag] = _fresh(tag, PurePosixPath(source).stem, self.taken)
 
-
-def names_for_loops(units: Sequence[ReadText], harness: Unit) -> LoopNames:
-    names = _Names({word for read in units for word in _WORD_RE.findall(read.text)})
+def names_for_loops(units: Sequence[ReadText], harness: Unit, other_words: str = "") -> LoopNames:
+    names = _Names(LoopNames(taken={word for text in (other_words, *(read.text for read in units)) for word in _WORD_RE.findall(text)}))
     outside = _declared_at_file_scope(harness)
-    records = {unit.name: _records(unit) for unit in (*(read.unit for read in units), harness)}
     declared = {read.unit.name: _declared_at_file_scope(read.unit) for read in units}
     for read in units:
+        names.found.names_of_types_only[read.unit.name] = _names_of_types_only(read.unit)
         names.move_the_objects(read)
         for name in _private_names_of_loops(read):
             others = [other for other, listed in declared.items() if other != read.unit.name and name in listed]
             if others and name not in outside:
                 names.rename(read, name, others)
-        if any(_looping_functions(read.unit)):
-            names.give_own_tags(read.unit.name, records)
     return names.found

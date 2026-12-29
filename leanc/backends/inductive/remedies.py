@@ -3,18 +3,21 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 from leanc.backends.counterexample.names import HIDDEN_EXPRESSION
 from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.findings import Finding
+from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.lang.c_expr import Name
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, VAR_DECL
 from leanc.rules.clang_nodes import PARAMETER_DECL, inner, nodes, type_text
 from leanc.rules.loop_callees import LOOPS, functions_loops_run
+from leanc.rules.loop_names import LoopNames
 from leanc.rules.loop_sites import MatchedLoop
 
-__all__ = ["with_remedies"]
+__all__ = ["in_the_words_of_the_code", "with_remedies"]
 
 BOOL, CAST_OF_AN_INDEX = "_Bool", "(signed long int)"
 NOT_COVERED = (
@@ -47,6 +50,7 @@ _COMPARED_MEMORY_RE = re.compile(
     r"Check that (?:array_replace|havoc_object)\(\((?:const )?void \*\)(?:\(char \*\)&?)?(?P<entry>.+?)(?:, \.\.\.)?\) is allowed by the assigns clause"
 )
 WRITTEN_AS_A_WHOLE = f"Check that *{HIDDEN_EXPRESSION} is assignable"
+LISTS_OF_THE_TOOLS = frozenset({"argv", "raw"})
 _ASSIGNABLE_RE = re.compile(r"Check that (?P<variable>[A-Za-z_]\w*) is assignable")
 _VARIANT_RE = re.compile(r"Check variant decreases after step for loop \S+")
 ALLOCATION_CHECKS = ("Check that ptr is freeable", "dynamic allocation is allowed")
@@ -100,12 +104,13 @@ class _Remedies:
         }
         clauses = [clause.render() for clause in item.contract.invariant]
         for entry in item.contract.assigns:
-            if isinstance(entry, Name) and declared.get(entry.identifier) == BOOL and not _is_bounded(entry.identifier, clauses):
+            written = self.build.names.as_written(entry.render())
+            if isinstance(entry, Name) and declared.get(written) == BOOL and not _is_bounded(entry.identifier, clauses):
                 yield ANY_BYTE.format(place=item.contract.location, variable=entry.identifier)
 
     def of_the_program(self) -> list[str]:
         truth_values = [text for item in self.build.contracts for text in self._truth_values(item)]
-        return [*self.build.names.remedies, *truth_values]
+        return [*self.build.names.remedies, *self.build.names.types_in_conflict, *truth_values]
 
 
 def _is_bounded(variable: str, clauses: Iterable[str]) -> bool:
@@ -136,3 +141,20 @@ def with_remedies(findings: Sequence[Finding], build: InductiveBuild) -> list[Fi
         else:
             helped.append(finding)
     return helped
+
+
+def _told(value: Any, names: LoopNames) -> Any:
+    if isinstance(value, str):
+        return type(value)(names.as_written(value))
+    if isinstance(value, dict):
+        return {_told(key, names): part if key in LISTS_OF_THE_TOOLS else _told(part, names) for key, part in value.items()}
+    return type(value)(_told(part, names) for part in value) if type(value) in (list, tuple) else value
+
+
+def in_the_words_of_the_code(result: StageResult, names: LoopNames) -> StageResult:
+    if not names.written:
+        return result
+    told = {part: _told(getattr(result, part), names) for part in ("summary", "details")}
+    for part in ("diagnostics", "failures"):
+        told[part] = [type(item).model_validate(_told(item.model_dump(), names)) for item in getattr(result, part)]
+    return result.model_copy(update=told)

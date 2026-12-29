@@ -50,7 +50,7 @@ from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
 from leanc.backends.inductive.problems import STAGE, BuildProblem, inconclusive, tool_error
 from leanc.backends.inductive.program import BuildMode
-from leanc.backends.inductive.remedies import with_remedies
+from leanc.backends.inductive.remedies import in_the_words_of_the_code, with_remedies
 from leanc.backends.inductive.runs import (
     INDUCTIVE_CHECKS,
     CheckedRun,
@@ -167,7 +167,7 @@ class _Gate:
             self.details["assumptions"] = [*statements, replayed, *solver_statements(self.details["solver"])]
         else:
             self.details["assumptions"] = no_claim_statements(outcome)
-        return StageResult(
+        result = StageResult(
             stage=STAGE,
             outcome=outcome,
             status=outcome_to_status(STAGE, outcome),
@@ -178,12 +178,14 @@ class _Gate:
             details=self.details,
             duration_s=round(time.monotonic() - self.started, 3),
         )
+        return in_the_words_of_the_code(result, self.build.names)
 
     def stop(self, problem: BuildProblem) -> StageResult:
         earlier = list(self.findings)
         if GENERIC_REASONS.get(problem.outcome) is not problem.reason:
             self.findings.insert(0, Finding(problem.reason, problem.describe(), problem.location))
-        summary = problem.describe() + (ALSO + findings_summary(earlier) if earlier else "")
+        types = f" ({'; '.join(self.build.names.types_in_conflict)})" if self.build.names.types_in_conflict and problem.outcome is Outcome.ERROR else ""
+        summary = problem.describe() + types + (ALSO + findings_summary(earlier) if earlier else "")
         return self.finish(problem.outcome, summary)
 
     def harness_text(self) -> str:
@@ -231,8 +233,7 @@ class _Gate:
         evidence = loop_evidence(results, self.build.contracts, harness)
         if evidence.problem is not None and evidence.problem.outcome is Outcome.ERROR:
             return evidence.problem
-        names = self.build.names
-        self.runs.loops = {place: replace(loop, function=names.as_written(loop.function or "") or None) for place, loop in evidence.loops.items()}
+        self.runs.loops = evidence.loops
         if evidence.problem is not None:
             self.findings.append(Finding(evidence.problem.reason, evidence.problem.describe()))
         unmodelled = unmodelled_functions(checked.run.output, self.build.bodiless)

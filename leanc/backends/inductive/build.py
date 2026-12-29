@@ -75,10 +75,7 @@ from leanc.backends.inductive.program import (
     BuildMode,
     LinkedProgram,
     TrustedUnit,
-    compile_editable,
     compile_trusted,
-    editable_stem,
-    editable_tables,
     link_program,
     redefinition_problem,
     undeclared_problem,
@@ -87,6 +84,7 @@ from leanc.backends.inductive.program import (
 from leanc.backends.inductive.assigned_ranges import has_assigned_ranges
 from leanc.backends.inductive.steps import StepRun, ToolSteps
 from leanc.backends.inductive.symbols import claimed_problems, return_kinds
+from leanc.backends.inductive.type_names import compile_with_own_types
 from leanc.foundation.reasons import Reason
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
@@ -294,7 +292,7 @@ class _Builder:
             )
             if isinstance(text, BuildProblem):
                 return text
-            self.editable[position] = replace(unit, pp=with_loops_that_run_once_as_blocks(names.with_own_tags(unit.rel, text)))
+            self.editable[position] = replace(unit, pp=with_loops_that_run_once_as_blocks(text))
         self.result.trees += (harness.tree,)
         self.result.order = harness.order
         self.literals, self.untold_literals = harness.literals, harness.untold_literals
@@ -312,7 +310,7 @@ class _Builder:
             for unit, tree, read in zip(self.editable, self.result.trees, reads)
             if read is not None and isinstance(read.checked, str)
         ]
-        names = names_for_loops(texts, harness) if len(texts) == len(reads) else LoopNames()
+        names = names_for_loops(texts, harness, self.harness[BuildMode.VACUITY].text) if len(texts) == len(reads) else LoopNames()
         self.result.names = names
         self.contracts = self.contracts.with_names(names.renamed)
         run_by_loops = functions_loops_may_run([*self.result.trees, harness], self.ctx.spec.sources.editable)
@@ -401,16 +399,13 @@ class _Builder:
         trusted = self.trusted(mode, harness_text, compiles)
         if isinstance(trusted, BuildProblem):
             return trusted
-        directory = self.mode_dir(mode)
-        editable = [write_unit(directory, editable_stem(unit.index), text) for unit, text in zip(self.editable, editable_texts)]
-        problem = compile_editable(self.steps, mode, editable, bool(self.result.contracts), compiles)
-        if problem is not None:
-            if mode is BuildMode.VACUITY and problem.reason is Reason.CONTRACT_REJECTED:
-                return tool_error(f"the vacuity build failed after the verify build succeeded: {problem.summary}")
-            return problem
-        tables = editable_tables(self.steps, mode, editable, compiles)
-        if isinstance(tables, BuildProblem):
-            return tables
+        compiled = compile_with_own_types(
+            self.steps, mode, self.mode_dir(mode), list(zip(self.editable, editable_texts)), self.result.names, trusted[-1].table,
+            {item.site.file for item in self.result.contracts}, compiles,
+        )
+        if isinstance(compiled, BuildProblem):
+            return compiled
+        editable, tables = compiled
         redefined = redefinition_problem(tables, mode, trusted)
         if redefined is not None:
             return redefined

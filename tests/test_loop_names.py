@@ -124,20 +124,54 @@ def test_names_of_one_file_stay(tmp_path):
     assert written[0] == FIRST and not names.renamed
 
 
-NODE = "struct node { int len; };\nunion both { int a; };\n"
-OTHER_NODE = "struct node { short pad; short len; };\nunion both { int a; };\nint of(struct node *p, int n)\n{\n    for (int i = 0; i < n; i++) p->len = (short)sizeof(struct  node); /* struct node */\n    return p->len;\n}\n"
+ITS_OWN_NAME = {
+    "sizeof": "sizeof(__func__)", "typeof": "sizeof(__typeof__(__FUNCTION__))", "value": "__PRETTY_FUNCTION__[0]",
+}
 
 
-def test_a_struct_of_the_same_name_with_other_members_gets_a_name_of_its_own(tmp_path):
-    names, _ = named(tmp_path, ("first.c", NODE, set()), ("second.c", OTHER_NODE, set()))
-    assert names.tags == {"second.c": {"node": "node_in_second"}}
-    renamed = names.with_own_tags("second.c", f'{OTHER_NODE}const char *t = "struct node"; int node; struct nodes;\n')
-    assert renamed == OTHER_NODE.replace("struct node", "struct node_in_second").replace("struct  node", "struct  node_in_second").replace("struct node_in_second */", "struct node */") + (
-        'const char *t = "struct node"; int node; struct nodes;\n'
-    )
-    assert names.with_own_tags("first.c", NODE) == NODE
+@pytest.mark.parametrize("name", ITS_OWN_NAME)
+def test_a_function_that_reads_its_own_name_keeps_it(tmp_path, name):
+    text = FIRST.replace("return kept;", f"return kept + (int){ITS_OWN_NAME[name]};")
+    names, [first, _] = named(tmp_path, ("first.c", text, set()), ("second.c", SECOND, set()))
+    assert first == text and not names.renamed
+    [remedy] = names.remedies
+    assert remedy.startswith("second.c and first.c both have a function or an object named walk")
 
 
-def test_a_struct_that_the_harness_defines_otherwise_is_renamed_in_the_unit(tmp_path):
-    assert named(tmp_path, ("second.c", OTHER_NODE, set()), harness=NODE)[0].tags == {"second.c": {"node": "node_in_second"}}
-    assert not named(tmp_path, ("second.c", OTHER_NODE, set()), harness=OTHER_NODE)[0].tags
+NOT_SHOWN = {"typeof": "__typeof__(kept) c = 3;", "an array size in a typeof": "__typeof__(int[sizeof(kept)]) d;", "a label": "int c(void) { goto kept; kept: return 1; }"}
+
+
+@pytest.mark.parametrize("name", NOT_SHOWN)
+def test_a_name_at_a_place_that_the_tree_does_not_show_stays(tmp_path, name):
+    text = f"{FIRST}{NOT_SHOWN[name]}\n"
+    names, [first, _] = named(tmp_path, ("first.c", text, {"kept"}), ("second.c", SECOND, set()))
+    assert "kept_in_first" not in first and "walk_in_first" in first and len(names.remedies) == 1
+
+
+OF_OTHERS = """struct kept { int kept; };
+int of(int kept, struct kept *p);
+int c(struct kept *p) { struct kept q = { .kept = 1 }; const char *t = "kept é kept"; return p->kept + p -> kept + q.kept + q . kept + t[0] + kept; }
+"""
+
+
+def test_the_same_word_for_a_member_a_tag_or_a_parameter_is_another_name(tmp_path):
+    names, [first, _] = named(tmp_path, ("first.c", FIRST + OF_OTHERS, {"kept"}), ("second.c", SECOND, set()))
+    assert not names.remedies and first.endswith(OF_OTHERS.replace("+ kept;", "+ kept_in_first;"))
+
+
+def test_a_word_of_the_harness_is_no_new_name(tmp_path):
+    reads = [read(tmp_path, "first.c", FIRST), read(tmp_path, "second.c", SECOND)]
+    assert names_for_loops(reads, Unit("h.c", []), "int walk_in_first;").renamed == {"first.c": {"walk": "walk_in_first_2"}}
+
+
+def test_a_text_is_told_in_the_names_of_the_code(tmp_path):
+    names, _ = named(tmp_path, ("first.c", FIRST, {"kept"}), ("second.c", SECOND, set()))
+    assert names.as_written("walk_in_first.overflow.1: kept_in_first$x in my_walk_in_first walk_in_first2()") == "walk.overflow.1: kept$x in my_walk_in_first walk_in_first2()"
+    assert names.as_written("return_value_walk_in_first + a_return_value_walk_in_first") == "return_value_walk + a_return_value_walk_in_first"
+    assert LoopNames().as_written("walk_in_first") == "walk_in_first"
+
+
+def test_a_name_that_only_types_have_is_known(tmp_path):
+    text = "typedef struct node { int len; } node;\ntypedef int num;\ntypedef long size;\nstruct list { int num; };\nint f(size n) { typedef short tiny; tiny size = 1; return size + n; }\n"
+    names, _ = named(tmp_path, ("first.c", text, set()))
+    assert names.names_of_types_only["first.c"] & {"node", "num", "size", "tiny", "len", "list"} == {"node", "tiny"}
