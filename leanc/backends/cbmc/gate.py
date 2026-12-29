@@ -392,7 +392,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     inconclusive = model_gap_reasons(gate, split) + ([unwind_text] if unwind_text else []) + vacuity_reasons
     if vacuity_problem is not None:
         return gate.fail_with(vacuity_problem, vacuity_problem.summary + _also(inconclusive))
-    if tally.checked == 0 and not inconclusive:
+    if tally.checked_in_the_program == 0 and not inconclusive:
         inconclusive.append(NOTHING_CHECKED)
     if inconclusive:
         inconclusive += unapplied_flags_reasons(gate.details)
