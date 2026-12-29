@@ -47,6 +47,7 @@ static struct inner turned(struct inner v) { struct inner w = {v.cap, v.len}; re
 static struct inner *place(unsigned i) { return &first.in + i; }
 static unsigned nondet_step(void) { count += 1; return count; }
 """
+COPIED_BY_A_CURSOR = "static unsigned copied(char *to, const char *from) { char *at = to; while (*from) *at++ = *from++; *at = 0; return (unsigned)(at - to); } "
 ORDER_DOES_NOT_MATTER = {
     "inputs of a harness": "unsigned f(void) { unsigned v[2] = {nondet_unsigned(), nondet_unsigned()}; return v[0]; }",
     "library functions of their arguments": "int f(const char *s) { return tolower(s[0]) - tolower(s[1]) + (fabs(1.0) > fabs(s[2])); }",
@@ -90,6 +91,9 @@ ORDER_DOES_NOT_MATTER = {
     "a static counter no pointer reaches": "static char kept[8]; static unsigned used; void f(const char *d) { kept[used++] = *d; }",
     "a local variable and what a parameter points to": "void f(struct sink *s) { unsigned v = 1; next(&v); *s->data++ = (char)v; }",
     "a local variable and a parameter of another type": "unsigned f(struct sink *s) { unsigned v = 1; next(&v); return v + (((struct inner *)s)->len = 1); }",
+    "a text copied by a cursor": COPIED_BY_A_CURSOR + "int f(void) { char a[4], b[4] = \"ab\"; return copied(a, b) == strlen(b); }",
+    "a cursor from another one": "static unsigned cleared(struct sink *s) { unsigned *at = &s->in.len, *end, *next = NULL; end = at + 2; next = at; while (next < end) *next++ = 0; return 0; } "
+    "unsigned f(void) { struct sink a = {0}, b = {0}; return b.in.len + cleared(&a); }",
     "a copy to a local array": "unsigned f(struct sink *s, const char *d) { char t[4]; return s->len + (memcpy(t, d, 4) != 0); }",
 }
 ORDER_MATTERS = {
@@ -117,6 +121,13 @@ ORDER_MATTERS = {
     "the member after another one, by a subscript": "unsigned f(struct inner *s) { return s->cap + ((&s->len)[1] = 1); }",
     "the member before another one, by an offset": "unsigned f(void) { struct inner v = {1, 2}; return v.len + (*(&v.cap - 1) = 3); }",
     "an offset from an array beside the next member": "struct row { unsigned cell[2]; unsigned after; }; unsigned f(struct row *r, unsigned i) { return r->after + (*(r->cell + i) = 1); }",
+    "a text copied by a cursor over the one that is read": COPIED_BY_A_CURSOR + "int f(void) { char a[4], b[4] = \"ab\"; return copied(a, b) == strlen(a); }",
+    "a cursor into one of two places": "static unsigned put(unsigned *p, unsigned *q) { unsigned *at = p; if (*p) at = q; *at = 5; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return b + put(&a, &b); }",
+    "a cursor another function may move": "static unsigned put(struct sink *s) { struct sink *at = s; follow(&at); at->len = 1; return 0; } unsigned f(void) { return second.len + put(&first); }",
+    "a cursor to the next one": "static unsigned put(struct sink *s) { struct sink *at = s->next; at->len = 1; return 0; } unsigned f(void) { return second.len + put(&first); }",
+    "a cursor from a replaced parameter": "static unsigned put(unsigned *p, unsigned *q) { p = q; unsigned *at = p; *at = 5; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return b + put(&a, &b); }",
+    "cursors that take each other's place": "static unsigned put(unsigned *p, unsigned *q) { unsigned *at = p, *to = q; while (*p--) { unsigned *old = at; at = to; to = old; } *at = 5; return 0; } "
+    "unsigned f(void) { unsigned a = 1, b = 2; return b + put(&a, &b); }",
     "variable arguments": "int f(int n, ...) { va_list a; va_start(a, n); int r = va_arg(a, int) - va_arg(a, int); va_end(a); return r; }",
     "a release beside a read": "unsigned f(struct sink *s) { return s->total + drop(s); }",
     "two steps behind one pointer": "void f(unsigned *p) { *p = (*p)++; }",

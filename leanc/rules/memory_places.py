@@ -294,10 +294,27 @@ class FunctionPlaces:
         stored += [(node["id"], inner(node)[0]) for node in declared if "init" in node]
         others = {name for name, value in stored if not self._is_a_new_block(value)}
         self.fresh = ({name for name, _ in stored} - others) & self.private & {node["id"] for node in declared}
+        self.stored = [(name, value) for name, value in stored if not is_a_null_pointer(value)]
 
     @cached_property
     def enclosing(self) -> dict[int, dict]:
         return {id(part): node for node in nodes(self.body) for part in inner(node)}
+
+    @cached_property
+    def inside_a_parameter(self) -> dict[str, str]:
+        known = dict.fromkeys(self.private & {name for name, _ in self.stored}, "")
+        parameters = {name: name for name in self.positions}
+        behind = [(name, self._pointee(value) or ALL_MEMORY) for name, value in self.stored if name in known]
+        for _ in known:
+            roots: dict[str, set[str]] = {}
+            for name, place in behind:
+                is_a_pointer = place.kind in BEHIND_A_VARIABLE
+                roots.setdefault(name, set()).add((parameters | known).get(place.name, "") if is_a_pointer else "")
+            found = {name: min(sources) if len(sources) == 1 else "" for name, sources in roots.items()}
+            if found == known:
+                break
+            known = found
+        return parameters | known
 
     def _is_a_new_block(self, value: dict) -> bool:
         call = without_casts(value)
@@ -342,7 +359,7 @@ class FunctionPlaces:
 
     def _for_the_caller(self, location: Location, writes: frozenset[Location]) -> Location:
         if location.kind in BEHIND_A_VARIABLE:
-            return Location(PlaceKind.ARGUMENT, self.positions.get(location.name, ""))
+            return Location(PlaceKind.ARGUMENT, self.positions.get(self.inside_a_parameter.get(location.name, ""), ""))
         if location.behind is None:
             return location
         pointer = Location(PlaceKind.OUTSIDE, location.behind.parameter, location.behind.path)
