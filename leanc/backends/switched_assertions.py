@@ -1,34 +1,26 @@
 from __future__ import annotations
 
-import os
 import posixpath
 import re
-from collections.abc import Iterable, Iterator
+import shutil
+from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
+from leanc.lang.c_identifiers import C_KEYWORDS
 from leanc.rules.c_text import is_directive, without_certain_literals
 from leanc.rules.preprocessor import identifiers, origin_lines
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["MAX_TEXT_BYTES", "Line", "marked_assertions", "printed_lines", "spells_the_switch", "switched_off_assertion", "without_marks"]
+__all__ = ["Line", "printed_lines", "switched_off", "without_the_switch"]
 
-SWITCH = "NDEBUG"
-HEADER_DIR, HEADER = "assertions", "assert.h"
-CHECKED, SWITCHED_OFF = "lean_c_assertion", "lean_c_no_assertion"
-ASSERT_HEADER = f"""#undef assert
-#ifdef {SWITCH}
-#define assert(...) {SWITCHED_OFF}(__VA_ARGS__)
-#else
-#define assert(...) {CHECKED}(__VA_ARGS__)
-#endif
-"""
 NO_FILES = ("<built-in>", "<command line>")
-MAX_TEXT_BYTES = 64 << 20
-WITHOUT_ASSERTION = (
-    "the assert() at {place} checks nothing, because a project file defines NDEBUG before <assert.h> is included, so {consequence}; remove "
-    "that #define, or write #undef NDEBUG behind it, before the file that includes <assert.h>"
+OTHER_NAME = rb"\g<define>lean_c_ndebug"
+SWITCHED_OFF = (
+    "a project file defines NDEBUG, which changes the code at {place} (an assert() there checks nothing), so {consequence}; remove that "
+    "#define, or write #undef NDEBUG behind it and in front of what depends on it (for assert(), the #include of <assert.h>)"
 )
+_SWITCH_RE = re.compile(rb"(?P<define>\bdefine(?:\s|\\\r?\n|/\*.*?\*/)+)NDEBUG\b", re.DOTALL)
 _END_OF_A_DEFINITION_RE = re.compile(r"[{};]")
 _NAME_BEFORE_A_LIST_RE = re.compile(r"([A-Za-z_]\w*)\s*\(")
 
@@ -43,16 +35,10 @@ class Line(NamedTuple):
         return f"{self.file}:{self.number}"
 
 
-def spells_the_switch(ctx: BackendContext, file: str) -> bool:
-    paths = (ctx.snapshot_dir / rel for rel in (file, *ctx.spec.sources.headers))
-    return any(SWITCH.encode() in path.read_bytes() for path in paths if path.is_file())
-
-
-def marked_assertions(directory: Path) -> tuple[str, str]:
-    header = directory / HEADER_DIR / HEADER
-    header.parent.mkdir(parents=True, exist_ok=True)
-    header.write_text(ASSERT_HEADER, encoding="utf-8")
-    return "-isystem", os.path.realpath(header.parent)
+class _Definition(NamedTuple):
+    names: set[str]
+    words: set[str]
+    lines: range
 
 
 def printed_lines(printed: str) -> list[Line]:
@@ -60,40 +46,57 @@ def printed_lines(printed: str) -> list[Line]:
     return [Line(at.file, at.line, text) for text, at in placed if at is not None and at.file not in NO_FILES and text.strip()]
 
 
-def without_marks(line: Line) -> Line:
-    return line._replace(text=line.text.replace(SWITCHED_OFF, CHECKED))
+def without_the_switch(ctx: BackendContext, file: str, directory: Path) -> Path | None:
+    listed = [rel for rel in (file, *ctx.spec.sources.headers) if (ctx.snapshot_dir / rel).is_file()]
+    switching = [rel for rel in listed if _SWITCH_RE.search((ctx.snapshot_dir / rel).read_bytes())]
+    if not switching:
+        return None
+    shutil.rmtree(directory, ignore_errors=True)
+    shutil.copytree(ctx.snapshot_dir, directory)
+    for rel in switching:
+        (directory / rel).write_bytes(_SWITCH_RE.sub(OTHER_NAME, (directory / rel).read_bytes()))
+    return directory
 
 
-def _definitions(code: str) -> Iterator[tuple[int, str]]:
-    depth = begin = 0
+def _definitions(lines: list[Line]) -> Iterator[_Definition]:
+    code = without_certain_literals("\n".join(line.text for line in lines))
+    depth = begin = line = 0
     for end in _END_OF_A_DEFINITION_RE.finditer(code):
         depth += (end[0] == "{") - (end[0] == "}")
         if depth == 0:
-            yield begin, code[begin : end.end()]
-            begin = end.end()
+            definition = code[begin : end.end()]
+            words = identifiers(definition) - C_KEYWORDS
+            called = set(_NAME_BEFORE_A_LIST_RE.findall(definition.partition("{")[0])) - C_KEYWORDS
+            last = line + definition.count("\n")
+            yield _Definition(called or words, words, range(last - definition.strip().count("\n"), last + 1))
+            begin, line = end.end(), last
 
 
-def _switched_off_where(lines: list[Line], used: set[str]) -> Line | None:
-    code = without_certain_literals("\n".join(line.text for line in lines))
-    found: list[tuple[set[str], int]] = []
+def _reached(definitions: list[_Definition], start: set[str]) -> set[str]:
     uses: dict[str, set[str]] = {}
-    for begin, definition in _definitions(code):
-        names = set(_NAME_BEFORE_A_LIST_RE.findall(definition.partition("{")[0]))
-        if SWITCHED_OFF in definition:
-            found.append((names, begin + definition.index(SWITCHED_OFF)))
-        for name in names:
-            uses.setdefault(name, set()).update(identifiers(definition))
-        used = used if names else used | identifiers(definition)
-    pending = used
+    for definition in definitions:
+        for name in definition.names:
+            uses.setdefault(name, set()).update(definition.words)
+    reached, pending = set(), start
     while pending:
-        pending = set().union(*(uses.get(name, ()) for name in pending)) - used
-        used = used | pending
-    return next((lines[code.count("\n", 0, at)] for names, at in found if not names or names & used), None)
+        reached = reached | pending
+        pending = set().union(*(uses.get(name, ()) for name in pending)) - reached
+    return reached
 
 
-def switched_off_assertion(lines: Iterable[Line], own: str, consequence: str) -> str | None:
-    project = [line for line in lines if not posixpath.isabs(line.file) and not is_directive(line.text)]
-    of_the_file = [line for line in project if line.file == posixpath.normpath(own)]
-    found = next((line for line in of_the_file if SWITCHED_OFF in line.text), None)
-    found = found or _switched_off_where(project, identifiers("\n".join(line.text for line in of_the_file)))
-    return None if found is None else WITHOUT_ASSERTION.format(place=found.place, consequence=consequence)
+def _other_code(lines: list[Line], others: list[Line], own: str) -> Line | None:
+    known = set(others)
+    differs = [at for at, line in enumerate(lines) if line not in known]
+    if not differs:
+        return None
+    definitions = list(_definitions(lines))
+    reached = _reached(definitions, identifiers("\n".join(line.text for line in lines if line.file == own)))
+    used = [definition.lines for definition in definitions if definition.names & reached]
+    return next((lines[at] for at in differs if lines[at].file == own or any(at in inside for inside in used)), None)
+
+
+def switched_off(as_built: list[Line], without: list[Line], file: str, consequence: str) -> str | None:
+    own = posixpath.normpath(file)
+    built, free = ([line for line in lines if not posixpath.isabs(line.file) and not is_directive(line.text)] for lines in (as_built, without))
+    found = _other_code(free, built, own) or _other_code(built, free, own)
+    return None if found is None else SWITCHED_OFF.format(place=found.place, consequence=consequence)

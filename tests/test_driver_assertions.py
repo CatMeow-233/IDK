@@ -37,6 +37,10 @@ MACROS_OF_THE_SWITCH = """#ifdef NDEBUG
 #define TRACED 1
 #define LOG(...) printf(__VA_ARGS__)
 #endif
+#define SPARE 1
+#ifdef NDEBUG
+#undef SPARE
+#endif
 #define LIMIT (MOST + 1)
 #define NAMED(first, last) first##last
 """
@@ -48,6 +52,13 @@ USES_OF_A_MACRO = {
     "a call": "    LOG(\"%d\", f(2));\n    return 0;",
 }
 SWITCHED_OFF_BY_THE_HEADER = "#ifndef NDEBUG\n#define NDEBUG\n#endif\n"
+OWN_CHECK = f"""{SWITCHED_OFF_BY_THE_HEADER}#include <stdlib.h>
+#ifdef NDEBUG
+#define EXPECT(holds) ((void)0)
+#else
+#define EXPECT(holds) do {{ if (!(holds)) abort(); }} while (0)
+#endif
+"""
 WITH_A_HELPER = f"""{SWITCHED_OFF_BY_THE_HEADER}#include <assert.h>
 static inline void expect(int got, int want)
 {{
@@ -107,13 +118,13 @@ def test_a_macro_of_a_header_that_the_switch_changes_is_refused_where_the_driver
     driver = DRIVER.replace("    return 0;", use)
     line = 7 if "#ifdef" in use else 6
     summary = _refused(_tested(tmp_path / "with", RIGHT, driver, MACROS_OF_THE_SWITCH, **SWITCH), f"{DRIVER_FILE}:{line}")
-    assert "(NDEBUG changes the macro(s) LOG, MOST, TRACED of the headers)" in summary
+    assert "(NDEBUG changes the macro(s) LOG, MOST, SPARE, TRACED of the headers)" in summary
     assert _tested(tmp_path / "without", RIGHT, f"#include <stdio.h>\n{driver}", MACROS_OF_THE_SWITCH).outcome is Outcome.PASS
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_bwrap")
 def test_a_macro_that_the_switch_changes_and_the_driver_does_not_use_is_no_other_meaning(tmp_path):
-    of_its_own = DRIVER.replace("    return 0;", "#ifndef NDEBUG\n    assert(f(11) != 42);\n#endif\n    return 0;")
+    of_its_own = f"#ifndef NDEBUG\n#define CALLS 2\n#else\n#define CALLS 1\n#endif\n{DRIVER}".replace("return 0;", "return f(CALLS) != 34;")
     assert _tested(tmp_path / "wrong", WRONG, header=MACROS_OF_THE_SWITCH, **SWITCH).outcome is Outcome.FAIL
     assert _tested(tmp_path / "right", RIGHT, header=MACROS_OF_THE_SWITCH, **SWITCH).outcome is Outcome.PASS
     assert _tested(tmp_path / "own", RIGHT, of_its_own, **SWITCH).outcome is Outcome.PASS
@@ -149,6 +160,14 @@ def test_a_helper_of_a_header_whose_assertion_is_switched_off_is_refused_where_t
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_bwrap")
+@pytest.mark.parametrize("check", ["    EXPECT(f(10) == 42);", "#ifndef NDEBUG\n    if (f(10) != 42)\n        return 1;\n#endif", "#ifdef NDEBUG\n    return 0;\n#endif"])
+def test_another_check_that_a_project_file_switches_off_is_refused(tmp_path, check):
+    driver = f'#include "f.h"\nint main(void)\n{{\n{check}\n    return f(10) != 42;\n}}\n'
+    _refused(_tested(tmp_path / "off", WRONG, driver, OWN_CHECK), f"{DRIVER_FILE}:{4 if 'EXPECT' in check else 5}")
+    assert _tested(tmp_path / "on", RIGHT, driver, OWN_CHECK.removeprefix(SWITCHED_OFF_BY_THE_HEADER)).outcome is Outcome.PASS
+
+
+@pytest.mark.usefixtures("needs_clang", "needs_bwrap")
 def test_a_driver_without_an_assertion_may_be_built_with_a_project_file_that_defines_ndebug(tmp_path):
     header = "#define NDEBUG\n"
     assert _tested(tmp_path / "wrong", WRONG, RETURNS_ITS_RESULT, header).outcome is Outcome.FAIL
@@ -173,7 +192,7 @@ def test_a_driver_that_clang_cannot_read_or_that_takes_too_long_is_no_success(tm
 
 @pytest.mark.usefixtures("needs_clang")
 def test_a_long_text_of_the_driver_is_read_and_one_beyond_the_limit_is_named(tmp_path, monkeypatch):
-    ctx = _context(tmp_path, RIGHT, f"#undef NDEBUG\n{DRIVER}", "extern int seen_by_every_file_of_the_project;\n" * 120_000)
+    ctx = _context(tmp_path, RIGHT, header="extern int seen_by_every_file_of_the_project;\n" * 120_000, **SWITCH)
     assert _read(ctx)[1] is None
     monkeypatch.setattr(driver_assertions, "MAX_TEXT_BYTES", 5_000)
     outcome, why = _read(ctx)[1]
@@ -198,6 +217,7 @@ def test_the_build_that_traces_the_owners_reads_the_driver_alike(tmp_path, optio
 
 
 @pytest.mark.usefixtures("needs_clang")
-def test_a_project_without_ndebug_costs_no_run(tmp_path):
-    program = DriverProgram(_context(tmp_path, RIGHT), sanitizer_plan(["address"]), DRIVER_FILE, tmp_path / "bin", "test", [], 100.0, {})
-    assert program.assertion_problem([]) is None and program.invocations == []
+@pytest.mark.parametrize("header", ["", "#undef NDEBUG\n#ifdef NDEBUG\n#endif\n"], ids=["nothing", "a question"])
+def test_a_project_that_does_not_define_ndebug_costs_no_run(tmp_path, header):
+    program, found = _read(_context(tmp_path, RIGHT, header=header))
+    assert found is None and program.invocations == []

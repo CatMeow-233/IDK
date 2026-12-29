@@ -7,13 +7,14 @@ from native_replay_support import HEADER, SIMPLE, replay_project
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.harness_assertions import HARNESS_ASSERTIONS_RULE_ID
-from leanc.backends.switched_assertions import CHECKED, SWITCHED_OFF, Line, switched_off_assertion
+from leanc.backends.switched_assertions import Line, switched_off, without_the_switch
 from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
 
 OWN, HELPERS, OF_THE_SYSTEM = "tests/t.c", "include/check.h", "/usr/include/x.h"
-OFF, ON = f"{SWITCHED_OFF}(got == want);", f"{CHECKED}(got == want);"
+OFF, ON = "((void)0);", "if (got != want) stop();"
 CALLS = "int main(void) { expect(half(8), 4); return 0; }"
+RETURNS = "int main(void) { return half(8) != 4; }"
 HELPER = f"static inline void expect(int got, int want) {{ {OFF} }}"
 REACHED = {
     "a call": (HELPER, CALLS),
@@ -26,12 +27,14 @@ REACHED = {
     "a brace in a text": (f'static const char open[] = "{{";\n{HELPER}\nstatic const char closed = \'}}\';', CALLS),
     "a class": (f"namespace tests {{ struct checks {{ static void all(int got, int want) {{ {OFF} }} }}; }}", "int main() { tests::checks::all(1, 1); }"),
     "a second function on the line": (f"static void note(void) {{ }} {HELPER}", CALLS),
+    "a name in parentheses": (f"static int (expect)(int got, int want) {{ {OFF} return got; }}", CALLS),
 }
 NOT_REACHED = {
-    "a function that nothing uses": (HELPER, "int main(void) { return half(8) != 4; }"),
-    "a function that only a function without a use calls": (f"{HELPER}\nstatic void all(void) {{ expect(1, 2); }}", "int main(void) { return half(8) != 4; }"),
-    "a kept assertion": (HELPER.replace(OFF, ON), CALLS),
-    "no assertion": ("static inline void expect(int got, int want) { if (got != want) abort(); }", CALLS),
+    "a function that nothing uses": (HELPER, RETURNS),
+    "a function that only a function without a use calls": (f"{HELPER}\nstatic void all(void) {{ expect(1, 2); }}", RETURNS),
+    "a function behind a text with a brace": (f'static const char open[] = "{{";\n{HELPER}', RETURNS.replace("half(8)", "open[0]")),
+    "a record that the file does not name": (f"struct item {{ int kind; int tag{OFF.removeprefix('((void)0)')} }};", RETURNS),
+    "the same code": (HELPER.replace(OFF, ON), CALLS),
 }
 CONFIGURED = "#define NDEBUG\n"
 CHECK = "#include <assert.h>\nstatic inline void expect(int got, int want)\n{\n    assert(got == want);\n}\n"
@@ -45,25 +48,41 @@ def _lines(file: str, first: int, text: str) -> list[Line]:
 
 
 def _found(header: str, own: str, file: str = HELPERS) -> str | None:
-    return switched_off_assertion([*_lines(file, 1, header), *_lines(OWN, 1, own)], f"./{OWN}", "so it is")
+    texts = [[*_lines(file, 1, header.replace(OFF, code)), *_lines(OWN, 1, own.replace(OFF, code))] for code in (OFF, ON)]
+    return switched_off(*texts, f"./{OWN}", "so it is")
 
 
 @pytest.mark.parametrize("header, own", REACHED.values(), ids=REACHED)
-def test_a_switched_off_assertion_of_a_header_counts_where_the_file_can_come_to_it(header, own):
-    line = header[: header.index(SWITCHED_OFF)].count("\n") + 1
+def test_other_code_in_a_header_counts_where_the_file_can_come_to_it(header, own):
+    line = header[: header.index(OFF)].count("\n") + 1
     found = _found(header, own)
     assert found is not None and f" {HELPERS}:{line} " in found and "so it is" in found
     assert _found(header, own, OF_THE_SYSTEM) is None
 
 
 @pytest.mark.parametrize("header, own", NOT_REACHED.values(), ids=NOT_REACHED)
-def test_an_assertion_that_the_file_cannot_come_to_or_that_is_kept_is_no_finding(header, own):
+def test_other_code_that_the_file_cannot_come_to_is_no_finding(header, own):
     assert _found(header, own) is None
 
 
-def test_a_switched_off_assertion_of_the_file_itself_counts_in_every_function():
-    assert f" {OWN}:2 " in (_found(HELPER, f"int main(void) {{ return 0; }}\nstatic void check(int got, int want) {{ {OFF} }}") or "")
-    assert _found("#define CHECK(a, b) lean_c_no_assertion(a == b)", "int main(void) { return 0; }") is None
+def test_other_code_of_the_file_itself_counts_in_every_function():
+    assert f" {OWN}:2 " in (_found(HELPER, f"{RETURNS}\nstatic void check(int got, int want) {{ {OFF} }}") or "")
+    assert _found(f"#define CHECK(got, want) {OFF}", RETURNS) is None
+
+
+@pytest.mark.parametrize("switched, free", [("static void expect(int got, int want)\n{\n    return;\n}", "static void expect(int got, int want)\n{\n\n}")])
+def test_code_that_only_one_of_the_texts_has_counts(switched, free):
+    texts = [[*filter(lambda line: line.text, _lines(HELPERS, 1, text)), *_lines(OWN, 1, CALLS)] for text in (switched, free)]
+    assert all(f" {HELPERS}:3 " in (switched_off(*pair, OWN, "") or "") for pair in (texts, texts[::-1]))
+
+
+@pytest.mark.parametrize("line", ["#define NDEBUG", "#  define  NDEBUG 1", "#define \\\nNDEBUG", "#define/* off */NDEBUG"])
+def test_the_copy_defines_another_name(tmp_path, line):
+    ctx = replay_project(tmp_path, SIMPLE, header=f"{HEADER}{line}\n#ifdef NDEBUG\n#endif\n")
+    copy = without_the_switch(ctx, "harness/h.c", tmp_path / "copy")
+    text = (copy / "include/p.h").read_text(encoding="utf-8")
+    assert "lean_c_ndebug" in text and text.count("NDEBUG") == 1 and (copy / "src/p.c").is_file()
+    assert without_the_switch(replay_project(tmp_path / "none", SIMPLE), "harness/h.c", tmp_path / "copy") is None
 
 
 @pytest.mark.usefixtures("needs_toolchain")
@@ -78,7 +97,7 @@ def test_the_bounded_gate_does_not_pass_a_harness_whose_helper_checks_nothing(tm
     not_called = run_cbmc(replay_project(tmp_path / "not-called", WITH_A_RESULT, header=f"{HEADER}{CONFIGURED}{CHECK}"))
     assert not_called.outcome is Outcome.PASS, not_called.summary
     in_main = run_cbmc(replay_project(tmp_path / "in-main", SIMPLE, header=f"{HEADER}{CONFIGURED}{CHECK}"))
-    assert in_main.outcome is Outcome.ERROR and " harness/h.c:11 checks nothing" in in_main.summary, in_main.summary
+    assert in_main.outcome is Outcome.ERROR and "the code at harness/h.c:11 " in in_main.summary, in_main.summary
 
 
 @pytest.mark.usefixtures("needs_toolchain")
@@ -89,4 +108,4 @@ def test_the_inductive_gate_does_not_pass_a_harness_whose_helper_checks_nothing(
     harness = RETURN_ONLY.replace("assert(0 <= c && c <= n);", f"within(c, {bound});")
     _, result = scanned_inductively(tmp_path, f"\n{SCANNED}", harness, {TALLY_HEADER: header})
     assert result.outcome is outcome, result.summary
-    assert ("checks nothing" in result.summary) == bool(configured) == bool(result.details[APPROVED_FILE_PROBLEMS])
+    assert ("a project file defines NDEBUG" in result.summary) == bool(configured) == bool(result.details[APPROVED_FILE_PROBLEMS])
