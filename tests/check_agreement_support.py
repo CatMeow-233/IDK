@@ -135,7 +135,8 @@ def _program(cases: list[tuple[Shape, tuple]], declarations: str, native: bool) 
     if native:
         signals = "signal(SIGFPE, stopped); signal(SIGSEGV, stopped);"
         return f"{start}{functions}\nint main(void) {{ {signals} {' '.join(f'RUN(case_{index})' for index in range(len(cases)))} return 0; }}\n"
-    return f"{start}{functions}\nint main(void) {{ {' '.join(f'case_{index}();' for index in range(len(cases)))} return 0; }}\n"
+    calls = " ".join(f"if (chosen == {index}) case_{index}();" for index in range(len(cases)))
+    return f"{start}{functions}\nint main(void) {{ int chosen; {calls} return 0; }}\n"
 
 
 def _class_of_a_report(message: str) -> str:

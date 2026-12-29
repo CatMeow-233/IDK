@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 
 from leanc.backends.cbmc.exact_stores import hold_lost_stores
@@ -8,15 +9,19 @@ from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.program_inputs import checked_program, with_pointer_checks
-from leanc.backends.cbmc.unknown_pointers import FROM_A_CLEARED_BLOCK, UNKNOWN_POINTERS_DETAIL, listed, unknown_pointers, unproved_pointers
+from leanc.backends.cbmc.unknown_pointers import (
+    FROM_A_CLEARED_BLOCK, UNKNOWN_POINTERS_DETAIL, Proof, listed, unknown_pointers, unproved_pointers,
+)
 from leanc.backends.cbmc.verdict_runs import run_for_the_verdict
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
+from leanc.rules.clang_nodes import Unit
+from leanc.rules.cut_pointers import may_cut_a_pointer
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
 from leanc.rules.pointer_bytes import CopiedPointers, copied_pointers
 
-__all__ = ["SecondRun", "run_with_known_objects"]
+__all__ = ["SecondRun", "run_with_known_objects", "second_run"]
 
 POINTER_RUN = HeldProblemKind(
     detail_key="pointer_run_problem",
@@ -33,19 +38,34 @@ NOTHING_WRONG, MAY_BE_WRONG = "the first run found nothing wrong", "what the fir
 @dataclass(frozen=True)
 class SecondRun:
     ways: tuple[PointerChecks, ...]
-    may_be_numbers: bool
+    proof: Proof
+    ways_to_a_violation: tuple[PointerChecks, ...] = ()
 
     @classmethod
-    def of(cls, copied: CopiedPointers, *, is_refused: bool) -> SecondRun:
+    def of(cls, copied: CopiedPointers, *, is_refused: bool, may_be_cut: bool) -> SecondRun:
+        is_copied_in_parts = copied.in_bytes or copied.in_parts
+        may_be_cut = is_copied_in_parts or may_be_cut
+        beside_a_cut_pointer = is_refused and may_be_cut
         if not copied.names:
-            return cls((PointerChecks.EVERY_ACCESS,), not is_refused)
-        if is_refused and (copied.in_bytes or copied.in_parts):
-            return cls((PointerChecks.COPIED_BESIDE_AN_OPEN_POINTER,), may_be_numbers=False)
-        without_offsets = () if copied.in_parts else (PointerChecks.WITHOUT_OFFSETS,)
-        return cls((PointerChecks.COPIED_POINTERS, *without_offsets), may_be_numbers=True)
+            of_all = Proof.OF_WHOLE_NUMBERS if may_be_cut else Proof.OF_EVERY_POINTER
+            return cls((PointerChecks.EVERY_ACCESS,), Proof.BESIDE_A_CUT_POINTER if beside_a_cut_pointer else of_all)
+        ways = (PointerChecks.COPIED_POINTERS,) if copied.in_parts else (PointerChecks.COPIED_POINTERS, PointerChecks.WITHOUT_OFFSETS)
+        if beside_a_cut_pointer:
+            to_a_violation = () if is_copied_in_parts else ways
+            return cls((PointerChecks.COPIED_BESIDE_AN_OPEN_POINTER,), Proof.BESIDE_A_CUT_POINTER, to_a_violation)
+        return cls(ways, Proof.OF_WHOLE_NUMBERS)
 
 
-def _checked_run(gate: CbmcGate, checks: PointerChecks, *, may_be_numbers: bool) -> CbmcRun | ToolProblem | list[Location]:
+def second_run(copied: CopiedPointers, messages: Iterable[dict], units: Sequence[Unit] | None, array_flows: Collection[str]) -> SecondRun:
+    is_refused = bool(unknown_pointers(messages, units, branches_choose=False))
+    return SecondRun.of(copied, is_refused=is_refused, may_be_cut=may_cut_a_pointer(units or (), array_flows))
+
+
+def _holds(run: CbmcRun) -> bool:
+    return all(result.get("status") == PROPERTY_HOLDS for result in run.output.results)
+
+
+def _checked_run(gate: CbmcGate, checks: PointerChecks, proof: Proof, *, may_pass: bool = True) -> CbmcRun | ToolProblem | list[Location]:
     as_written, checked = gate.inputs, with_pointer_checks(gate.ctx, gate.inputs, checks)
     if checked is None:
         return []
@@ -55,7 +75,8 @@ def _checked_run(gate: CbmcGate, checks: PointerChecks, *, may_be_numbers: bool)
         problem = ToolProblem(Outcome.ERROR, OUT_OF_MEMORY.format(memory_mb=gate.limits.memory_mb))
     results = [] if problem else run.output.results
     failed = [item for item in results if item.get("description") in (NOT_NULL, KNOWN_OBJECT) and item.get("status") != PROPERTY_HOLDS]
-    if problem is None and not failed and not unproved_pointers(run.output.messages, checked.trees, may_be_numbers=may_be_numbers):
+    is_proved = problem is None and not failed and not unproved_pointers(run.output.messages, checked.trees, proof)
+    if is_proved and (may_pass or not _holds(run)):
         gate.runs["verify"] = run
         hold_lost_stores(gate, run)
         return run
@@ -66,16 +87,21 @@ def _checked_run(gate: CbmcGate, checks: PointerChecks, *, may_be_numbers: bool)
 
 def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
     messages, trees = run.output.messages, gate.inputs.trees
-    holds = all(result.get("status") == PROPERTY_HOLDS for result in run.output.results)
+    holds = _holds(run)
     copied = copied_pointers(trees or ()) if gate.inputs.unconverted is None else CopiedPointers()
     found = unknown_pointers(messages, trees, through_no_object=bool(copied.names)) + copied.listed()
-    second = SecondRun.of(copied, is_refused=bool(unknown_pointers(messages, trees, branches_choose=False)))
+    program = checked_program(gate.ctx)
+    names_pointers = gate.inputs.unconverted is None and program.names_pointers_in_unions
+    second = second_run(copied, messages, trees, program.array_flows) if copied.names or (found and (holds or names_pointers)) else None
     checked: CbmcRun | ToolProblem | list[Location] = []
-    names_pointers = gate.inputs.unconverted is None and checked_program(gate.ctx).names_pointers_in_unions
-    for checks in second.ways if copied.names or (found and (holds or names_pointers)) else ():
-        checked = _checked_run(gate, checks, may_be_numbers=second.may_be_numbers)
+    for checks in second.ways if second else ():
+        checked = _checked_run(gate, checks, second.proof)
         if not isinstance(checked, list):
             break
+    for checks in second.ways_to_a_violation if second and isinstance(checked, list) else ():
+        violated = _checked_run(gate, checks, Proof.OF_WHOLE_NUMBERS, may_pass=False)
+        if isinstance(violated, CbmcRun):
+            return violated
     if isinstance(checked, CbmcRun):
         return checked
     if isinstance(checked, ToolProblem):

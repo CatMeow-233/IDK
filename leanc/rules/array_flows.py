@@ -19,8 +19,8 @@ from leanc.rules.stored_pointers import comes_from_memory, holder_of
 __all__ = [
     "ADDED_TO", "ARRAY", "BYTES_OF_A_STRUCT", "CHECKED_CALL", "CHECKED_PLACE", "COPIED", "FROM_ELSEWHERE", "IN_FRONT_OF_MORE", "LAID_OVER",
     "NOT_A_STRUCT", "OF_ANY_KIND", "RESULT", "WITHOUT_A_CHECK",
-    "Origins", "concerns", "copies_a_text_unseen", "every_slot", "flow", "followed_slots", "from_memory", "holders_of", "is_an_open_array", "is_from_memory",
-    "lengths_of_arrays", "longest_array", "number_of", "of_the_length", "open_array_of", "slot", "through_a_pointer",
+    "Origins", "concerns", "copies_a_text_unseen", "every_slot", "flow", "followed_slots", "from_memory", "has_an_open_array_in_front_of_more",
+    "holders_of", "is_an_open_array", "is_from_memory", "lengths_of_arrays", "longest_array", "number_of", "of_the_length", "open_array_of", "slot", "through_a_pointer", "uses_an_element_unseen",
 ]
 
 ARRAY, CHECKED_PLACE, CHECKED_CALL, RESULT = "an array", "a checked place", "a checked call", "result"
@@ -120,12 +120,24 @@ def followed_slots(flows: Collection[str]) -> frozenset[str]:
     return frozenset(found | ({of_the_length(longest)} if lost and longest else set()))
 
 
-def copies_a_text_unseen(flows: Collection[str]) -> bool:
+def _reaches_an_array_unseen(flows: Collection[str], user: str) -> bool:
     steps = _steps(flows)
-    steps += _within_memory(steps, COPIED)
+    steps += _within_memory(steps, user)
     unseen = {BYTES_OF_A_STRUCT, LAID_OVER, WITHOUT_A_CHECK, *(place for origin, place in steps if origin == IN_FRONT_OF_MORE)}
     unseen.update(filter(is_a_place_in_memory, _reached(steps, ARRAY)))
-    return not unseen.isdisjoint(_reached(_backwards(steps), COPIED))
+    return not unseen.isdisjoint(_reached(_backwards(steps), user))
+
+
+def copies_a_text_unseen(flows: Collection[str]) -> bool:
+    return _reaches_an_array_unseen(flows, COPIED)
+
+
+def uses_an_element_unseen(flows: Collection[str]) -> bool:
+    return _reaches_an_array_unseen(flows, CHECKED_PLACE)
+
+
+def has_an_open_array_in_front_of_more(flows: Collection[str]) -> bool:
+    return any(origin == IN_FRONT_OF_MORE for origin, _ in _steps(flows))
 
 
 def every_slot(flows: Collection[str]) -> frozenset[str]:

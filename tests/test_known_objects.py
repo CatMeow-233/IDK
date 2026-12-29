@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +15,7 @@ from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.program_inputs import _inductive_texts
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_OBJECT, unproved_pointers
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_OBJECT, Proof, unproved_pointers
 from leanc.backends.inductive import harness_operands
 from leanc.backends.inductive.annotation import EditableUnit, match_contracts, with_clause_pointers_checked
 from leanc.backends.inductive.program import BuildMode
@@ -139,6 +140,25 @@ BESIDE_AN_OPEN_POINTER = {
     ("puts::s!0@1", "unknown", AN_OBJECT): False,
     (STORED, "object_descriptor(f::1::p$object, unknown)", INSIDE_AN_OBJECT): False,
 }
+PROVED_BY_THE_CHECK_ALONE = {
+    **{message: True for message, is_accepted in TARGETS.items() if is_accepted},
+    (HELPER, A_NUMBER): True,
+    (CHECKED, A_NUMBER): True,
+    ("strlen::s!0@1", A_NUMBER): True,
+    ("puts::s!0@1", A_NUMBER): True,
+    ("printf::format!0@1", "unknown"): True,
+    ("leanc_text_ends::1::final!0@1", "unknown", AN_OBJECT): True,
+    ("snprintf::$tmp::tmp_statement_expression!0@1", "unknown"): True,
+    (CHECKED, "object_descriptor(f::1::p$object, 0)"): False,
+    (STORED, "object_descriptor(f::1::p$object, unknown)"): False,
+    (CHECKED.replace("f::", "strstr::"), "unknown"): False,
+    ("strtol::nptr!0@1", "unknown", AN_OBJECT): False,
+    ("f::1::p!0@1", "unknown"): False,
+    (f"{CHECKED}..next", "unknown"): False,
+}
+ACCEPTED_BY = {
+    Proof.OF_EVERY_POINTER: PROVED_BY_THE_CHECK_ALONE, Proof.OF_WHOLE_NUMBERS: TARGETS, Proof.BESIDE_A_CUT_POINTER: BESIDE_AN_OPEN_POINTER,
+}
 HIDDEN_ACCESSES = [
     "static int at(int (*f)(int)) { return (*({ int (*g)(int) = f; g; }))(1); }",
     "static void clear(int *p) { __CPROVER_havoc_object(({ int *q = p; q; })); }",
@@ -246,17 +266,18 @@ def test_the_rest_of_a_pointer_written_in_part_is_not_proved(tmp_path):
     assert plain == checked == set() and unknown and unproved
 
 
-@pytest.mark.parametrize("message, may_be_numbers", [*((message, True) for message in TARGETS), *((message, False) for message in BESIDE_AN_OPEN_POINTER)])
-def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(message, may_be_numbers):
+@pytest.mark.parametrize("message, proof", [(message, proof) for proof, targets in ACCEPTED_BY.items() for message in targets])
+def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(message, proof):
     pointer, *targets = message
     unit = SimpleNamespace(functions={"f": {"kind": "FunctionDecl"}}, nodes=lambda: [])
-    is_proved = unproved_pointers([{"Pointer": pointer, "PointsToSet": targets}], [unit], may_be_numbers=may_be_numbers) == []
-    assert is_proved == (TARGETS if may_be_numbers else BESIDE_AN_OPEN_POINTER)[message]
+    is_proved = unproved_pointers([{"Pointer": pointer, "PointsToSet": targets}], [unit], proof) == []
+    assert is_proved == ACCEPTED_BY[proof][message]
 
 
 @pytest.mark.usefixtures("needs_clang")
 def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
     read = read_unit(tmp_path, program("lanes none = {0}; return places(0, 0, 0, 0, 0, 0, 0, 0, none, 0, 0);", DECLARATIONS + PLACES))
+    read = replace(read, inserted=replace(read.inserted, stored_places=()))
     _, start, text = read.with_pointer_checks(PointerChecks.EVERY_ACCESS).text.partition("static int places")
     checked = CHECK_RE.findall(text)
     assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "four", "hooks", "text", "n ? n : &own", "n", "digits"]

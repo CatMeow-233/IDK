@@ -15,6 +15,7 @@ from leanc.rules.enum_operands import EnumRewrite
 from leanc.rules.inserted_checks import COMMENT_START
 from leanc.rules.member_arrays import PointerAccess, may_be_one_kind
 from leanc.rules.pointer_stores import PointerStore
+from leanc.rules.store_places import StoredPlace
 from leanc.rules.truth_values import TruthValueChecks
 from leanc.rules.union_arrays import UnionTexts
 from leanc.rules.union_owners import UnionOwners
@@ -148,6 +149,7 @@ class Insertions:
     arguments: tuple[Wrap, ...] = ()
     numbers: tuple[Wrap, ...] = ()
     looks: tuple[Wrap, ...] = ()
+    stored_places: tuple[StoredPlace, ...] = ()
 
     def with_pointer_checks(self, asked: PointerChecks) -> Insertions | None:
         if not asked.are_made:
@@ -177,6 +179,7 @@ class Insertions:
             Layer("the list of the const objects", self.constants.pointers),
             Layer("the check of a write to a literal", tuple(self._written_literals(program))),
             Layer("an exact store", self.hidden_places),
+            Layer("the end of the object behind a store", tuple(self._ends_of_objects(program)) if with_optional_checks else ()),
             Layer("the check of an array", (*self.named_arrays, *self.pointed_elements)),
             Layer("the name of a member array", tuple(self._exact_accesses(program))),
             Layer("a step written as an assignment", self.steps),
@@ -209,6 +212,9 @@ class Insertions:
         for access in self.accesses:
             if may_be_one_kind(access.kinds, program.member_arrays) and (access.exact.begin, access.exact.end) not in addressed:
                 yield access.exact
+
+    def _ends_of_objects(self, program: WholeProgram) -> Iterator[Wrap]:
+        return (place.checked for place in self.stored_places if place.may_be_behind(program.member_arrays))
 
     def _written_literals(self, program: WholeProgram) -> Iterator[Wrap]:
         for write in self.literal_writes if program.literals else ():

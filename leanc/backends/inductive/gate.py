@@ -20,7 +20,7 @@ from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.properties import tally_properties
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
 from leanc.backends.cbmc.symbol_names import misread_names
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, pointers_made_from_integers, unknown_pointer_diagnostic
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, Proof, pointers_made_from_integers, unknown_pointer_diagnostic
 from leanc.backends.counterexample.trace import steps_of
 from leanc.backends.inductive.build import build_inductive
 from leanc.backends.inductive.build_result import InductiveBuild
@@ -314,11 +314,12 @@ class _Gate:
         refusal = lost or inconclusive(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(copied.listed(), are_copied=True).message)
         if refusal.outcome is not Outcome.INCONCLUSIVE or refusal.lost_stores or self.findings:
             return refusal
-        second, diagnostics = SecondRun.of(copied, is_refused=lost is not None), list(self.diagnostics)
+        second = SecondRun.of(copied, is_refused=lost is not None, may_be_cut=not copied.names)
+        diagnostics = list(self.diagnostics)
         for checks in second.ways:
             self.findings, self.diagnostics, self.runs = [], list(diagnostics), _Runs(self.runs.unwind)
             self.in_the_harness, self.details[ARBITRARY_VALUES] = [], []
-            still_lost = self.build_again(steps, checks, refusal, are_checked=second.may_be_numbers)
+            still_lost = self.build_again(steps, checks, refusal, are_checked=second.proof is not Proof.BESIDE_A_CUT_POINTER)
             if still_lost is None:
                 problem = self.verify(steps)
                 if problem is not None or checks is second.ways[-1] or all(map(_knows_the_object, self.runs.checks)):

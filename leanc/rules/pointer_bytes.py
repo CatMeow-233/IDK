@@ -17,8 +17,8 @@ from leanc.rules.pointer_checks import VECTOR_LENGTH, is_a_computed_address, poi
 from leanc.rules.typeof_types import is_a_typeof, names_of_types
 
 __all__ = [
-    "COPIERS", "WRITERS", "CopiedPointers", "copied_pointers", "fields_of", "library_name", "pointee", "pointer_before", "pointers_in",
-    "record_name", "records_by_name", "start_of",
+    "COPIERS", "UNION", "WRITERS", "CopiedPointers", "Layouts", "are_bytes", "copied_pointers", "fields_of",
+    "holds_a_pointer", "library_name", "pointee", "pointer_before", "pointers_in", "record_name", "records_by_name", "start_of",
 ]
 
 POINTER, SEVERAL, VOID, FUNCTION_END, UNION = "*", "?", "void", ")", "union"
@@ -84,13 +84,17 @@ def _repeated(leaves: Leaves, times: int) -> Leaves:
     return leaves * times if len(leaves) * times <= MOST_LEAVES else tuple(f"{leaf}[{times}]" for leaf in leaves)
 
 
-def _holds_a_pointer(leaves: Leaves) -> bool:
+def holds_a_pointer(leaves: Leaves) -> bool:
     return any(POINTER in leaf for leaf in leaves)
+
+
+def are_bytes(leaves: Leaves) -> bool:
+    return all(_BYTE_RE.fullmatch(leaf) for leaf in leaves)
 
 
 def _unlike(first: Leaves, second: Leaves) -> list[str]:
     both = islice(zip(cycle(first), cycle(second)), min(lcm(len(first), len(second)), MOST_LEAVES**2)) if first and second else ()
-    return [leaf for pair in both if pair[0] != pair[1] and _holds_a_pointer(pair) for leaf in pair if not leaf.startswith(POINTER)]
+    return [leaf for pair in both if pair[0] != pair[1] and holds_a_pointer(pair) for leaf in pair if not leaf.startswith(POINTER)]
 
 
 def _parts_of_a_pointer(leaves: Iterable[str]) -> set[str]:
@@ -98,7 +102,7 @@ def _parts_of_a_pointer(leaves: Iterable[str]) -> set[str]:
     return {part for part in parts if _WHOLE_RE.fullmatch(part) is None}
 
 
-class _Layouts:
+class Layouts:
     def __init__(self, units: Sequence[Unit]) -> None:
         self.typedefs = names_of_types({KIND_KEY: "", "inner": [declaration for unit in units for declaration in unit.declarations]})
         self.records = records_by_name(unit.declarations for unit in units)
@@ -128,11 +132,11 @@ class _Layouts:
         name = _TAG_RE.sub("", element).strip()
         meanings = {self.of(named) for named in self.typedefs.get(name, ()) if named not in (spelled, element.strip())}
         meanings |= {self._of_a_record(record) for record in self.records.get(name, ())}
-        if len(meanings) > 1 and any(map(_holds_a_pointer, meanings)):
+        if len(meanings) > 1 and any(map(holds_a_pointer, meanings)):
             return (SEVERAL + "|".join(chain.from_iterable(sorted(meanings))),)
         opaque = f"{POINTER}{name}" if _RECORD_RE.search(element) or CODE_IN_A_TYPE in name else name
         leaves = tuple(chain.from_iterable(sorted(meanings))) or (opaque,)
-        if _holds_a_pointer(leaves):
+        if holds_a_pointer(leaves):
             return _repeated(leaves, prod(map(int, _LENGTH_RE.findall(bracket + lengths))))
         return tuple(f"{leaf}{bracket}{lengths}" for leaf in leaves)
 
@@ -141,6 +145,14 @@ class _Layouts:
         if record.get("tagUsed") == UNION and len(set(fields)) > 1:
             return ("|".join(chain.from_iterable(fields)),)
         return fields[0] if record.get("tagUsed") == UNION else tuple(chain.from_iterable(fields))
+
+    def record_names(self, spelled: str) -> set[str]:
+        name = record_name(spelled)
+        return {name, *map(record_name, self.typedefs.get(name, ()))}
+
+    def name_one_record(self, first: str, second: str) -> bool:
+        is_one = not self.record_names(first).isdisjoint(self.record_names(second))
+        return is_one or self.is_the_start(first, second) or self.is_the_start(second, first)
 
     def is_the_start(self, start: str, whole: str) -> bool:
         name = record_name(start)
@@ -186,7 +198,7 @@ def _keeps_no_pointer(user: dict, pointer: dict) -> bool:
 
 class _Views:
     def __init__(self, units: Sequence[Unit]) -> None:
-        self.layouts = _Layouts(units)
+        self.layouts = Layouts(units)
         self.functions = {None, *(name for unit in units for name in unit.functions)}
         self.names: set[str] = set()
         self.parts: set[str] = set()
@@ -206,7 +218,7 @@ class _Views:
             if leaves[name][0].startswith(SEVERAL):
                 self.add(name, leaves[name])
             if not leaves[shorter]:
-                self.behind_void[_holds_a_pointer(leaves[name])].add(name)
+                self.behind_void[holds_a_pointer(leaves[name])].add(name)
 
     def _is_only_read(self, user: dict, pointer: dict) -> bool:
         is_given_to_the_library = user["kind"] == CALL and called_function(user) not in self.functions
@@ -239,15 +251,16 @@ class _Views:
     def seen(self) -> CopiedPointers:
         for name in self.behind_void[False] if self.behind_void[True] else ():
             self.add(name, self.layouts.of(name))
-        are_bytes = {part: _BYTE_RE.fullmatch(part) is not None for part in self.parts}
+        parts = self.parts if self.names or self.behind_void[True] else ()
+        are_bytes = {part: _BYTE_RE.fullmatch(part) is not None for part in parts}
         return CopiedPointers(tuple(sorted(self.names)), any(are_bytes.values()), not all(are_bytes.values()))
 
 
-def _members_beside_a_pointer(layouts: _Layouts) -> Iterator[tuple[str, list[str]]]:
+def _members_beside_a_pointer(layouts: Layouts) -> Iterator[tuple[str, list[str]]]:
     for record in chain.from_iterable(layouts.records.values()):
         if record.get("tagUsed") == UNION:
             leaves = {field["id"]: layouts.of(spelled_type(field["type"])) for field in fields_of(record)}
-            pointers = [found for found in leaves.values() if _holds_a_pointer(found)]
+            pointers = [found for found in leaves.values() if holds_a_pointer(found)]
             yield from ((member, [leaf for pointer in pointers for leaf in _unlike(found, pointer)]) for member, found in leaves.items())
 
 

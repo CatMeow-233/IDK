@@ -355,6 +355,11 @@ _Bool __VERIFIER_printed_fits(const char *place, const char *array, __CPROVER_si
 __CPROVER_HIDE:;
     return __VERIFIER_bytes_fit(place, array, size, length < n ? length + 1 : n);
 }
+void __VERIFIER_ends_if(_Bool is_behind)
+{
+__CPROVER_HIDE:;
+    __CPROVER_assume(!is_behind);
+}
 __CPROVER_size_t __VERIFIER_compared_bytes(_Bool is_new, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;

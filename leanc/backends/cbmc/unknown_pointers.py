@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Iterator, Sequence
+from enum import Enum
 
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, TOOL
 from leanc.backends.cbmc.library_models import MEMORY_HELPER_PREFIX
@@ -12,15 +13,16 @@ from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.clang_nodes import CALL, Unit, called_function, inner, nodes, type_text
 from leanc.rules.clang_tree import POINTER_CAST, TRANSLATION_UNIT, typedefs_of
-from leanc.rules.harness_assumptions import ASSUME_BUILTINS
-from leanc.rules.library_models import FORMAT_ARGUMENT, MEMORY_READERS, MEMORY_WRITERS, READERS_OF_THEIR_ARGUMENTS, TEXT_READERS
+from leanc.rules.library_models import (
+    FORMAT_ARGUMENT, MEMORY_READERS, MEMORY_WRITERS, READERS_OF_PRINTED_TEXTS, READERS_OF_THEIR_ARGUMENTS, TEXT_READERS,
+)
 from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
 from leanc.rules.open_pointers import pointers_only_an_assumption_chooses
-from leanc.rules.pointer_checks import compares_objects, is_a_computed_address, may_hold_a_pointer
+from leanc.rules.pointer_checks import code_run_by_assumptions, compares_objects, is_a_computed_address, may_hold_a_pointer
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
 
 __all__ = [
-    "FROM_A_CLEARED_BLOCK", "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "has_a_check", "listed", "lost_store", "pointers_made_from_integers",
+    "FROM_A_CLEARED_BLOCK", "Proof", "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "has_a_check", "listed", "lost_store", "pointers_made_from_integers",
     "pointers_the_harness_leaves_open", "unknown_pointer_diagnostic", "unknown_pointers",
     "unproved_pointers",
 ]
@@ -29,7 +31,7 @@ UNKNOWN_POINTERS_DETAIL = "unknown_pointers"
 UNKNOWN_POINTER_RULE_ID = "unknown-pointer"
 CPROVER_PREFIX, CPROVER_ASSERT = "__CPROVER_", "__CPROVER_assert"
 TARGETS_KEY, POINTER_KEY = "PointsToSet", "Pointer"
-NULL_TARGET = "object_descriptor(NULL-object, "
+NULL_TARGET, NUMBER_TARGET = "object_descriptor(NULL-object, ", "object_descriptor(integer_address,"
 ANY_OBJECT = "unknown"
 UNKNOWN_TARGET_RE = re.compile(r"unknown|object_descriptor\((?:integer_address,.*|[^,]*\$object[!@#\d]*,.*)\)")
 CHECKED_POINTER_RE = re.compile(
@@ -56,7 +58,8 @@ MADE_FROM_AN_INTEGER = "a pointer made from an integer in {function}()"
 UNKNOWN_OBJECT = (
     "CBMC drops a store through a pointer when it does not know every object the pointer may have; assign the pointer instead of choosing "
     "its object by a condition, for example `view.cell = nondet_bool() ? first : second;`, give it a value where it is declared, for "
-    "example 0, or store the index of an array element instead of a pointer to it"
+    "example 0, or store the index of an array element instead of a pointer to it; if it is a link beside bytes that the program writes, set "
+    "the link after them, or copy a constant number of bytes"
 )
 FROM_A_CLEARED_BLOCK = (
     ". A pointer that the program reads from a block of calloc() before it stores one there may have no known object either, if the size of "
@@ -67,6 +70,24 @@ COPIED_POINTER = (
     "copy a pointer as a whole (`to = from;` or `memcpy(&to, &from, sizeof to);`) or give it a value where it is declared, for example 0, "
     "and do not put it together from numbers or parts"
 )
+
+
+class Proof(Enum):
+    OF_EVERY_POINTER = "the check at each access"
+    OF_WHOLE_NUMBERS = "the check at each access, where the set still names an object"
+    BESIDE_A_CUT_POINTER = "the check at each access of project code, where the set may still name any object"
+
+    @property
+    def checked_calls(self) -> Collection[str]:
+        if self is Proof.BESIDE_A_CUT_POINTER:
+            return ()
+        return CHECKED_CALLS | READERS_OF_PRINTED_TEXTS if self is Proof.OF_EVERY_POINTER else CHECKED_CALLS
+
+    def accepts(self, targets: Sequence[str]) -> bool:
+        if self is Proof.BESIDE_A_CUT_POINTER:
+            return any(target == ANY_OBJECT or _is_null(target) for target in targets)
+        may_be_a_number = self is Proof.OF_EVERY_POINTER
+        return any(target == ANY_OBJECT or not _is_unknown(target) or (may_be_a_number and _is_a_number(target)) for target in targets)
 
 
 def _scope(pointer: str) -> str:
@@ -112,21 +133,19 @@ def _is_unknown(target: str) -> bool:
     return UNKNOWN_TARGET_RE.fullmatch(target) is not None
 
 
-def _names_an_object(targets: Sequence[str]) -> bool:
-    return any(target == ANY_OBJECT or not _is_unknown(target) for target in targets)
-
-
 def _is_null(target: str) -> bool:
     return target.startswith(NULL_TARGET)
 
 
-def has_a_check(pointer: str, targets: Sequence[str], functions: Collection[str], *, may_be_numbers: bool = True) -> bool:
+def _is_a_number(target: str) -> bool:
+    return target.startswith(NUMBER_TARGET)
+
+
+def has_a_check(pointer: str, targets: Sequence[str], functions: Collection[str], proof: Proof = Proof.OF_WHOLE_NUMBERS) -> bool:
     checked = CHECKED_POINTER_RE.fullmatch(pointer)
-    if may_be_numbers and _scope(pointer) in CHECKED_CALLS:
-        return _names_an_object(targets)
     if checked is None or (checked["function"] is not None and checked["function"] not in functions):
-        return False
-    return _names_an_object(targets) if may_be_numbers else any(target == ANY_OBJECT or _is_null(target) for target in targets)
+        return _scope(pointer) in proof.checked_calls and proof.accepts(targets)
+    return proof.accepts(targets)
 
 
 def _asks_about_an_address(node: dict) -> bool:
@@ -146,26 +165,10 @@ def _looks_at_an_address(node: dict, typedefs: dict[str, set[str]]) -> bool:
 
 
 def _an_assumption_chooses_a_pointer(units: Sequence[Unit]) -> bool:
-    bodies: dict[str, list[dict]] = {}
-    for unit in units:
-        for name, body in unit.functions.items():
-            bodies.setdefault(name, []).append(body)
-    pending = [
-        argument
-        for unit in units
-        for node in unit.nodes()
-        if node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS
-        for argument in inner(node)[1:]
-    ]
-    declared = [declaration for unit in units for declaration in unit.declarations] if pending else []
+    code = list(code_run_by_assumptions(units))
+    declared = [declaration for unit in units for declaration in unit.declarations] if code else []
     typedefs = typedefs_of({"kind": TRANSLATION_UNIT, "inner": declared})
-    while pending:
-        for node in nodes(pending.pop()):
-            if _looks_at_an_address(node, typedefs):
-                return True
-            if node["kind"] == CALL:
-                pending += bodies.pop(called_function(node), [])
-    return False
+    return any(_looks_at_an_address(node, typedefs) for node in code)
 
 
 def _a_condition_chooses_a_pointer(units: Sequence[Unit]) -> bool:
@@ -217,14 +220,14 @@ def unknown_pointers(
     return sorted(found.union(pointers_made_from_integers(units or ()) if chosen else ()))
 
 
-def unproved_pointers(messages: Iterable[dict], units: Sequence[Unit], *, may_be_numbers: bool) -> list[str]:
+def unproved_pointers(messages: Iterable[dict], units: Sequence[Unit], proof: Proof) -> list[str]:
     functions = {name for unit in units for name in unit.functions}
     found = {
         _shown(pointer, units)
         for pointer, targets in _judged_accesses(messages)
-        if _object_may_be_missing(targets, chosen=True) and not has_a_check(pointer, targets, functions, may_be_numbers=may_be_numbers)
+        if _object_may_be_missing(targets, chosen=True) and not has_a_check(pointer, targets, functions, proof)
     }
-    return sorted(found if may_be_numbers else found.union(pointers_made_from_integers(units)))
+    return sorted(found.union(pointers_made_from_integers(units)) if proof is Proof.BESIDE_A_CUT_POINTER else found)
 
 
 def listed(items: Sequence[str]) -> str:

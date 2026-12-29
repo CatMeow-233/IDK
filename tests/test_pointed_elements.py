@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 from check_agreement_support import checked_text
-from handed_arrays_support import DECLARATIONS, wrongly_judged
+from handed_arrays_support import ANY_POINTED_ARRAY, DECLARATIONS, wrongly_judged
 from record_layout_support import SOURCE_FILE, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
@@ -70,7 +70,7 @@ static unsigned w_named(size_t count)
 
 @pytest.mark.usefixtures("needs_cbmc")
 def test_an_element_behind_a_pointer_lies_inside_the_array_that_the_pointer_was_made_from(tmp_path):
-    assert wrongly_judged(tmp_path, ELEMENTS, OUTSIDE_THE_POINTED_ARRAY) == []
+    assert wrongly_judged(tmp_path, ELEMENTS, ANY_POINTED_ARRAY) == []
 
 
 @pytest.mark.parametrize("code", UNCHANGED)

@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: ml5-entry-behind-the-shorter-table
+version: 1
+title: two tables of different length
+requirement: |
+  Give the first count entries the number 0 and the level 1.
+language: {name: c, standard: c17}
+target:
+  function: w_reset
+  signature: "void w_reset(struct w_entry *entries, int count)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "only the first count entries change"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 10
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

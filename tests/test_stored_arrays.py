@@ -236,8 +236,8 @@ def _program(cases: Cases, declarations: str = DECLARATIONS) -> str:
             if re.search(rf"\b{name}(?:_\w+)?@", "".join([body, *used])):
                 used.insert(0, helper)
         functions += [part.replace("@", f"_{at}") for part in (*used, body)]
-    calls = " ".join(f"case_{at}();" for at in range(len(cases)))
-    return "\n".join([declarations, *functions, f"int main(void) {{ {calls} return 0; }}\n"])
+    calls = " ".join(f"if (chosen == {at}) case_{at}();" for at in range(len(cases)))
+    return "\n".join([declarations, *functions, f"int main(void) {{ int chosen; {calls} return 0; }}\n"])
 
 
 def _wrongly_judged(directory, cases: Cases, declarations: str = DECLARATIONS) -> list[tuple[str, int]]:

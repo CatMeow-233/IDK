@@ -4,17 +4,23 @@ import subprocess
 from pathlib import Path
 
 from enum_operand_support import SOURCE, DirectRuns, enum_context
+from library_model_support import symbol_table
 
 from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import cbmc_limits
-from leanc.backends.cbmc.library_models import known_object_model, model_sections
-from leanc.backends.cbmc.known_objects import SecondRun
+from leanc.backends.cbmc.library_models import (
+    array_check_model, called_library_functions, formats_in_use, known_object_model, library_models, model_sections,
+)
+from leanc.backends.cbmc.known_objects import second_run
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
+from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
 from leanc.backends.cbmc.unknown_pointers import unknown_pointers, unproved_pointers
 from leanc.rules.inserted_checks import KNOWN_OBJECT
 from leanc.rules.library_models import EXACT_QUOTIENTS
+from leanc.rules.named_arrays import has_array_checks
 from leanc.rules.pointer_bytes import copied_pointers
+from leanc.rules.writable_literals import literal_test
 
 DECLARATIONS = f"""# 1 "{SOURCE}"
 void *malloc(unsigned long); void free(void *); int memcmp(const void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
@@ -66,15 +72,27 @@ def _with_quotients(text: str) -> str:
     return text + "".join(model_sections()[name] for name in EXACT_QUOTIENTS if f"{name}(" in text)
 
 
-def both_runs(tmp_path: Path, text: str) -> tuple[set[str], list[str], set[str], list[str]]:
+def _own_models(tmp_path: Path, read: ReadUnit) -> Path:
+    unit, models = tmp_path / "unit.i", tmp_path / "+library_models.i"
+    unit.write_text(read.text, encoding="utf-8")
+    table = symbol_table(tmp_path, str(unit))
+    called, defined = called_library_functions([table])
+    supplied = library_models(called, defined, formats_in_use([table], called), malloc_may_fail=False, objects=lambda: object_sizes([table]))
+    checks = [literal_test(read.tells.literals) if read.tells.literals else "", array_check_model() if has_array_checks(read.text) else ""]
+    models.write_text("".join([*checks, supplied.text if supplied else ""]), encoding="utf-8")
+    return models
+
+
+def both_runs(tmp_path: Path, text: str, *, with_own_models: bool = False) -> tuple[set[str], list[str], set[str], list[str]]:
     read = read_unit(tmp_path, text)
-    plain = cbmc(tmp_path, _with_quotients(read.text))
+    library = [_own_models(tmp_path, read)] if with_own_models else []
+    plain = cbmc(tmp_path, _with_quotients(read.text), *library)
     trees, model = [read.tree], tmp_path / "known_object.i"
-    second = SecondRun.of(copied_pointers(trees), is_refused=bool(unknown_pointers(plain.messages, trees, branches_choose=False)))
+    second = second_run(copied_pointers(trees), plain.messages, trees, read.tells.array_flows)
     for checks in second.ways:
         model.write_text(known_object_model(checks, read.tells.literals), encoding="utf-8")
-        checked = cbmc(tmp_path, _with_quotients(read.with_pointer_checks(checks).text), model)
-        unproved = unproved_pointers(checked.messages, trees, may_be_numbers=second.may_be_numbers)
+        checked = cbmc(tmp_path, _with_quotients(read.with_pointer_checks(checks).text), *library, model)
+        unproved = unproved_pointers(checked.messages, trees, second.proof)
         if KNOWN_OBJECT not in failed(checked) and not unproved:
             break
     return failed(plain), unknown_pointers(plain.messages, trees), failed(checked), unproved

@@ -5,6 +5,7 @@ import re
 from leanc.rules.clang_tree import Wrap, end_offset, source_offset
 
 __all__ = [
+    "BEHIND_THE_OBJECT",
     "BEYOND_THE_BIT_FIELD",
     "BEYOND_THE_FLOAT",
     "BEYOND_THE_NARROW_TYPE",
@@ -57,6 +58,7 @@ OUT_OF_RANGE = "arithmetic overflow on float to integer type conversion (the val
 OUTSIDE_THE_ARRAY = "array index outside the bounds of the array that the expression names"
 OUTSIDE_THE_NAMED_ARRAY = "a library function reads or writes outside the array that its argument names"
 OUTSIDE_THE_POINTED_ARRAY = "a pointer reads or writes outside the array that it was made from"
+BEHIND_THE_OBJECT = "a store behind the end of the object that the pointer points into"
 TEXT_BEYOND_THE_ARRAY = "text that does not fit in the array that"
 TEXT_WITHOUT_AN_END = "text that cannot be read to its end in the array that"
 NO_LENGTH_OF_AN_ARRAY = "the length of a variable-length array is not positive, or too large"
@@ -80,6 +82,7 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUTSIDE_THE_ARRAY: "array_bounds",
     OUTSIDE_THE_NAMED_ARRAY: "array_bounds",
     OUTSIDE_THE_POINTED_ARRAY: "array_bounds",
+    BEHIND_THE_OBJECT: "pointer_dereference",
     TEXT_BEYOND_THE_ARRAY: "array_bounds",
     TEXT_WITHOUT_AN_END: "precondition_instance",
     NO_LENGTH_OF_AN_ARRAY: "array_bounds",

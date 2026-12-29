@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 
 from leanc.lang.clang_ast import FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
 from leanc.rules.address_values import is_a_member_offset
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, LOAD, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function, evaluated_nodes,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, LOAD, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, Unit, called_function, evaluated_nodes,
     functions_of_several_units, inner, is_automatic, nodes, parts_of_the_object, type_text,
 )
 from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, end_offset, source_offset, typedefs_of, without_casts
@@ -14,7 +14,7 @@ from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 
 __all__ = [
-    "INTEGER_TO_POINTER", "VECTOR_LENGTH", "arbitrary_start_values", "code_of_assumptions", "compares_objects", "comparisons_as_written",
+    "INTEGER_TO_POINTER", "VECTOR_LENGTH", "arbitrary_start_values", "code_of_assumptions", "code_run_by_assumptions", "compares_objects", "comparisons_as_written",
     "is_a_computed_address", "may_hold_a_pointer", "pointer_checks", "points_to_an_object", "points_to_data", "variables_that_start_arbitrary",
 ]
 
@@ -114,6 +114,19 @@ def code_of_assumptions(root: dict) -> set[int]:
         predicates -= called_elsewhere
     bodies = [node for node in inner(root) if node["kind"] == FUNCTION_DECL and node["name"] in predicates]
     return assumed | {id(part) for body in bodies for part in nodes(body)}
+
+
+def code_run_by_assumptions(units: Sequence[Unit]) -> Iterator[dict]:
+    bodies: dict[str | None, list[dict]] = {}
+    for unit in units:
+        for name, body in unit.functions.items():
+            bodies.setdefault(name, []).append(body)
+    pending = [argument for unit in units for declaration in unit.declarations for call in _assumptions(declaration) for argument in inner(call)[1:]]
+    while pending:
+        for node in nodes(pending.pop()):
+            yield node
+            if node["kind"] == CALL:
+                pending += bodies.pop(called_function(node), [])
 
 
 def pointer_checks(root: dict) -> tuple[Wrap, ...]:
