@@ -60,7 +60,10 @@ int main(void)
     __typeof__(weighed()) weight = weighed();
     __typeof__(struct { int left; }) box = { 4 };
     halves both = { { 1, 2 } };
+    union { int whole; byte first; } either = { 1 };
     typedef long own; own mine[1] = { 3 };
+    typedef short twofold; { typedef char twofold; twofold inner = 1; }
+    twofold outer[1] = { 1 };
     __CPROVER_assert(weight + (__typeof__(part.count))2 > first->count, "sum");
     __CPROVER_assert(0, "leanc_reach:" "end");
     return 0;

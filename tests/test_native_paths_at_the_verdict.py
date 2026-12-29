@@ -77,6 +77,17 @@ def test_earlier_tries_and_the_search_for_loop_bounds_count_for_the_share(monkey
     assert native_paths._share_s(SimpleNamespace(used_s=-3.5, runs={})) == 0.5
 
 
+@pytest.mark.parametrize(("share_s", "timeout_s"), [(500.0, 40.0), (7.0, 7.0), (0.5, 3.0)])
+def test_the_comparison_gets_its_share_and_never_more_than_the_approved_time(share_s, timeout_s, tmp_path, monkeypatch):
+    monkeypatch.setattr(native_paths, "_share_s", lambda gate: share_s)
+    monkeypatch.setattr(native_paths, "LEAST_TIMEOUT_S", 3.0)
+    monkeypatch.setattr(native_paths, "COST_BESIDE_THE_VACUITY_RUN", 0.0)
+    ran = recorded_steps(monkeypatch)
+    assert compared(run_cbmc(replay_project(tmp_path, SIMPLE, timeout_s=40)))[MISSING] == 0
+    (looked_for,) = [command for *_, command in ran if of_native_paths(command)]
+    assert looked_for.limits.timeout_s == timeout_s
+
+
 def test_no_run_is_looked_for_where_the_probes_reached_a_limit(tmp_path, monkeypatch):
     recorded_steps(monkeypatch, lambda step, result: replace(result, timed_out=True, exit_code=None) if step == "vacuity" else result)
     result = run_cbmc(replay_project(tmp_path, SIMPLE))
