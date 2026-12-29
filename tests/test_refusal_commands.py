@@ -69,6 +69,10 @@ SETS_THE_POINTER_ON_ONE_PATH = (
     "    if ((b > 0 && a > INT_MAX - b) || (b < 0 && a < INT_MIN - b)) {\n        return CHECKED_ADD_ERR_OVERFLOW;\n    }\n"
     "    *cell = a + b;\n    return CHECKED_ADD_OK;\n}\n"
 )
+CLEARS_A_MEMBER = "    static struct { int sum, times; } last;\n    memset(&last.sum, 0, sizeof last.sum);\n"
+SETS_IT_BESIDE_A_CLEARED_MEMBER = SETS_THE_POINTER_ON_ONE_PATH.replace("    *cell = a + b;\n", f"{CLEARS_A_MEMBER}    *cell = a + b;\n").replace(
+    "\n", "\n#include <string.h>\n", 1
+)
 WRITES_THROUGH_IT_IN_DEAD_CODE = WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE.replace(
     "    *cell = a > 0 ? b : 0;\n", "    if (a > b && b > a) {\n        *cell = b;\n    }\n"
 )
@@ -79,7 +83,8 @@ UNSET_CELL = "cell in checked_add()"
 UNSET_POINTERS = {
     "read by no assumption": (POINTER_OF_THE_EXAMPLE, WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, UNSET_CELL),
     "beside an assumption": (POINTER_WITH_AN_ASSUMPTION, WRITES_THROUGH_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, UNSET_CELL),
-    "on a path that is not taken": (POINTER_WITH_AN_ASSUMPTION, SETS_THE_POINTER_ON_ONE_PATH, Outcome.INCONCLUSIVE, UNSET_CELL),
+    "on a path that is not taken": (POINTER_WITH_AN_ASSUMPTION, SETS_THE_POINTER_ON_ONE_PATH, Outcome.PASS, UNSET_CELL),
+    "on such a path, beside a write to one member": (POINTER_WITH_AN_ASSUMPTION, SETS_IT_BESIDE_A_CLEARED_MEMBER, Outcome.INCONCLUSIVE, UNSET_CELL),
     "in code that never runs": (POINTER_WITH_AN_ASSUMPTION, WRITES_THROUGH_IT_IN_DEAD_CODE, Outcome.FAIL, UNSET_CELL),
     "given to memcpy": (POINTER_WITH_AN_ASSUMPTION, COPIES_TO_A_POINTER_WITHOUT_A_VALUE, Outcome.FAIL, "memcpy()"),
 }
@@ -203,9 +208,10 @@ def test_a_pointer_that_the_code_leaves_unset_leaves_repair_its_rounds(
     assert rc == 0 and data["status"] == Status.VERIFIED_BOUNDED.value, data["messages"]
     first = json.loads((Path(data["run_dir"]) / "repair" / "round-1" / "verify" / "verification.json").read_text())
     [cbmc] = [stage for stage in first["stages"] if stage["stage"] == "cbmc"]
-    assert len(data["repair_rounds"]) == 2 and cbmc["outcome"] == outcome.value
+    passes = outcome is Outcome.PASS
+    assert len(data["repair_rounds"]) == (1 if passes else 2) and cbmc["outcome"] == outcome.value
     unknown = cbmc["details"][UNKNOWN_POINTERS_DETAIL]
-    assert unknown and all(named in pointer for pointer in unknown)
+    assert bool(unknown) != passes and all(named in pointer for pointer in unknown)
 
 
 @pytest.mark.parametrize("unit, recorded", [(SOURCE_FILE, []), (HARNESS_FILE, ["why"]), (None, [])])
