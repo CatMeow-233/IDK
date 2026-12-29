@@ -11,12 +11,11 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.library_models import (
     array_check_model, called_library_functions, formats_in_use, known_object_model, library_models, model_sections,
 )
-from leanc.backends.cbmc.known_objects import SecondRun
+from leanc.backends.cbmc.known_objects import second_run
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.object_sizes import object_sizes
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
 from leanc.backends.cbmc.unknown_pointers import unknown_pointers, unproved_pointers
-from leanc.rules.cut_pointers import may_cut_a_pointer
 from leanc.rules.inserted_checks import KNOWN_OBJECT
 from leanc.rules.library_models import EXACT_QUOTIENTS
 from leanc.rules.named_arrays import has_array_checks
@@ -89,8 +88,7 @@ def both_runs(tmp_path: Path, text: str, *, with_own_models: bool = False) -> tu
     library = [_own_models(tmp_path, read)] if with_own_models else []
     plain = cbmc(tmp_path, _with_quotients(read.text), *library)
     trees, model = [read.tree], tmp_path / "known_object.i"
-    is_refused = bool(unknown_pointers(plain.messages, trees, branches_choose=False))
-    second = SecondRun.of(copied_pointers(trees), is_refused=is_refused, may_be_cut=may_cut_a_pointer(trees, read.tells.array_flows))
+    second = second_run(copied_pointers(trees), plain.messages, trees, read.tells.array_flows)
     for checks in second.ways:
         model.write_text(known_object_model(checks, read.tells.literals), encoding="utf-8")
         checked = cbmc(tmp_path, _with_quotients(read.with_pointer_checks(checks).text), *library, model)

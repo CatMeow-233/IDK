@@ -13,7 +13,7 @@ from leanc.rules.pointer_bytes import pointee
 from leanc.rules.pointer_sources import SUMS, is_a_pointer, variable_of
 from leanc.rules.pointer_stores import is_an_assignment, pointers_with_their_holders
 
-__all__ = ["STORED_AT", "StoredPlace", "moved_elements", "stored_places"]
+__all__ = ["STORED_AT", "StoredPlace", "stored_places"]
 
 STORED_AT, IS_BEHIND = f"{INSERTED_PREFIX}stored_at", f"{INSERTED_PREFIX}is_behind"
 KEPT = f"({{ __auto_type {STORED_AT} = "
@@ -54,7 +54,7 @@ def _checked(pointer: dict, holder: dict) -> Wrap:
     return _kept(holder, STORED_AT, KEPT_ELEMENT, ")")
 
 
-def moved_elements(code: Iterable[dict]) -> Iterator[str]:
+def _moved_elements(code: Iterable[dict]) -> Iterator[str]:
     for node in code:
         is_moved = node["kind"] in (SUBSCRIPT, COMPOUND_ASSIGNMENT) or node.get("opcode") in SUMS | STEPS
         if is_moved and all(without_casts(part)["kind"] != INTEGER_LITERAL for part in inner(node)):
@@ -62,7 +62,7 @@ def moved_elements(code: Iterable[dict]) -> Iterator[str]:
 
 
 def _stored_places(code: EvaluatedCode, elements: ElementKinds) -> Iterator[StoredPlace]:
-    moved = set(moved_elements(code.executed))
+    moved = set(_moved_elements(code.executed))
     for node in filter(is_an_assignment, code.executed):
         written = ((pointer, holder) for pointer, holder in pointers_with_their_holders(children(node)[0]) if is_a_pointer(pointer))
         for pointer, holder in written:

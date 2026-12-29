@@ -13,11 +13,10 @@ from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.clang_nodes import CALL, Unit, called_function, inner, nodes, type_text
 from leanc.rules.clang_tree import POINTER_CAST, TRANSLATION_UNIT, typedefs_of
-from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.library_models import MEMORY_READERS, MEMORY_WRITERS, READERS_OF_PRINTED_TEXTS, READERS_OF_THEIR_ARGUMENTS
 from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
 from leanc.rules.open_pointers import pointers_only_an_assumption_chooses
-from leanc.rules.pointer_checks import compares_objects, is_a_computed_address, may_hold_a_pointer
+from leanc.rules.pointer_checks import code_run_by_assumptions, compares_objects, is_a_computed_address, may_hold_a_pointer
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
 
 __all__ = [
@@ -160,26 +159,10 @@ def _looks_at_an_address(node: dict, typedefs: dict[str, set[str]]) -> bool:
 
 
 def _an_assumption_chooses_a_pointer(units: Sequence[Unit]) -> bool:
-    bodies: dict[str, list[dict]] = {}
-    for unit in units:
-        for name, body in unit.functions.items():
-            bodies.setdefault(name, []).append(body)
-    pending = [
-        argument
-        for unit in units
-        for node in unit.nodes()
-        if node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS
-        for argument in inner(node)[1:]
-    ]
-    declared = [declaration for unit in units for declaration in unit.declarations] if pending else []
+    code = list(code_run_by_assumptions(units))
+    declared = [declaration for unit in units for declaration in unit.declarations] if code else []
     typedefs = typedefs_of({"kind": TRANSLATION_UNIT, "inner": declared})
-    while pending:
-        for node in nodes(pending.pop()):
-            if _looks_at_an_address(node, typedefs):
-                return True
-            if node["kind"] == CALL:
-                pending += bodies.pop(called_function(node), [])
-    return False
+    return any(_looks_at_an_address(node, typedefs) for node in code)
 
 
 def _a_condition_chooses_a_pointer(units: Sequence[Unit]) -> bool:

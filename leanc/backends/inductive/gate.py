@@ -312,7 +312,8 @@ class _Gate:
         refusal = lost or inconclusive(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(copied.listed(), are_copied=True).message)
         if refusal.outcome is not Outcome.INCONCLUSIVE or refusal.lost_stores or self.findings:
             return refusal
-        second, diagnostics = SecondRun.of(copied, is_refused=lost is not None), list(self.diagnostics)
+        second = SecondRun.of(copied, is_refused=lost is not None, may_be_cut=not copied.names)
+        diagnostics = list(self.diagnostics)
         for checks in second.ways:
             self.findings, self.diagnostics, self.runs = [], list(diagnostics), _Runs(self.runs.unwind)
             self.in_the_harness, self.details[ARBITRARY_VALUES] = [], []

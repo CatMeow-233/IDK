@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import pytest
 from enum_operand_support import SOURCE
-from known_object_support import both_runs, program
+from known_object_support import both_runs, program, read_unit
 
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.known_objects import SecondRun
 from leanc.backends.cbmc.unknown_pointers import Proof
+from leanc.rules.cut_pointers import may_cut_a_pointer
 from leanc.rules.pointer_bytes import CopiedPointers
 
 pytestmark = pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -14,6 +15,7 @@ pytestmark = pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 DECLARATIONS = f"""# 1 "{SOURCE}"
 typedef unsigned size; unsigned long nondet_ulong(void); int nondet_int(void); _Bool nondet_bool(void); char nondet_char(void); void __CPROVER_assume(_Bool);
 void *memcpy(void *, const void *, unsigned long); void *memset(void *, int, unsigned long); int strcmp(const char *, const char *);
+void *malloc(unsigned long); void free(void *);
 int printf(const char *, ...); int snprintf(char *, unsigned long, const char *, ...);
 struct node {{ size level; char name[4]; struct node *next; }}; struct row {{ struct row *next; int cells[3]; }}; struct cursor {{ char *at; }};
 struct pair {{ short a, b; }}; struct group {{ struct pair pairs[2]; char name[4]; struct group *next; }}; struct walk {{ struct pair *at; }};
@@ -23,8 +25,38 @@ static int count(const struct node *n, const char *name) {{ int c = 0; for (; n;
 static int groups(const struct group *g, const char *name) {{ int c = 0; for (; g; g = g->next) c += strcmp(g->name, name) == 0; return c; }}
 static int printed(const struct node *n) {{ int c = 0; for (; n; n = n->next, c++) printf("%s", n->name); return c; }}
 static int sevens(const struct row *r) {{ int c = 0; for (; r; r = r->next) c += r->cells[0] == 7; return c; }}
+static void set(size *at) {{ if (at) *at = 5; }}
 static struct leaf *put(struct leaf **root, struct leaf *leaf) {{ while (*root) {{ int o = strcmp(leaf->name, (*root)->name); if (o == 0) return *root; root = o < 0 ? &(*root)->left : &(*root)->right; }} *root = leaf; return leaf; }}
 """
+RECORDS = """struct two { size a, b; }; struct texts { struct two *first; }; struct flag { char flag, mark; struct node *next; }; static const struct two none;
+union kept { struct node *node; unsigned long number; }; union either { char *text; struct two *two; size *sizes; };
+"""
+WRITERS = f"""{RECORDS}static void wipe(void *place, unsigned long length) {{ memset(place, 0, length); }}
+static void clear(void *place) {{ struct two *two = place; two->a = two->b = 0; }}
+static void give(void **to, void *from) {{ *to = from; }}
+static _Bool zeroed(char *at) {{ *at = 0; return 1; }}
+"""
+KEEPERS = """union idle { char *text; size *sizes; }; static void forget(void **link) { *link = 0; }
+static _Bool filled(size *at) { *at = 1; return 1; }
+"""
+PACKED = """struct __attribute__((packed)) pack { struct pack *other; char name[4]; struct pack *next; }; static struct pack end_of_packs = {0, "b", 0};
+static int packs(const struct pack *p, const char *name) { int c = 0; for (; p; p = p->next) c += strcmp(p->name, name) == 0; return c; }
+"""
+TAGS = "struct tag { char marks[2], text[8]; }; struct item { struct tag tag; struct item *next; };"
+HELPERS = {
+    "a memset behind void": "static void blank(void *place) { memset(place, 0, 12); } ",
+    "a variable argument": "static void blank(int count, ...) { __builtin_va_list list; __builtin_va_start(list, count); char *at = __builtin_va_arg(list, char *);"
+    " while (count > 0) at[--count] = 0; __builtin_va_end(list); } ",
+    "a variable argument that is a number": "static int first(int count, ...) { __builtin_va_list list; __builtin_va_start(list, count); int number = __builtin_va_arg(list, int);"
+    " __builtin_va_end(list); return number; } ",
+    "the last array of a member": f"{TAGS} static void mark(struct tag *tag, int at) {{ tag->text[at] = 0; }} ",
+    "the last array of a member behind a star": f"{TAGS} static void mark(struct tag *tag, int at) {{ (*tag).text[at] = 0; }} ",
+    "an open array in a member": "struct open { int size; char text[]; }; struct around { struct open open; struct node *next; }; ",
+    "another array of a member": f"{TAGS} static void mark(struct tag *tag, int at) {{ tag->marks[at] = 0; }} ",
+    "the last array of a struct": "struct alone { int size; char text[8]; }; static void mark(struct alone *alone, int at) { alone->text[at] = 0; } ",
+    "one type behind void": "static void lend(void *place) { size *at = place; *at = 1; } ",
+    "bytes behind void": "static void drop(void *block) { free(block); } ",
+}
 ONE = "struct node one = {1, \"a\", &last}; unsigned long n = nondet_ulong(); __CPROVER_assume(n <= 3); "
 NAMED = f"{ONE} last.level |= n & 1; memcpy(one.name, \"xyz\", n);"
 RIGHT = {
@@ -33,25 +65,82 @@ RIGHT = {
     "a text that snprintf writes": f"{ONE} char any[4] = {{nondet_char(), nondet_char()}}; snprintf(one.name, sizeof one.name, \"%s\", any); __CPROVER_assert(count(&one, any) >= 1, CLAIM);",
     "printf": f"{NAMED} __CPROVER_assert(printed(&one) == 2, CLAIM);",
     "numbers": "struct row one = {&end, {0}}; unsigned long n = nondet_ulong(); __CPROVER_assume(n <= 3); memcpy(one.cells, numbers, n * sizeof(int)); __CPROVER_assert(sevens(&one) == 1, CLAIM);",
+    "a single member in its place": f"{NAMED} set(&one.level); size *at = &one.level; ++*at; __CPROVER_assert(one.level == 6 && count(&one, \"b\") == 1, CLAIM);",
     "a tree": "static struct leaf m = {\"m\", 0, 0}, any; struct leaf *root = 0; any.name[0] = nondet_char(); put(&root, &m); struct leaf *at = put(&root, &any);"
     " __CPROVER_assert(root == &m && (at == &any || at == &m), CLAIM);",
     "beside an assumption about pointers": f"{NAMED} const struct node *start = nondet_bool() ? &one : &last; __CPROVER_assume(start != &last); __CPROVER_assert(count(start, \"b\") == 1, CLAIM);",
 }
+ROOM, SOME = "(nondet_bool() ? 8 : 4)", "if (nondet_bool())"
+CURSOR = f"{NAMED} struct cursor c = {{one.name}};"
 CUT = {
-    "characters behind a cursor": f"{NAMED} struct cursor c = {{one.name}}; for (int i = 0; i < (nondet_bool() ? 8 : 4); i++) c.at[i] = 0;",
-    "a kept pointer that walks": f"{NAMED} char *at = one.name, **kept = &at; for (int i = nondet_bool() ? 8 : 4; i > 0; i--) *(*kept)++ = 0;",
+    "characters behind a cursor": f"{CURSOR} for (int i = 0; i < {ROOM}; i++) c.at[i] = 0;",
+    "a kept pointer that walks": f"{NAMED} char *at = one.name, **kept = &at; for (int i = {ROOM}; i > 0; i--) *(*kept)++ = 0;",
+    "a cursor that steps by one": f"{CURSOR} for (int i = {ROOM}; i > 0; i--) {{ *c.at = 0; c.at += 1; }}",
+    "a cursor behind a cast": f"{CURSOR} for (int i = 0; i < {ROOM}; i++) *(unsigned char *)(c.at + i) = 0;",
+    "a cursor of another type": f"{CURSOR} {SOME} *(unsigned long *)c.at = 0;",
+    "an array and a built-in": f"{NAMED} for (int i = 0; i < {ROOM}; i++) __builtin_add_overflow(0, 0, one.name + i);",
+    "an array and an assumption": f"{NAMED} __CPROVER_assume(zeroed(one.name + (nondet_bool() ? 6 : 0)));",
+    "a cursor beside a kept number": f"{CURSOR} union kept k = {{&last}}; __CPROVER_assert(k.number != 0, CLAIM); for (int i = 0; i < {ROOM}; i++) c.at[i] = 0;",
     "a single member": f"{NAMED} size *at = &one.level; for (int i = 1; i < (nondet_bool() ? 3 : 1); i++) at[i] = 0;",
+    "a single member under another name of its type": f"{NAMED} unsigned *at = &one.level; {SOME} *(at + 2) = 0;",
     "a single member seen as bytes": f"{NAMED} unsigned char *at = (unsigned char *)&one.level; for (int i = 4; i < (nondet_bool() ? 12 : 8); i++) at[i] = 0;",
     "a single member and a library function": f"{NAMED} memset(&one.level, 0, nondet_bool() ? 12 : 4);",
+    "a single member and a function of the program": f"{NAMED} wipe(&one.level, nondet_bool() ? 12 : 4);",
+    "a single member and a text": f"{ONE} memset(one.name, 0, n); struct flag f = {{1, 1, &last}}; strcpy(&f.flag, nondet_bool() ? \"\" : \"a\"); one.next = f.next;",
+    "a single member of a wider type": f"{NAMED} struct flag f = {{1, 1, &last}}; {SOME} *(short *)&f.mark = 0; one.next = f.next;",
+    "a struct laid over a text": f"{NAMED} {SOME} *(struct two *)one.name = none;",
+    "a struct behind void": f"{NAMED} {SOME} clear(one.name);",
+    "a struct behind a pointer to void": f"{NAMED} struct two *two; give((void **)&two, one.name); {SOME} two->b = 0;",
+    "a struct through a union": f"{NAMED} union either either = {{one.name}}; {SOME} either.two->b = 0;",
+    "a struct through the bytes of a pointer": f"{NAMED} char *at = one.name; struct two *two; memcpy(&two, &at, sizeof two); {SOME} two->b = 0;",
+    "a struct through a struct of pointers": f"{CURSOR} {SOME} ((struct texts *)&c)->first->b = 0;",
 }
 WALK = "count(&one, \"b\") == 1"
+LEAVES_ITS_PLACE = {
+    "a step": "size *at = &one.level; ++at;",
+    "a sum in place": "size *at = &one.level; at += 1;",
+    "an index": "size *at = &one.level; at[0] = 0;",
+    "a cast": "char *at = (char *)&one.level; *at = 0;",
+    "a memcpy of the pointer": "size *at = &one.level; char *text; memcpy(&text, &at, sizeof text); text[4] = 0;",
+    "a union of pointers": "union either either; either.sizes = &one.level; either.text[4] = 0;",
+    "the struct around the pointer": "struct lent { size *at; } lent = {&one.level}; ((struct cursor *)&lent)->at[4] = 0;",
+    "the real part": "struct wave { _Complex float z; struct node *next; } wave = {0}; float *at = &__real__ wave.z; at[2] = 0;",
+    "a memset behind void": "blank(&one.level);",
+    "a variable argument": "blank(12, &one.level);",
+    "the last array of a member": "struct item item = {0}; mark(&item.tag, 7);",
+    "the last array of a member behind a star": "struct item item = {0}; mark(&item.tag, 7);",
+    "an open array in a member": "struct around around = {0}; around.open.text[4] = 0;",
+    "a result": "__builtin_add_overflow(0, 0, one.name + 1);",
+    "a string function": "struct flag flag = {0}; strcpy(&flag.flag, one.name);",
+    "a memset in an assumption": "__CPROVER_assume(memset(one.name, 0, 8) != 0);",
+}
+KEEPS_ITS_PLACE = {
+    "no address": "one.name[0] = 0;",
+    "a parameter": "set(&one.level);",
+    "a difference": "size *at = &one.level; if (at - at == 0) *at = 1;",
+    "a pointer that is copied as a whole": "size *at = &one.level, *other; memcpy(&other, &at, sizeof other); *other = 1;",
+    "a pointer that is forgotten": "struct node *other = &last; forget((void **)&other); set(&one.level);",
+    "another array of its type": "size sizes[2] = {0}; sizes[1] = 0; set(&one.level);",
+    "another array seen as bytes": "size sizes[2] = {0}; char *text = (char *)sizes; text[1] = 0; set(&one.level);",
+    "one type behind void": "size sizes[2] = {0}; lend(sizes); memcpy(one.name, \"abc\", 4);",
+    "bytes behind void": "drop(one.name); size *sizes = malloc(8); if (sizes) *sizes = 1;",
+    "a variable argument that is a number": "one.level = first(1, 2);",
+    "another array of a member": "struct item item = {0}; mark(&item.tag, 1); item.tag.text[7] = 0; struct item items[2]; items[1].tag.text[7] = 0;",
+    "the last array of a struct": "struct alone alone = {0}; mark(&alone, 7);",
+    "a result in a variable": "size sum = 0; __builtin_add_overflow(one.level, 1u, &sum);",
+    "an assumption that reads": "__CPROVER_assume(strcmp(one.name, last.name) == 0 && one.level == 1);",
+    "a checked function in an assumption": "size sizes[2]; filled(sizes); __CPROVER_assume(filled(sizes));",
+}
+ONE_PACK = "struct pack one = {0, \"a\", &end_of_packs}; unsigned long n = nondet_ulong(); __CPROVER_assume(n <= 3); memcpy(one.name, \"xyz\", n);"
 PROOFS = {
     (CopiedPointers(), False, False): Proof.OF_EVERY_POINTER,
     (CopiedPointers(), True, False): Proof.OF_EVERY_POINTER,
     (CopiedPointers(), False, True): Proof.OF_WHOLE_NUMBERS,
     (CopiedPointers(), True, True): Proof.BESIDE_A_CUT_POINTER,
     (CopiedPointers(in_bytes=True), True, False): Proof.BESIDE_A_CUT_POINTER,
-    (CopiedPointers(("long",)), True, True): Proof.OF_WHOLE_NUMBERS,
+    (CopiedPointers(("long",)), True, False): Proof.OF_WHOLE_NUMBERS,
+    (CopiedPointers(("long",)), False, True): Proof.OF_WHOLE_NUMBERS,
+    (CopiedPointers(("long",)), True, True): Proof.BESIDE_A_CUT_POINTER,
     (CopiedPointers(("char",), in_bytes=True), False, True): Proof.OF_WHOLE_NUMBERS,
     (CopiedPointers(("char",), in_bytes=True), True, False): Proof.BESIDE_A_CUT_POINTER,
     (CopiedPointers(("int",), in_parts=True), True, False): Proof.BESIDE_A_CUT_POINTER,
@@ -66,8 +155,21 @@ def test_a_walk_behind_the_last_record_is_proved_by_the_checks_alone(tmp_path, n
 
 @pytest.mark.parametrize("name", CUT)
 def test_the_rest_of_a_link_written_beside_an_array_is_not_proved(tmp_path, name):
-    plain, unknown, checked, unproved = both_runs(tmp_path, program(f"{CUT[name]} __CPROVER_assert({WALK}, CLAIM);", DECLARATIONS), with_own_models=True)
+    plain, unknown, checked, unproved = both_runs(tmp_path, program(f"{CUT[name]} __CPROVER_assert({WALK}, CLAIM);", DECLARATIONS + WRITERS), with_own_models=True)
     assert plain == checked == set() and unknown and unproved
+
+
+def test_a_link_at_an_address_that_no_pointer_divides_is_not_proved(tmp_path):
+    text = f"{ONE_PACK} struct pack **at = &one.other; {SOME} at[1] = 0; __CPROVER_assert(packs(&one, \"b\") == 1, CLAIM);"
+    plain, unknown, checked, unproved = both_runs(tmp_path, program(text, DECLARATIONS + PACKED), with_own_models=True)
+    assert plain == checked == set() and unknown and unproved
+
+
+@pytest.mark.parametrize("name", [*LEAVES_ITS_PLACE, *KEEPS_ITS_PLACE])
+def test_an_address_that_can_leave_its_place_can_reach_a_part_of_a_pointer(tmp_path, name):
+    code, more = (LEAVES_ITS_PLACE[name], RECORDS) if name in LEAVES_ITS_PLACE else (KEEPS_ITS_PLACE[name], KEEPERS)
+    unit = read_unit(tmp_path, program(f"struct node one = {{1, \"a\", &last}}; {code}", DECLARATIONS + more + HELPERS.get(name, "")))
+    assert may_cut_a_pointer([unit.tree], unit.tells.array_flows) == (name in LEAVES_ITS_PLACE)
 
 
 @pytest.mark.parametrize("copied, is_refused, may_be_cut", PROOFS)
