@@ -49,18 +49,26 @@ def _stops_behind_the_object(place: str) -> str:
     )
 
 
+def _in_front_of(pointer: dict, name: str) -> Wrap:
+    return Wrap(source_offset(pointer), end_offset(pointer), f"(({{ {_stops_behind_the_object(name)}}}), (", "))")
+
+
 def _kept(node: dict, place: str, opening: str, closing: str = "") -> Wrap:
     return Wrap(source_offset(node), end_offset(node), opening, f"); {_stops_behind_the_object(place)}{STORED_AT}; }}){closing}")
 
 
-def _checked(pointer: dict, holder: dict) -> Wrap:
-    if holder["kind"] != SUBSCRIPT:
-        return _kept(pointer, STORED_AT, KEPT_POINTER)
-    [index] = (part for part in children(holder) if part is not pointer)
+def _name_of_a_variable(pointer: dict) -> str | None:
     plain = without_parentheses(pointer)
-    if plain.get("castKind") == LOAD and variable_of(children(plain)[0]) is not None:
-        return _kept(index, f"{without_parentheses(children(plain)[0])['referencedDecl']['name']} + {STORED_AT}", KEPT_NUMBER)
-    return _kept(holder, STORED_AT, KEPT_ELEMENT, ")")
+    is_a_variable = plain.get("castKind") == LOAD and variable_of(children(plain)[0]) is not None
+    return without_parentheses(children(plain)[0])["referencedDecl"]["name"] if is_a_variable else None
+
+
+def _checked(pointer: dict, holder: dict) -> Wrap:
+    name = _name_of_a_variable(pointer)
+    if holder["kind"] != SUBSCRIPT:
+        return _kept(pointer, STORED_AT, KEPT_POINTER) if name is None else _in_front_of(pointer, name)
+    [index] = (part for part in children(holder) if part is not pointer)
+    return _kept(holder, STORED_AT, KEPT_ELEMENT, ")") if name is None else _kept(index, f"{name} + {STORED_AT}", KEPT_NUMBER)
 
 
 def _moved_elements(code: Iterable[dict]) -> Iterator[str]:
