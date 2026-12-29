@@ -9,10 +9,12 @@ from check_agreement_support import checked_text
 from enum_operand_support import SOURCE
 from record_layout_support import HARNESS, layout_project
 
-from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc import operand_conversions, run_cbmc
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.array_check_functions import ENDS_IF
+from leanc.rules.byte_flows import numbers_show_other_bytes
+from leanc.rules.cut_pointers import may_cut_a_pointer
 from leanc.rules.inserted_checks import KNOWN_OBJECT, OTHER_ARGUMENT
 from leanc.rules.union_arrays import ADDED_MEMBER
 
@@ -139,3 +141,24 @@ def test_private_functions_of_one_name_walk_lists_whose_links_only_the_checks_pr
     result = _gate(tmp_path, FOUND.replace("CLAIM", claim), LEVELS, ITEM)
     assert result.outcome is outcome and ("pointers" in result.details["raw"]) == (outcome is Outcome.PASS), result.summary
     assert KNOWN_OBJECT not in {failure.description for failure in result.failures}
+
+
+ARRAY_OR_POINTER = {
+    "a member or nothing": "struct s { int x; char t[4]; }; int f(int c, struct s *p) { const char *u = c ? p->t : 0; struct s *q = c ? p : (void *)0; q->t[c] = 1; return u[0]; }",
+    "two kinds of pointers": "int g(const void *); int f(int c, short *p, const void *w) { long own[2] = {1, 2}; const void *v = c ? p : w; return g(c ? own : w) + (v == p); }",
+    "a member that a cursor keeps": "struct s { char t[4]; struct s *next; }; struct k { char *at; }; void f(int c, struct s *p) { struct k k = {c ? p->t : 0}; k.at[c] = 0; }",
+}
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("name", ARRAY_OR_POINTER)
+def test_the_written_type_of_an_array_beside_nothing_changes_no_answer_about_the_program(tmp_path, monkeypatch, name):
+    answers = []
+    for directory in ("written", "as it was"):
+        (tmp_path / directory).mkdir()
+        unit = checked_text(tmp_path / directory, f'# 1 "{SOURCE}"\n{ARRAY_OR_POINTER[name]}\n', ())
+        answers.append((unit.tells, may_cut_a_pointer([unit.tree], unit.tells.array_flows), numbers_show_other_bytes([unit.tree]), unit.checked))
+        monkeypatch.setattr(operand_conversions, "decayed_arrays", lambda root: ())
+    written, as_it_was = answers
+    assert written[:-1] == as_it_was[:-1] and written[-1] != as_it_was[-1]
+    assert written[1] == (name == "a member that a cursor keeps")
