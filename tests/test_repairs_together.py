@@ -310,6 +310,15 @@ SHAPES = {
         "int F(int n) { struct F_l *at = (n < 9 ? F_t : 0) + n % 3; at->as.half[1] ^= 0x80000000u; F_u.raw[n]++; at->as.bits.small = 5; return __builtin_isgreater(at->as.wide, 1.0) * 100 + "
         "__builtin_isfinite(at->as.wide) * 10 + (F_u.level != F_u.level) + (int)(at->as.half[1] >> 28); }"
     ),
+    "arguments_from_a_recursion": (
+        "static int F_v(int n, ...); static int F_m(struct message m, int n) { m.as.parts[n & 1]++; return n ? F_m(m, 0) : m.as.parts[0] + m.as.parts[1]; }\n"
+        "static int F_r(int n) { int row[3] = {1, 2, 3}, *q = row + (n & 1); signed char low = 127; return n < 1 ? 1 : F_v(2, F_r(n - 1), q - row, "
+        "messages[n & 1], n / 3.0f, F_r(0) + 1, (n < 9 ? row : 0) - q, low++); }\n"
+        "static int F_v(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int own = __builtin_va_arg(ap, int), s = own - (int)__builtin_va_arg(ap, long); "
+        "s += F_m(__builtin_va_arg(ap, struct message), 1); s += __builtin_va_arg(ap, double) * 12.0f; s = s * 2 + (own < __builtin_va_arg(ap, int)); "
+        "s += (int)__builtin_va_arg(ap, long); s += __builtin_va_arg(ap, int); __builtin_va_end(ap); return s & 1023; }\n"
+        "int F(int n) { return F_r(n); }"
+    ),
     "a_list_of_named_messages": (
         "struct F_i { struct names names; struct message what; struct F_i *next; }; static int F_all(const struct F_i *at, const char *name) { "
         "return at ? (strlen(at->names.last) > 1 ? at->what.as.parts[1] : (int)(at->names.last - at->names.first)) + F_all(at->next, name) + F_all(0, 0) : name ? name[0] : 0; }\n"
