@@ -112,6 +112,13 @@ def test_the_start_of_a_for_loop_is_copied_without_its_line_breaks_and_markers()
     assert "if (lean_c_front) { int i = 0,   k = ({ 1; }); " in text and len(text.split("\n")) == len(body.split("\n"))
 
 
+@pytest.mark.parametrize("head, written", [("for (;;)", "for (; 1;)"), ("for (i = 0;  ; i++)", "for (i = 0; 1  ; i++)"), ("for (; i < n;)", "for (; i < n;)")])
+def test_a_condition_that_is_left_out_is_written(head, written):
+    body = f"int f(int n, int i)\n{{\n {head} {{ if (i++ == n) break; }}\n return i; }}\n"
+    for of in (verify_text, vacuity_text):
+        assert f" {written}{CLAUSES} {{" in annotated(body, contract(3), of=of)
+
+
 def test_a_member_in_an_assigns_clause_must_have_an_address():
     body = "int f(struct s *s, int n, int i)\n{\n while (i < n) { i++; }\n return i; }\n"
     text = annotated(body, contract(3, assigns=["i", "s->flag", "s->a[i].b", "*s"]))

@@ -13,6 +13,7 @@ from leanc.rules.loop_fronts import (
     in_front_of_a_contracted_loop,
     is_run_by_another_loop,
     tests_for_bit_fields,
+    written_conditions,
 )
 from leanc.rules.loop_sites import (
     FunctionEntry,
@@ -130,6 +131,7 @@ class _Loops:
     behind: list[Insertion]
     contracts: list[Insertion]
     in_front: list[Insertion]
+    conditions: list[Insertion]
     tests: list[Insertion]
 
 
@@ -142,6 +144,7 @@ def _loop_insertions(unit: EditableUnit, loops: Sequence[MatchedLoop], run_by_lo
         behind=[Insertion(item.site.body_close + 1, BEHIND_A_LOOP) for item in loops],
         contracts=[contract_insertion(item, variables) for item, variables in zip(loops, set_inside)],
         in_front=[Insertion(item.site.start, front) for item, front in zip(loops, fronts)],
+        conditions=written_conditions(view, loops),
         tests=[Insertion(item.site.body_offset, tests_for_bit_fields(item)) for item in loops],
     )
 
@@ -152,7 +155,7 @@ def verify_text(
     loops = _in_unit(unit, matched)
     own = _loop_insertions(unit, loops, run_by_loops, are_compared=True)
     jumps = jump_insertions(unit.pp, loops)
-    return annotate(unit.pp, merged(own.behind, jumps, entries, own.tests, own.contracts, own.in_front))
+    return annotate(unit.pp, merged(own.behind, jumps, entries, own.tests, own.contracts, own.conditions, own.in_front))
 
 
 def vacuity_text(unit: EditableUnit, matched: Sequence[MatchedLoop], entries: Sequence[FunctionEntry]) -> str:
@@ -160,7 +163,7 @@ def vacuity_text(unit: EditableUnit, matched: Sequence[MatchedLoop], entries: Se
     own = _loop_insertions(unit, loops, (), are_compared=False)
     probes = [loop_probe_insertion(item) for item in loops]
     probes += [function_probe_insertion(entry) for entry in entries if entry.file == unit.rel]
-    return annotate(unit.pp, merged(own.behind, probes, own.contracts, own.in_front))
+    return annotate(unit.pp, merged(own.behind, probes, own.contracts, own.conditions, own.in_front))
 
 
 def loop_probe_labels(matched: Sequence[MatchedLoop]) -> list[str]:

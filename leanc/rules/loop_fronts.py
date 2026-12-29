@@ -5,13 +5,13 @@ from collections.abc import Collection, Sequence
 
 from leanc.lang.c_expr import AssignsTarget, Member, Name, ObjectUpto, ObjectWhole
 from leanc.rules.inserted_checks import INSERTED_PREFIX
-from leanc.rules.loop_sites import MatchedLoop
+from leanc.rules.loop_sites import Insertion, MatchedLoop
 from leanc.rules.preprocessor import Origin
 from leanc.rules.unit_view import UnitView
 
 __all__ = [
     "BEHIND_A_LOOP", "IN_FRONT_OF_A_LOOP", "clause_end", "in_front_of_a_contracted_loop", "is_run_by_another_loop", "places_of_do_loops",
-    "statement_end", "tests_for_bit_fields", "while_of_a_do_loop",
+    "statement_end", "tests_for_bit_fields", "while_of_a_do_loop", "written_conditions",
 ]
 
 FRONT, ANY, ALL = (f"{INSERTED_PREFIX}{name}" for name in ("front", "any", "all"))
@@ -24,7 +24,7 @@ OBJECT = "if ({pointer}) __CPROVER_havoc_object((void *)({pointer})); "
 HAS_AN_ADDRESS = "(void)sizeof(&({place})); "
 FOR, IF, DO, CLAUSE_END, BLOCK_OPEN = "for", "if", "do", ";", "{"
 WITH_A_HEADER = frozenset({FOR, IF, "while", "switch"})
-DIRECTIVE = "#"
+DIRECTIVE, ALWAYS = "#", " 1"
 _TOKEN_RE = re.compile(r"[\w$]+|\S")
 _LABEL_RE = re.compile(r"(?:case\b[^:;{}]*|[\w$]+)\s*:")
 _ELSE_RE = re.compile(r"\s*else(?![\w$])")
@@ -89,18 +89,26 @@ def _compared(entry: AssignsTarget) -> str:
     return PLACE.format(place=entry.render())
 
 
-def _start_of_a_for_loop(view: UnitView, item: MatchedLoop) -> str:
+def _start_of_a_for_loop(view: UnitView, item: MatchedLoop) -> tuple[int, int] | None:
     site = item.site
-    opening = view.call_open(site.start + len(site.keyword))
+    opening = view.call_open(site.start + len(site.keyword)) if site.keyword == FOR else None
     end = None if opening is None else clause_end(view, opening + 1, site.header_close)
-    if site.keyword != FOR or opening is None or end is None:
-        return ""
-    lines = view.source.text[opening + 1 : end + 1].splitlines()
-    return " ".join(line for line in lines if not line.lstrip().startswith(DIRECTIVE)) + " "
+    return None if opening is None or end is None else (opening + 1, end + 1)
+
+
+def _text_of_the_start(view: UnitView, item: MatchedLoop) -> str:
+    start = _start_of_a_for_loop(view, item)
+    lines = [] if start is None else view.source.text[slice(*start)].splitlines()
+    return " ".join([*(line for line in lines if not line.lstrip().startswith(DIRECTIVE)), ""])
+
+
+def written_conditions(view: UnitView, loops: Sequence[MatchedLoop]) -> list[Insertion]:
+    ends = [start[1] for item in loops if (start := _start_of_a_for_loop(view, item)) is not None]
+    return [Insertion(end, ALWAYS) for end in ends if _TOKEN_RE.search(view.code, end).group() == CLAUSE_END]
 
 
 def in_front_of_a_contracted_loop(view: UnitView, item: MatchedLoop) -> str:
-    start = _start_of_a_for_loop(view, item)
+    start = _text_of_the_start(view, item)
     declared = _DECLARED_BY_THE_START_RE.match(start)
     entries = "".join(_compared(entry) for entry in item.contract.assigns if declared is None or entry != Name(declared[1]))
     return f"{ON_A_PATH_OF_ITS_OWN}{start}{entries}{END_OF_THE_PATH}"

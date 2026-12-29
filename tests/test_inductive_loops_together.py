@@ -46,6 +46,33 @@ def test_the_texts_for_loops_stand_beside_a_copied_pointer_and_a_store_across_me
         assert found.outcome is Outcome.INCONCLUSIVE and codes(found) == [Reason.PROPERTY_UNPROVED], found.summary
 
 
+WITHOUT_A_CONDITION = f"""{FUNCTION}
+{{
+    int count = 0;
+    for (int i = 0;; i++) {{
+        if (i >= n) break;
+        int j = 0;
+        for (;;) {{
+            if (j >= i) break;
+            count += a[j] == x;
+            j++;
+        }}
+    }}
+    return count;
+}}
+"""
+
+
+@pytest.mark.parametrize("claim, is_right", [("0 <= c && c <= 16", True), ("0 <= c && c <= 5", False)])
+def test_loops_without_a_condition_are_proved(tmp_path, needs_cbmc, claim, is_right):
+    loops = [
+        ("for (int i = 0;;", ["0 <= i", "i <= n", "0 <= count", "count <= 4 * i"], ["i", "count"], "n - i"),
+        ("for (;;)", ["0 <= j", "j <= i", "0 <= count", "count <= 4 * i + j"], ["j", "count"], "i - j"),
+    ]
+    found = checked(tmp_path, WITHOUT_A_CONDITION, loops, claim)
+    assert found.outcome is (Outcome.PASS if is_right else Outcome.INCONCLUSIVE), found.summary
+
+
 HEAP = f"""#include <stdlib.h>
 struct cell {{ int value; char kept; }};
 {FUNCTION}
