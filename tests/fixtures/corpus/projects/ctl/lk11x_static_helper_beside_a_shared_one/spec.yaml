@@ -1,0 +1,34 @@
+leanc_spec: 1
+spec_id: lk11x-static-helper-beside-a-shared-one
+version: 1
+title: a static function with the name of a shared one
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: largest
+  signature: "int largest(const int *v, int n)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/a_clamp.c, src/b_larger.c, src/c_largest.c]
+  headers: [include/m.h, include/clamp.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 10
+gates: [compile, static_analysis, sanitizer, cbmc]

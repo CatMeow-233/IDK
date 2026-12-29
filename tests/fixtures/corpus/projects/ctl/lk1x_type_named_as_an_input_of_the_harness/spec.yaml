@@ -1,0 +1,34 @@
+leanc_spec: 1
+spec_id: lk1x-type-named-as-an-input-of-the-harness
+version: 1
+title: the harness sets an object whose name is a type of another file
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: pump
+  signature: "int pump(int minutes)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/blink.c, src/pump.c]
+  headers: [include/m.h, include/lamp.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 10
+gates: [compile, static_analysis, sanitizer, cbmc]

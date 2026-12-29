@@ -111,11 +111,15 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   （例如包含 `<immintrin.h>` 的單元），佈局問題記在 `details["record_layout_problem"]`；佈局有差異時，該反例是按 CBMC 的佈局算出的，與沒有本步驟時相同。
   受保護標頭檔中由 harness 與可編輯程式碼（或兩個可編輯檔）共同編譯的外部定義，在各單元符號表中的型別與值（連同它用到的檔案內區域名稱與型別）必須相同，
   且它用到的非 `const` 檔案內區域物件（或它指向的非 `const` 複合字面值）不得被其他程式碼使用；否則原本會通過的關卡為 `TOOL_ERROR`（診斷 `shared-definition-differs`，`details["shared_definition_problem"]`），反例同樣照常回報。
-  一個檔案的 `static` 名稱與另外兩個檔案共用的外部名稱相同時，CBMC 給這兩個檔案各自的物件，原本會通過的關卡為 `TOOL_ERROR`（診斷 `static-name-detaches-shared-one`，`details["detached_name_problem"]`）。
+  一個檔案私有的名稱（`static`、用到的 `typedef`、帶本體的 `extern inline`）與另外兩個檔案共用的外部名稱相同時，Lean C 讓該檔案在另一個檔案之後才連結，共用的物件便保持完整；
+  沒有這樣的順序時（私有名稱互相形成環，或名稱屬於歸納 harness），關卡在任何分析之前以 `TOOL_ERROR` 停止（`cbmc` 關卡附診斷 `private-name-splits-shared-one`；兩個檔案共用以 `leanc_` 開頭的名稱時為 `shared-name-of-lean-c`）：此時每個值都不可信，所以不回報反例。
+  各檔案對同一函式或物件的宣告型別不相容（包括以 `float` 呼叫參數為 `float` 的舊式定義，它收到的是 `double`；診斷 `incompatible-declarations`，`details["declaration_problem"]`），或物件在定義處為 `const` 而另一個檔案的宣告不是（診斷 `const-object-declared-without-const`，`details["constant_object_problem"]`）時，
+  原本會通過的關卡為 `TOOL_ERROR`；反例照常回報，型別不相容時一併說明。結構的對齊（超過 8 位元組）也要相同，以值傳遞時它決定引數的位置。未比較：`volatile`、`_Atomic`、`packed` 與物件本身的對齊。
+  歸納關卡以工具錯誤給出同樣的文字，不附這些診斷代號。呼叫方式屬性（`ms_abi` 等）只寫在部分宣告中時，兩個關卡都是 `UNKNOWN`（診斷 `symbol-name`）。
   關卡原本會通過時，最後還要核對專案文字（可編輯單元與 harness）中每個 `sizeof`、`_Alignof`、`__alignof__` 與 `offsetof` 的值：clang 與 CBMC 算出
   不同的常數（例如 `sizeof(va_list)` 為 24 與 8；`constant-agreement` 診斷）、clang 算不出常數（harness 中變長陣列的大小、或那裡下標為變數的 `offsetof`）或運算元範圍無法判讀時為
   `TOOL_ERROR`，工具逾時為 `TIMEOUT`；結果記在 `details["constants"]`，問題記在 `details["constant_problem"]`。
-  佈局、列舉、`compile.flags` 選項、共用定義、分離的 `static` 名稱、依賴可編輯檔的 harness 與大小常數中有數項同時使關卡不能通過時，摘要逐一列出，結果取第一項的（依此處的順序）。
+  佈局、列舉、`compile.flags` 選項、共用定義、宣告的型別、`const` 物件、依賴可編輯檔的 harness 與大小常數中有數項同時使關卡不能通過時，摘要逐一列出，結果取第一項的（依此處的順序）。
 * **已批准檔案不得依賴可編輯檔**：`cbmc`、`inductive`、`sanitizer` 與 Lean 測試向量於只含受保護檔的 `approved/` 目錄中再讀一次 harness 或再編譯一次驅動程式；
   前處理文字或目的檔不同、或其中任一個進入可編輯檔（或以經過 `/proc`、`/dev` 的路徑進入任何檔案；harness 經過 `/proc`、`/dev` 時，完整性關卡（`STATIC_ANALYSIS_WARNING` 或 `TOOL_ERROR`）或 `cbmc` 的文字比對（`UNKNOWN`）先得出結果）時，原本會通過的關卡為 `TOOL_ERROR`，逾時為 `TIMEOUT`。測試失敗、反例與 `UNKNOWN` 不受影響，但此問題仍以 `editable-dependence` 診斷列出，除非關卡在這項比對之前就已停止（例如契約檔被拒絕）；
   編輯可編輯檔無法消除它（連結問題 `driver-bindings` 亦同），所以各關卡把它與 harness 自身的讀法差異、會指定的條件、只由其假設選定物件的指標一併列在 `details.approved_file_problems`：第一次驗證已有這種問題時，`run` 與 `repair` 不呼叫 provider；到後續回合才出現時寫入該回合的 `note`，修復就此結束。

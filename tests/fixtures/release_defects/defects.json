@@ -107,7 +107,73 @@
     "shown_by": "value",
     "upstream": "pull 8167; regression/cbmc/Linking9",
     "fixed_upstream": true,
-    "answer": "leanc/backends/cbmc/shared_definitions.py"
+    "answer": "leanc/backends/cbmc/link_order.py"
+  },
+  {
+    "id": "split_by_a_type",
+    "units": [
+      "split_type.c",
+      "split_value.c",
+      "split_value_main.c"
+    ],
+    "options": [],
+    "wrong": "a typedef name in one file gives every other file an own copy of an object they share",
+    "shown_by": "value",
+    "upstream": "pull 8167 renames the earlier symbol (read, not run)",
+    "fixed_upstream": null,
+    "answer": "leanc/backends/cbmc/link_order.py"
+  },
+  {
+    "id": "prototype_of_another_type",
+    "units": [
+      "joined_flag.c",
+      "joined_flag_main.c"
+    ],
+    "options": [],
+    "wrong": "the result of a function that another file declares with another type is converted, the machine code reads it as it is",
+    "shown_by": "value",
+    "upstream": "linking.cpp warns and goes on",
+    "fixed_upstream": false,
+    "answer": "leanc/backends/cbmc/shared_types.py"
+  },
+  {
+    "id": "float_of_an_old_style_definition",
+    "units": [
+      "joined_area.c",
+      "joined_area_main.c"
+    ],
+    "options": [],
+    "wrong": "an old-style definition receives the float that a prototype in another file passes, the machine code reads a double",
+    "shown_by": "value",
+    "upstream": "linking.cpp compares the types as they are written (read, not run)",
+    "fixed_upstream": false,
+    "answer": "leanc/backends/cbmc/shared_types.py"
+  },
+  {
+    "id": "calling_convention_of_one_file",
+    "units": [
+      "joined_call.c",
+      "joined_call_main.c"
+    ],
+    "options": [],
+    "wrong": "a call without the attribute ms_abi of the definition passes the arguments, the machine code reads other registers",
+    "shown_by": "value",
+    "upstream": "the attribute is read and dropped",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/symbol_names.py"
+  },
+  {
+    "id": "const_object_of_another_file",
+    "units": [
+      "joined_limit.c",
+      "joined_limit_main.c"
+    ],
+    "options": [],
+    "wrong": "a write to an object that is const in its own file is performed",
+    "shown_by": "value",
+    "upstream": "linking.cpp compares the types without const",
+    "fixed_upstream": false,
+    "answer": "leanc/backends/cbmc/shared_types.py"
   },
   {
     "id": "string_literal_write",

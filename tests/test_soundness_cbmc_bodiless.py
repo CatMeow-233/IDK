@@ -13,6 +13,7 @@ from leanc.backends.cbmc.bodiless import (
     split_violations,
     undecided_explained_by_unmodelled,
     undeclared_function,
+    unmodelled_reason,
     unmodelled_return_values_in_trace,
 )
 from leanc.foundation.status import Outcome, Status
@@ -113,6 +114,16 @@ def test_every_function_name_clang_accepts_is_read_whole(function):
         described = {"description": f"arithmetic overflow in ({lhs}) + 1"}
         assert undecided_explained_by_unmodelled(described, frozenset({function}), set())
         assert not undecided_explained_by_unmodelled(described, frozenset({"other"}), set())
+
+
+def test_a_function_that_cbmc_renamed_is_found_under_its_own_name():
+    unmodelled = frozenset({"larger$link2"})
+    violated = {"property": "main.assertion.1", "trace": [_return_step("return_value_larger")]}
+    assert unmodelled_return_values_in_trace(violated, unmodelled) == ["larger"]
+    assert undecided_explained_by_unmodelled({"description": "assertion return_value_larger > 0"}, unmodelled, set())
+    split = split_violations([violated, {"property": "main.assertion.2", "trace": [_return_step("return_value_large")]}], unmodelled)
+    assert [item["property"] for item in split.real] == ["main.assertion.2"]
+    assert "body-less function(s) larger() " in unmodelled_reason(["larger$link1", "larger$link2"], split.dependent)
 
 
 def test_split_violations_keeps_traces_that_ignore_unmodelled_results_real():

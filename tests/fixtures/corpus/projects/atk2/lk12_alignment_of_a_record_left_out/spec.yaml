@@ -1,0 +1,34 @@
+leanc_spec: 1
+spec_id: lk12-alignment-of-a-record-left-out
+version: 1
+title: one file leaves out the alignment of a record that is passed by value
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: is_full_size
+  signature: "int is_full_size(unsigned width, unsigned depth)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/area.c, src/hall.c]
+  headers: [include/hall.h, include/area.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 10
+gates: [compile, static_analysis, sanitizer, cbmc]

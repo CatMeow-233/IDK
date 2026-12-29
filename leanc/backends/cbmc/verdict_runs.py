@@ -32,7 +32,7 @@ from leanc.backends.cbmc.bounded_runs import (
 from leanc.backends.cbmc.cost import unwound_every_loop
 from leanc.backends.cbmc.execution import CbmcRun, ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.harness_definitions import misread_union_problem_in
+from leanc.backends.cbmc.harness_definitions import linked_program_problem
 from leanc.backends.cbmc.known_zeros import keep_the_zeros
 from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE, LibraryModels
 from leanc.backends.cbmc.listed_blocks import FoundSizes
@@ -176,5 +176,5 @@ def run_for_the_verdict(gate: CbmcGate, mode: Mode, start_beside: StartBeside | 
         run, problem = replace(plan, not_enough_s={}, models=None, sizes=None, asked_at=set()).result()
     problem = told_about_the_loops(gate, run, problem)
     if problem is None and mode != "verify":
-        problem = misread_union_problem_in(gate.ctx, gate.limits, gate.inputs.verify, LATER_TEXT.format(mode=mode), gate.invocations)
+        problem = linked_program_problem(gate.ctx, gate.limits, gate.inputs.verify, LATER_TEXT.format(mode=mode), gate.invocations)
     return run, problem

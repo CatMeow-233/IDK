@@ -37,6 +37,7 @@ SYMBOL_EXPRESSION_ID = "symbol"
 IDENTIFIER_KEY = "identifier"
 SOURCE_LOCATION_KEY = "#source_location"
 CONSTANT_KEY = "#constant"
+INCOMPLETE_KEY = "incomplete"
 TRUE_ID = "1"
 ARRAY_TYPE_ID = "array"
 LINK_RENAME_RE = re.compile(r"^(?P<base>.+)\$link\d+$")
@@ -77,7 +78,11 @@ class Symbol:
 
     @property
     def defines(self) -> bool:
-        return self.has_value or (self.static_lifetime and not self.extern)
+        return self.has_value or (self.static_lifetime and not self.extern and self.type_id != CODE_TYPE_ID)
+
+    @property
+    def is_incomplete_type(self) -> bool:
+        return self.is_type and named_sub(self.type_node, INCOMPLETE_KEY) is not None
 
     @property
     def real_file(self) -> bool:

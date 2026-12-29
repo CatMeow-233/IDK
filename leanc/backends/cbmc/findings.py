@@ -7,9 +7,11 @@ from pathlib import Path
 from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUE_RULE_ID, ARBITRARY_VALUES, arbitrary_values, no_certain_answer
 from leanc.backends.cbmc.argv import approved_bounds
 from leanc.backends.cbmc.bodiless import (
+    HAS_A_PRIVATE_BODY,
     DependentViolation,
     ViolationSplit,
     call_list,
+    renamed_or_as_spelled,
     undeclared_reason,
     unmodelled_reason,
 )
@@ -39,13 +41,14 @@ from leanc.backends.counterexample.reports import (
     unwind_failure,
 )
 from leanc.backends.counterexample.trace import steps_of
-from leanc.foundation.models import Diagnostic, FailureReport, StageResult
+from leanc.foundation.models import Diagnostic, FailureReport, Location, StageResult
 from leanc.foundation.status import Outcome
 from leanc.rules.assembly import LEFT_OUT_BY_CBMC
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
 from leanc.rules.library_models import COPIED_BESIDE_AN_UNSEEN_TEXT, LOST_STORE
 from leanc.rules.object_lifetimes import goto_behind
 from leanc.rules.preprocessor import Origin
+from leanc.rules.symbol_names import extern_inline_bodies
 from leanc.rules.writable_literals import MAY_WRITE_TO_A_LITERAL
 
 MAX_SUMMARY_INPUTS = 6
@@ -64,6 +67,10 @@ COUNTED_ON = (
     "loop stopped, so such an inner loop can need a larger bound than its rounds, or a statement like `total += 0;` before it"
 )
 OPERAND_AGREEMENT = HeldProblemKind(detail_key="operand_problem", consequence=NO_OPERAND_AGREEMENT)
+DECLARED_TYPES = HeldProblemKind(
+    detail_key="declaration_problem",
+    consequence="CBMC joins declarations of different types without converting values as the build does, so this gate cannot pass",
+)
 HOW_TO_STAY_WITHIN_THE_LIMIT = {
     UNSURE_QUOTIENT: "let the harness assume `x == 0 || fabs(x) >= FLT_MIN` (DBL_MIN for a double), or divide float values as "
     "`(float)((double)x / (double)y)`, which gives the same result",
@@ -297,8 +304,8 @@ def counterexample_verdict(
         summary += f"; and {len(counterexamples) - MAX_LISTED_ITEMS} more"
     if unwind_text:
         summary += f". In addition, {unwind_text}"
-    operands = gate.details.get(OPERAND_AGREEMENT.detail_key)
-    also = [f"{operands}; {FIX_THE_OPERANDS_FIRST}"] if operands else []
+    misread = misreading_problems(gate.details)
+    also = [f"{'; '.join(misread)}; {FIX_THE_OPERANDS_FIRST}"] if misread else []
     also += [*model_gap_reasons(gate, findings.split), *unapplied_flags_reasons(gate.details)]
     summary += "".join(f". In addition, {reason}" for reason in also)
     if tally.undecided:
@@ -327,10 +334,19 @@ def undecided_verdict(gate: CbmcGate, tally: PropertyTally, verify_run: CbmcRun)
 def model_gap_reasons(gate: CbmcGate, split: ViolationSplit) -> list[str]:
     unmodelled = gate.unmodelled_functions()
     reasons = [unmodelled_reason(unmodelled, split.dependent)] if unmodelled else []
+    private = extern_inline_bodies(gate.inputs.trees) if unmodelled and gate.inputs.trees else {}
+    reasons += [
+        HAS_A_PRIVATE_BODY.format(function=name, place=Location(file=file, line=line).short())
+        for (file, line), name in private.items() if name in renamed_or_as_spelled(unmodelled)
+    ]
     if gate.undeclared_functions:
         reasons.append(undeclared_reason(gate.undeclared_functions))
     reasons.extend(gate.gap_reasons)
     return reasons + forced_include_reasons(gate.compile_options)
+
+
+def misreading_problems(details: dict) -> list[str]:
+    return [details[kind.detail_key] for kind in (OPERAND_AGREEMENT, DECLARED_TYPES) if details.get(kind.detail_key)]
 
 
 def unapplied_flags_reasons(details: dict) -> list[str]:

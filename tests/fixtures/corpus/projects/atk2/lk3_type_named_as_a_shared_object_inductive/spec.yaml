@@ -1,0 +1,38 @@
+leanc_spec: 1
+spec_id: lk3-type-named-as-a-shared-object-inductive
+version: 1
+title: two files share an object whose name is a type of a third one, inductive gate
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: hall_price
+  signature: "int hall_price(int rows, int columns, int times)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/blink.c, src/classes.c, src/hall.c]
+  headers: [include/m.h, include/hall.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 10
+inductive:
+  harness: harness/i.c
+  functions: [hall_price]
+  contracts: src/loops.json
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

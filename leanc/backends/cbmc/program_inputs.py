@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import posixpath
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import reduce
 from operator import or_
@@ -55,6 +55,7 @@ __all__ = [
     "checked_unit_path",
     "converted_unit_path",
     "cprover_declaration_problem",
+    "linked_in_order",
     "prepare_inputs",
     "preprocessed_harness",
     "record_program",
@@ -71,7 +72,7 @@ WITH_DEFINE = " with LEANC_VACUITY_CHECK"
 VERIFY_DIR = "verify"
 VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
-POINTERS_SUFFIX, STORES_SUFFIX, ARRAYS_SUFFIX = "_pointers", "_stores", "_arrays"
+POINTERS_SUFFIX, STORES_SUFFIX, ARRAYS_SUFFIX, NUMBERED_SUFFIX = "_pointers", "_stores", "_arrays", "_numbered"
 OPERANDS_DIR, ADDRESS_READS_DIR = "operands", "address_reads"
 WHOLE_PROGRAM_FILE = "whole_program.json"
 PARENT_DIR = ".."
@@ -461,6 +462,22 @@ def prepare_inputs(
         read=tuple((unit, replace(read, following=None)) for unit, read in zip(units, converted)),
         program=program,
     )
+
+
+def linked_in_order(ctx: BackendContext, inputs: ProgramInputs, order: Sequence[int]) -> ProgramInputs:
+    def numbered(position: int, target: str) -> str:
+        directory, name = posixpath.split(target)
+        return posixpath.join(directory, f"{order.index(position):0{len(str(len(order)))}d}_{name}")
+
+    read = tuple((replace(unit, target=numbered(at, unit.target)), as_read) for at, (unit, as_read) in enumerate(inputs.read))
+    verify, vacuity = (
+        tuple(
+            _write(_build_root(ctx) / f"{directory}{NUMBERED_SUFFIX}", unit.target, Path(path).read_bytes().decode("utf-8"))
+            for (unit, _), path in zip(read, paths)
+        )
+        for directory, paths in ((VERIFY_DIR, inputs.verify), (VACUITY_DIR, inputs.vacuity))
+    )
+    return replace(inputs, verify=verify, vacuity=vacuity, read=read)
 
 
 def _written_again(ctx: BackendContext, inputs: ProgramInputs, reads: Iterable[ReadUnit], suffix: str, library: str) -> ProgramInputs:

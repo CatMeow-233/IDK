@@ -1,0 +1,38 @@
+leanc_spec: 1
+spec_id: lk7-bool-prototype-inductive
+version: 1
+title: a prototype gives another result type than the definition, inductive gate
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: urgent
+  signature: "int urgent(unsigned flags, int hours)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/a.c, src/b.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 10
+inductive:
+  harness: harness/i.c
+  functions: [urgent]
+  contracts: src/loops.json
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]
