@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 from leanc.backends.cbmc.argv import APPROVED_BOUNDS, COVER_MODES, Mode, build_cbmc_argv
-from leanc.backends.cbmc.cost import where_it_stopped
+from leanc.backends.cbmc.cost import SOLVING, where_it_stopped
 from leanc.backends.cbmc.output import CbmcOutput, interpret_output
 from leanc.backends.cbmc.second_solver import how_it_ran, second_solver
 from leanc.backends.counterexample.locations import location_from_cbmc
@@ -44,6 +44,12 @@ MEMORY_REMEDY = (
     "(give the block room for the longest text, as in malloc(48)); and a goto back out of a loop, which multiplies the rounds of both "
     "(write one loop, or give one of the two its own bound in verification.unwindset)"
 )
+
+TIME_REMEDY = (
+    "the solver took the time: let the harness choose from smaller ranges, choose fewer values or claim less, then raise timeout_s. A product, a "
+    "quotient or a remainder of values that the harness leaves open costs most, `seconds / 3600` too"
+)
+RUNS_WITH_THEIR_OWN_REMEDY = frozenset({"pointers"})
 
 ExpectedSection = Literal["result", "goals"]
 
@@ -279,11 +285,13 @@ def tool_problem(run: CbmcRun, limits: Limits, ctx: BackendContext, *, expect: E
     if proc.error:
         return ToolProblem(Outcome.ERROR, f"{what} could not be started: {proc.error}")
     if proc.timed_out:
-        stopped = "; ".join(filter(None, (f"{what} was stopped {where_it_stopped(output)}", how_it_ran(ctx, proc))))
+        place = where_it_stopped(output)
+        in_the_solver = place.startswith(SOLVING) and run.mode not in RUNS_WITH_THEIR_OWN_REMEDY
+        stopped = "; ".join(filter(None, (f"{what} was stopped {place}", how_it_ran(ctx, proc))))
         return ToolProblem(
             Outcome.TIMEOUT,
             f"{what} timed out after {proc.time_limit} (verification.timeout_s={verification.timeout_s:g}, "
-            f"timeout scale {ctx.options.timeout_scale:g}); no verdict",
+            f"timeout scale {ctx.options.timeout_scale:g}); no verdict" + (f"; {TIME_REMEDY}" if in_the_solver else ""),
             [Diagnostic(tool=TOOL, rule_id=STOPPED_RUN_RULE, message=stopped)],
         )
     if proc.output_truncated:
