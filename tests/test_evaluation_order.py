@@ -183,6 +183,11 @@ ORDER_MATTERS = {
     "the address of errno from its function": "int f(int *p) { p = __errno_location(); return *p + (malloc(1) == 0); }",
     "the function behind errno passed on": "static int *kept; static int *keep(int *(*where)(void)) { kept = where(); return kept; } int f(void) { int *e = kept; (void)*keep(__errno_location); return *e + (malloc(1) == 0); }",
     "errno beside unknown code": "int f(void) { return errno + outside(1); }",
+    "a text that is printed beside a change of it": "int puts(const char *); int f(char *d) { return puts(d) + (*d = 0); }",
+    "a text that is printed by its format beside a change of it": "int printf(const char *, ...); int f(char *d) { return printf(\"%s\", d) + (*d = 0); }",
+    "errno beside a printed line": "int puts(const char *); int f(void) { return errno + puts(\"line\"); }",
+    "a function of the program that is called puts": "int puts(const char *s) { return (int)count++; } int f(void) { return (int)count + puts(\"line\"); }",
+    "a block that is freed beside a read of it": "static int release(int *p) { free(p); return 0; } int f(int *p) { return *p + release(p); }",
 }
 ONLY_CBMC_READS_THE_WHOLE_PROGRAM = {
     "allocations": "int f(struct sink *s, char **row) { row[s->len] = malloc(4); s->next->next = calloc(1, sizeof *s); return (malloc(1) == 0) + (malloc(2) == 0); }",
@@ -192,6 +197,10 @@ ONLY_CBMC_READS_THE_WHOLE_PROGRAM = {
     "functions behind a pointer that only read": "static unsigned area(const struct sink *s) { return s->len * 2; } struct shape { unsigned (*size)(const struct sink *); }; "
     "static const struct shape shape = {area}; unsigned f(struct sink *s) { return s->in.cap + shape.size(s); }",
     "a struct literal stored behind a counter": "void f(struct inner *v, struct sink *s) { v[s->len++] = (struct inner){1, 2}; }",
+    "lines that a called function prints": "int printf(const char *, ...); int puts(const char *); int putchar(int); struct _IO_FILE; extern struct _IO_FILE *stderr; int fputs(const char *, struct _IO_FILE *); "
+    "static int told(const char *d) { puts(\"line\"); putchar(10); fputs(d, stderr); return printf(\"%s %d\", d, d[0]); } int f(const char *d) { return told(d) + d[0] + (int)first.len; }",
+    "a block that lives in the called function": "static unsigned sum_of(const unsigned *v) { unsigned *copy = malloc(8), sum = 0; if (copy) { copy[0] = v[0]; copy[1] = v[1]; sum = copy[0] + copy[1]; free(copy); } return sum; } "
+    "int f(const unsigned *v) { return sum_of(v) == v[0] + v[1]; }",
     "a function that fills a new block": "static struct sink *made(const char *d) { struct sink *p = NULL; p = malloc(8); if (p) { p->len = 1; memcpy(p, d, 4); } return p; } "
     "void f(struct sink **all, struct sink *s) { all[s->len] = made(s->data); }",
 }

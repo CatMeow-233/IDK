@@ -275,12 +275,13 @@ class _EvaluationOrder:
         if callee in self.program.library or callee.startswith(HARNESS_INPUT_PREFIX):
             return self.program.library.get(callee, Effects())
         pointers = [at for at, argument in enumerate(arguments) if POINTER_TYPE_RE.search(type_text(argument))]
-        written = WRITTEN_ARGUMENT.get(callee)
-        if written not in pointers and not (pointers and callee in READ_ONLY_LIBRARY_FUNCTIONS):
+        written = WRITTEN_ARGUMENT.get(callee, self.program.releases.get(callee))
+        only_reads = callee in self.program.printers or (pointers and callee in READ_ONLY_LIBRARY_FUNCTIONS)
+        if written not in pointers and not only_reads:
             return self.program.unknown_code
         behind = {at: Location(PlaceKind.ARGUMENT, str(at)) for at in pointers if not is_a_null_pointer(arguments[at])}
         changed = frozenset({behind[written]} if written in behind else ())
-        return Effects(frozenset(behind.values()), changed | (self.program.changed_errno if callee in MAY_CHANGE_ERRNO else frozenset()))
+        return Effects(frozenset(behind.values()), changed | (self.program.changed_errno if callee in MAY_CHANGE_ERRNO | self.program.printers else frozenset()))
 
     def report(self, node: dict, clash: str) -> None:
         self.found[node[PLACE_KEY]] = clash
