@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from leanc.backends.cbmc.argv import SLICE_FORMULA
 from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK
 from leanc.backends.cbmc.listed_blocks import OTHER_SIZE_CHECK
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
@@ -19,6 +20,7 @@ from leanc.toolchain.cprover import CproverTool
 __all__ = ["LOOK_DETAIL", "LOOK_LABEL", "REFUTED", "BoundedLook", "look_without_contracts", "shown_refutations"]
 
 LOOK_LABEL = "cbmc without the loop contracts"
+WITH_EVERY_INPUT = f"{LOOK_LABEL}, with every input"
 LOOK_S = 10.0
 LOOK_DETAIL, STOPPED = "without_contracts", f"stopped after {LOOK_S:g} s of CPU time"
 EXIT_VIOLATED = 10
@@ -46,7 +48,14 @@ class BoundedLook:
 
 
 def look_without_contracts(steps: ToolSteps, linked: Path, unwind: int) -> BoundedLook:
-    proc = steps.run(CproverTool.CBMC.value, LOOK_LABEL, _argv(steps, linked, unwind), dump_limits=_limits(steps)).proc
+    argv = _argv(steps, linked, unwind)
+    look = _look(steps, LOOK_LABEL, [*argv, SLICE_FORMULA])
+    whole = _look(steps, WITH_EVERY_INPUT, argv) if look.refuted else look
+    return whole if whole.refuted else look
+
+
+def _look(steps: ToolSteps, label: str, argv: list[str]) -> BoundedLook:
+    proc = steps.run(CproverTool.CBMC.value, label, argv, dump_limits=_limits(steps)).proc
     if proc.exit_code != EXIT_VIOLATED:
         return BoundedLook((), STOPPED if proc.timed_out else f"exit code {proc.exit_code}")
     results = interpret_output(proc.stdout).results or []

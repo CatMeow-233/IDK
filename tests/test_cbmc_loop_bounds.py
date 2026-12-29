@@ -29,6 +29,7 @@ from leanc.backends.cbmc.loop_bounds import BoundsSearch, MetLoop, MetLoops, Sea
 from leanc.backends.cbmc.loop_remedies import NO_ENTRY
 from leanc.backends.cbmc.output import CbmcOutput
 from leanc.backends.inductive import run_inductive
+from leanc.backends.inductive.bounded_look import LOOK_LABEL
 from leanc.foundation.models import StageResult, ToolInvocation
 from leanc.foundation.run_ahead import RunAhead
 from leanc.foundation.runner import Limits, ProcResult
@@ -334,8 +335,9 @@ def test_the_inductive_gate_keeps_its_bounds_and_its_whole_formula(tmp_path, mon
     search_at_once(monkeypatch)
     data = tally_spec_data(("tally_below",), timeout_s=60)
     result = run_inductive(cbmc_checked(tally_context(tmp_path, data=data, harness="return_only.c", contracts=json.dumps({"loops": [BELOW_LOOP]}))))
-    runs = [item.argv for item in result.invocations if "--unwind" in item.argv]
-    assert result.outcome is Outcome.PASS and len(runs) >= 2, result.summary
+    look = result.details["argv"][LOOK_LABEL]
+    runs = [item.argv for item in result.invocations if "--unwind" in item.argv and item.argv != look]
+    assert result.outcome is Outcome.PASS and len(runs) >= 2 and SLICE_FORMULA in look, result.summary
     assert not any({"--unwindset", "--no-assertions", SLICE_FORMULA} & set(argv) for argv in runs) and LOOP_BOUNDS_DETAIL not in result.details
 
 

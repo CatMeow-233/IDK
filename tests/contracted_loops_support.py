@@ -10,6 +10,7 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.program_inputs import ProgramInputs, prepare_inputs
 from leanc.backends.inductive import run_inductive
 from leanc.foundation.models import StageResult
+from leanc.toolchain.context import BackendContext
 
 FUNCTION = "int tally_below(const int *a, int n, int x)"
 CLAIM = "CLAIM"
@@ -36,10 +37,10 @@ def entry(source: str, loop: Loop, file: str = TALLY_SOURCE) -> dict[str, Any]:
     return {"file": file, "line": line, "invariant": invariant, "assigns": assigns, "decreases": decreases}
 
 
-def checked(
+def prepared(
     tmp_path: Path, source: str, loops: list[Loop], claim: str, *, harness: str = HARNESS, header: str = "", second: tuple[str, list[Loop]] | None = None,
     unwind: int = 6, more: dict[str, str] | None = None,
-) -> StageResult:
+) -> BackendContext:
     data = tally_spec_data(("tally_below",), unwind=unwind)
     text = f'#include "tally.h"\n{source}'
     entries = [entry(text, loop) for loop in loops]
@@ -54,7 +55,11 @@ def checked(
     ctx = tally_context(tmp_path, data=data, contracts=json.dumps({"loops": entries}), extra=files)
     inputs = prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
     assert isinstance(inputs, ProgramInputs), inputs
-    return run_inductive(ctx)
+    return ctx
+
+
+def checked(tmp_path: Path, source: str, loops: list[Loop], claim: str, **options: Any) -> StageResult:
+    return run_inductive(prepared(tmp_path, source, loops, claim, **options))
 
 
 def function(body: str) -> str:
