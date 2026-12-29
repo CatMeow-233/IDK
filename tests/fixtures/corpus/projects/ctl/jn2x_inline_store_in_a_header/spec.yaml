@@ -1,0 +1,34 @@
+leanc_spec: 1
+spec_id: jn2x-inline-store-in-a-header
+version: 1
+title: "an inline function of a header stores into a record, and only one of its files walks over rows of such records"
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: fill_rows
+  signature: "int fill_rows(struct entry *rows, int n, int v)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/one.c, src/rows.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+gates: [compile, static_analysis, sanitizer, cbmc]
