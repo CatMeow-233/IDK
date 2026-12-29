@@ -28,7 +28,7 @@ READS_NO_MORE_THAN_THE_ADDRESS = frozenset({"==", "!=", "<", ">", "<=", ">=", "-
 CASTS_TO_A_NUMBER = frozenset({"PointerToBoolean", "PointerToIntegral", "ToVoid"})
 STATEMENT_END, RETURN = "Stmt", "ReturnStmt"
 COPIERS = frozenset({"memcpy", "memmove"})
-WRITERS = COPIERS | {"memset"}
+WRITERS = COPIERS | {"memset", "bzero"}
 RETURNS_ITS_ARGUMENT = WRITERS | {MOVING_ALLOCATOR}
 COMPARISON, BYTE = "memcmp", "unsigned char"
 SEEN_AS = "a pointer that the program also reads or makes as `{name}`"

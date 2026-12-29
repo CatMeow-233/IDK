@@ -1,0 +1,34 @@
+leanc_spec: 1
+spec_id: jn2-place-or-the-spare-one
+version: 1
+title: "a parameter that is replaced only when it is NULL; the call stands beside a read of the place that it writes"
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: settle
+  signature: "int settle(unsigned seed)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/settle.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 10
+gates: [compile, static_analysis, sanitizer, cbmc]

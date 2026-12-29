@@ -159,7 +159,7 @@ def test_an_arbitrary_value_gives_no_success_and_no_counterexample(tmp_path, cla
     assert result.failures == [] and result.details[ARBITRARY_VALUES]
     uncertain = [item for item in result.diagnostics if item.rule_id == ARBITRARY_VALUE_RULE_ID]
     assert uncertain and all(item.location.file in (HARNESS_FILE, SOURCE_FILE) for item in uncertain)
-    assert "[main.assertion.1]" in result.summary
+    assert f"assertion alive == {claimed} [main.assertion." in result.summary
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

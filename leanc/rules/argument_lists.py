@@ -7,7 +7,8 @@ from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, CALL, LOAD, PARAMETER_DECL, REFERENCE, UNARY_OPERATOR, VARIABLE_ARGUMENT, called_function, inner, is_automatic, is_scalar, nodes,
+    ADDRESS_OF, ARRAY_DECAY, CALL, LOAD, PARAMETER_DECL, REFERENCE, UNARY_OPERATOR, VARIABLE_ARGUMENT, called_function, functions_of_several_units, inner,
+    is_automatic, is_scalar, nodes,
 )
 from leanc.rules.clang_tree import MisreadCode, Wrap, end_offset, shown_code, source_offset, spelled_type, without_casts
 from leanc.rules.constant_values import EvaluatedCode
@@ -16,7 +17,7 @@ from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, instead_
 from leanc.rules.memory_places import ASSIGNMENT, FUNCTIONS_OF_THEIR_ARGUMENTS
 from leanc.rules.object_lifetimes import LABEL
 
-__all__ = ["LIST_NAMED_WITH_EFFECTS", "LIST_USED_AGAIN", "STARTS_ELSEWHERE", "USED_AS_A_POINTER", "argument_lists"]
+__all__ = ["LIST_NAMED_WITH_EFFECTS", "LIST_USED_AGAIN", "STARTS_BEHIND_NO_NAME", "STARTS_ELSEWHERE", "USED_AS_A_POINTER", "argument_lists"]
 
 LIST = "struct __va_list_tag *"
 TO_VOID = "ToVoid"
@@ -27,6 +28,10 @@ LIST_NAMED_WITH_EFFECTS = "`{code}` changes something while it names the va_list
 STARTS_ELSEWHERE = (
     "`{code}` names another object than the last parameter `{name}`, of which the function also has a variable of the same name: CBMC starts behind "
     "the object that is named, the build behind the last parameter; give the variable another name"
+)
+STARTS_BEHIND_NO_NAME = (
+    "`{code}` names an earlier parameter, and the last one has no name: CBMC starts behind the object that is named, the build behind the last "
+    "parameter; give the last parameter a name"
 )
 USED_AS_A_POINTER = (
     "`{code}` uses a va_list otherwise than in va_start, va_arg, va_copy, va_end or as the argument for a va_list: CBMC keeps a list as a plain "
@@ -105,6 +110,8 @@ def _start(functions: dict[str, dict], call: dict, text: str) -> Iterator[Wrap]:
     *_, last = _parameters(function)
     if _named_object(named) == last["id"]:
         return
+    if "name" not in last:
+        raise MisreadCode(STARTS_BEHIND_NO_NAME.format(code=shown_code(text, call)), source_offset(call))
     if any(node["kind"] == VAR_DECL and node.get("name") == last["name"] for node in nodes(function)):
         raise MisreadCode(STARTS_ELSEWHERE.format(code=shown_code(text, call), name=last["name"]), source_offset(call))
     yield instead_of(source_offset(named), end_offset(named), last["name"])
@@ -143,7 +150,14 @@ def argument_lists(code: EvaluatedCode) -> tuple[Wrap, ...]:
         raise MisreadCode(USED_AS_A_POINTER.format(code=shown_code(code.text, node)), source_offset(node))
     functions = {node["name"]: node for node in inner(code.root) if node["kind"] == FUNCTION_DECL and _body(node)}
     own = {node["id"] for function in functions.values() for node in nodes(function) if node["kind"] == VAR_DECL and is_automatic(node)}
-    checked = (use for use in uses if not use.starts_anew and not (use.handed_to and _copies_it_first(functions, use.handed_to, own)))
+    in_several_units = functions_of_several_units(code.root)
+    shared, seen_everywhere = {id(node) for function in in_several_units for node in nodes(function)}, {function["name"] for function in in_several_units}
+
+    def is_left_alone(use: _Use) -> bool:
+        is_one_text = use.handed_to is not None and (id(use.whole) not in shared or use.handed_to[0] in seen_everywhere)
+        return is_one_text and _copies_it_first(functions, use.handed_to, own)
+
+    checked = (use for use in uses if not (use.starts_anew or is_left_alone(use)))
     return (
         *(named for call in starts for named in _start(functions, call, code.text)),
         *(wrap for use in checked for wrap in _checked(use, code.text)),

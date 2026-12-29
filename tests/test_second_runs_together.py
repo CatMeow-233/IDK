@@ -99,6 +99,31 @@ unsigned w_tally(const unsigned char *table, size_t count)
     return (unsigned)to[1] + (count > 4 ? table[0] : 0);
 }
 """
+CLEARED = """#include <string.h>
+#include "w.h"
+struct cell { char text[4]; struct cell *next; };
+struct cursor { char *at; };
+union kept { struct cell *cell; unsigned long number; };
+static unsigned cells(const struct cell *cell)
+{
+    unsigned found = 0;
+    for (; cell; cell = cell->next)
+        found += cell->text[0] == 0;
+    return found;
+}
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    static struct cell last;
+    struct cell first = {"a", &last};
+    struct cursor cursor = {first.text};
+    union kept kept = {&last};
+    memset(first.text, 0, count);
+    if (table[0] == 7)
+        for (size_t i = 4; i < 8; i++)
+            cursor.at[i] = 0;
+    return kept.number != 0 && cells(&first) == EXPECTED ? 1 : 9999;
+}
+"""
 CUT_OFF = "the list was cut off"
 CLAIM, CALLED = "total <= 4u * 255u", 'LEANC_REACH("called");'
 RIGHT, LOST = "total == table[0] + (count & 1 ? 6u : 4u)", "total <= 6"
@@ -214,3 +239,11 @@ def test_a_list_that_is_cut_off_says_so_and_hides_no_counterexample(tmp_path, mo
     problem = result.details["store_problem"]
     assert result.outcome is outcome, result.summary
     assert problem.startswith("CBMC may lose bytes") and CUT_OFF in problem and "src/w.c:16" in problem
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("expected, outcome", [("(count > 0) + 1u", Outcome.INCONCLUSIVE), ("(count > 0)", Outcome.FAIL)])
+def test_a_run_with_the_lenient_proof_counts_only_if_it_finds_a_violation(tmp_path, expected, outcome):
+    result = run_cbmc(layout_project(tmp_path, source=CLEARED.replace("EXPECTED", expected)))
+    assert result.outcome is outcome and result.details["raw"]["pointers"], result.summary
+    assert bool(result.details["unknown_pointers"]) == (outcome is Outcome.INCONCLUSIVE)

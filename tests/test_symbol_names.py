@@ -94,6 +94,9 @@ CALLED_IN_TWO_WAYS = {
     ),
     "a pointer that a function returns": (f"{MS_CALL}call *first(void);", "int (*first(void))(int);", "first"),
     "an object": (f"int (*first[2])(int) {MS};", "extern int (*first[2])(int);", "first"),
+    "a size that the build passes unseen": (
+        "int first(char *const at __attribute__((pass_object_size(0))), int n) { return (at != 0) + n; }", "int first(char *const at, int n);", "first",
+    ),
     "a member": (f"struct ops {{ int (*run)(int) {MS}; }};", "struct ops { int (*run)(int); };", "ops.run"),
     "a member of a record with a type name": (f"{MS_CALL}typedef struct {{ call *run; }} ops;", "typedef struct { int (*run)(int); } ops;", "ops.run"),
     "the same name with another meaning": (f"{MS_CALL}extern call *first;", "typedef int call(int);\nextern call *first;", "first"),
@@ -103,6 +106,7 @@ CALLED_IN_ONE_WAY = {
     "the same attribute in a type": (f"{MS_CALL}typedef call *user;\nextern user first;", f"extern int (*first)(int) {MS};"),
     "the convention of the target": ("int __attribute__((sysv_abi)) first(int);", "int first(int);"),
     "a convention of another target": ("int (*first)(int) __attribute__((stdcall));", "extern int (*first)(int);"),
+    "a size that every caller passes": ("int first(char *const at __attribute__((pass_object_size(0))));",) * 2,
     "a function that does not return": ("void first(int) __attribute__((noreturn));", "void first(int);"),
     "a static function": (f"static int {MS} first(int a) {{ return a; }}", "int first(int);"),
     "a record without its members": (f"struct ops {{ int (*run)(int) {MS}; }};\nint first(struct ops *);", "struct ops;\nint first(struct ops *);"),

@@ -74,9 +74,9 @@ verification.checks classes have only the bounded CBMC result. Known gaps: an ac
 overflows a member array into a neighbouring field or the padding of the same object
 is not reported where the program reads or writes an element through a pointer that it
 keeps in memory, casts to a struct pointer or passes through a function pointer, nor at the
-end of the last array of a struct reached through a pointer (an index of the array, accesses
-through a local pointer, a parameter or the result of a function, and library calls are
-checked); library models such as strlen make the gate fail closed. It is never reported as PROVED.
+end of the last array of a struct reached through a pointer if its length is [], [0] or [1]
+(an index of the array, accesses through a local pointer, a parameter or the result of a
+function, and library calls are checked); library models such as strlen make the gate fail closed. It is never reported as PROVED.
 
 `leanc generate` exits 0 when generation succeeded (the code is NOT verified yet);
 `leanc report` exits with the run's status, or 20 if a successful run's files changed since.

@@ -12,6 +12,7 @@ from record_layout_support import HARNESS, layout_project
 from leanc.backends.cbmc import operand_conversions, run_cbmc
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
+from leanc.rules.argument_lists import LIST_USED_AGAIN
 from leanc.rules.array_check_functions import ENDS_IF
 from leanc.rules.byte_flows import numbers_show_other_bytes
 from leanc.rules.cut_pointers import may_cut_a_pointer
@@ -97,18 +98,35 @@ def _gate(directory: Path, source: str, more: str, header: str) -> StageResult:
 @pytest.mark.usefixtures("needs_clang")
 def test_a_shared_function_gets_the_same_checks_in_every_file(tmp_path):
     texts = (f"{ENTRY}{ONE_ENTRY}", f"typedef unsigned long size_t; struct entry; unsigned one(struct entry *, int);\n{ENTRY}{ROWS}")
-    units = []
-    for number, text in enumerate(texts):
-        (tmp_path / str(number)).mkdir()
-        units.append(checked_text(tmp_path / str(number), f'# 1 "{SOURCE}"\n{text}', ()))
+    units = [checked_text(_directory(tmp_path, number), f'# 1 "{SOURCE}"\n{text}', ()) for number, text in enumerate(texts)]
     program = reduce(or_, (unit.tells for unit in units))
     alone, together = ([_shared_function(text) for text in made] for made in ([unit.text for unit in units], [unit.text_beside(program) for unit in units]))
     assert ENDS_IF not in alone[0] and ENDS_IF in alone[1]
     assert together == [alone[1], alone[1]]
 
 
-def _shared_function(text: str) -> str:
-    return next(line for line in text.split("\n") if "void set_entry(" in line)
+def _shared_function(text: str, name: str = "void set_entry(") -> str:
+    return next(line for line in text.split("\n") if name in line)
+
+
+WRAPPER = (
+    "typedef __builtin_va_list va_list; int summed(int n, va_list ap);\n{}"
+    "inline int sum_all(int n, ...) {{ va_list ap; __builtin_va_start(ap, n); int r = {}(n, ap); __builtin_va_end(ap); return r; }}\n"
+)
+COPYING = "int {}(int n, va_list ap) {{ va_list own; __builtin_va_copy(own, ap); int r = __builtin_va_arg(own, int); __builtin_va_end(own); return r + n; }}\n"
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("header, is_marked", [(WRAPPER.format("", "summed"), True), (WRAPPER.format(f"static {COPYING.format('copied')}", "copied"), False)], ids=["external", "static"])
+def test_a_shared_function_hands_a_list_over_in_one_way_in_every_file(tmp_path, header, is_marked):
+    texts = (f"{header}{COPYING.format('summed')}", f"{header}int f(int a) {{ return sum_all(1, a); }}\n")
+    wrappers = [_shared_function(checked_text(_directory(tmp_path, number), f'# 1 "{SOURCE}"\n{text}', ()).text, "int sum_all(") for number, text in enumerate(texts)]
+    assert wrappers[0] == wrappers[1] and (LIST_USED_AGAIN in wrappers[0]) == is_marked
+
+
+def _directory(tmp_path: Path, number: int) -> Path:
+    (tmp_path / str(number)).mkdir()
+    return tmp_path / str(number)
 
 
 @pytest.mark.usefixtures("needs_toolchain")
@@ -131,7 +149,7 @@ def test_the_arguments_of_a_unit_beside_a_refused_one_have_no_marks(tmp_path):
 @pytest.mark.parametrize("claim, outcome", [("0", Outcome.ERROR), ("5000", Outcome.FAIL)])
 def test_a_refused_unit_reads_and_passes_arguments_as_the_others_do(tmp_path, claim, outcome):
     result = _gate(tmp_path, MEAN.replace("CLAIM", claim), SUM, "double sum_of(int n, ...);\n")
-    assert result.outcome is outcome and "union word" in result.summary, result.summary
+    assert result.outcome is outcome and "CBMC cannot convert `(union word)n`" in result.summary, result.summary
     assert OTHER_ARGUMENT not in {failure.description for failure in result.failures}
 
 

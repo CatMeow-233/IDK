@@ -17,7 +17,7 @@ from leanc.rules.pointer_sources import NULL_POINTER, CastOfAPlace, PointerVaria
 from leanc.rules.stored_pointers import comes_from_memory, holder_of
 
 __all__ = [
-    "ADDED_TO", "ARRAY", "BYTES_OF_A_STRUCT", "CHECKED_CALL", "CHECKED_PLACE", "COPIED", "FROM_ELSEWHERE", "IN_FRONT_OF_MORE", "LAID_OVER",
+    "ADDED_TO", "ARRAY", "BESIDE_A_LITERAL", "BYTES_OF_A_STRUCT", "CHECKED_CALL", "CHECKED_PLACE", "COPIED", "FROM_ELSEWHERE", "IN_FRONT_OF_MORE", "LAID_OVER",
     "NOT_A_STRUCT", "OF_ANY_KIND", "RESULT", "WITHOUT_A_CHECK",
     "Origins", "concerns", "copies_a_text_unseen", "every_slot", "flow", "followed_slots", "from_memory", "has_an_open_array_in_front_of_more",
     "holders_of", "is_an_open_array", "is_from_memory", "lengths_of_arrays", "longest_array", "number_of", "of_the_length", "open_array_of", "slot", "through_a_pointer", "uses_an_element_unseen",
@@ -27,9 +27,10 @@ ARRAY, CHECKED_PLACE, CHECKED_CALL, RESULT = "an array", "a checked place", "a c
 BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS = "a struct or a row as bytes", "a text that strcat() or strncat() reads", "the lengths of the arrays"
 FROM_ELSEWHERE, LAID_OVER = "a pointer from elsewhere", "an array of a struct laid over another array"
 COPIED, WITHOUT_A_CHECK = "a text that strcpy(), strncpy(), strcat() or strncat() copies", "a text of an assumption"
-OPEN_ARRAY, IN_FRONT_OF_MORE = "the open array of ", "a struct in front of other data"
+OPEN_ARRAY, IN_FRONT_OF_MORE, BESIDE_A_LITERAL = "the open array of ", "a struct in front of other data", "a place beside a compound literal"
 NO_SLOTS = {
     ARRAY, CHECKED_PLACE, CHECKED_CALL, BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS, FROM_ELSEWHERE, LAID_OVER, IN_FRONT_OF_MORE, COPIED, WITHOUT_A_CHECK,
+    BESIDE_A_LITERAL,
 }
 TO, AS_A_HOLDER, DIGITS_OF_A_NUMBER, BEGIN_OF_THE_LENGTHS = " -> ", " as a holder", 16, "["
 ANYTHING, OF_ANY_KIND, NOT_A_STRUCT, IN_FRONT_OF_IT = "void", "0", "1", " + 1"
@@ -120,10 +121,10 @@ def followed_slots(flows: Collection[str]) -> frozenset[str]:
     return frozenset(found | ({of_the_length(longest)} if lost and longest else set()))
 
 
-def _reaches_an_array_unseen(flows: Collection[str], user: str) -> bool:
+def _reaches_an_array_unseen(flows: Collection[str], user: str, *more: str) -> bool:
     steps = _steps(flows)
     steps += _within_memory(steps, user)
-    unseen = {BYTES_OF_A_STRUCT, LAID_OVER, WITHOUT_A_CHECK, *(place for origin, place in steps if origin == IN_FRONT_OF_MORE)}
+    unseen = {*more, BYTES_OF_A_STRUCT, LAID_OVER, WITHOUT_A_CHECK, *(place for origin, place in steps if origin == IN_FRONT_OF_MORE)}
     unseen.update(filter(is_a_place_in_memory, _reached(steps, ARRAY)))
     return not unseen.isdisjoint(_reached(_backwards(steps), user))
 
@@ -133,7 +134,7 @@ def copies_a_text_unseen(flows: Collection[str]) -> bool:
 
 
 def uses_an_element_unseen(flows: Collection[str]) -> bool:
-    return _reaches_an_array_unseen(flows, CHECKED_PLACE)
+    return _reaches_an_array_unseen(flows, CHECKED_PLACE) or _reaches_an_array_unseen(flows, BESIDE_A_LITERAL, ARRAY)
 
 
 def has_an_open_array_in_front_of_more(flows: Collection[str]) -> bool:

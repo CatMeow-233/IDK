@@ -299,7 +299,8 @@ class FunctionPlaces:
         declared = [node for node in in_function if node[KIND_KEY] == VAR_DECL]
         stored += [(node["id"], inner(node)[0]) for node in declared if "init" in node]
         others = {name for name, value in stored if not self._is_a_new_block(value)}
-        self.fresh = ({name for name, _ in stored} - others) & self.private & {node["id"] for node in declared}
+        self.own = self.private & {node["id"] for node in declared}
+        self.fresh = ({name for name, _ in stored} - others) & self.own
         self.stored = [(name, value) for name, value in stored if not is_a_null_pointer(value)]
 
     @cached_property
@@ -308,7 +309,7 @@ class FunctionPlaces:
 
     @cached_property
     def inside_a_parameter(self) -> dict[str, str]:
-        known = dict.fromkeys(self.private & {name for name, _ in self.stored}, "")
+        known = dict.fromkeys(self.own & {name for name, _ in self.stored}, "")
         parameters = {name: name for name in self.positions}
         behind = [(name, self._pointee(value) or ALL_MEMORY) for name, value in self.stored if name in known]
         starts = [(name, place.name if place.kind in BEHIND_A_VARIABLE else "") for name, place in behind]

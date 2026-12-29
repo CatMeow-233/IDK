@@ -2,16 +2,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Iterator, Sequence
-from itertools import chain, permutations, product
+from itertools import chain, combinations, permutations, product
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import RECORD_DECL
 from leanc.rules.array_flows import has_an_open_array_in_front_of_more, uses_an_element_unseen
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, CALL, COMPOUND_ASSIGNMENT, DEREFERENCE, MEMBER, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, Unit,
-    called_function, follows_a_pointer, inner,
+    called_function, inner,
 )
-from leanc.rules.clang_tree import TRANSLATION_UNIT, spelled_type, without_parentheses
+from leanc.rules.clang_tree import TRANSLATION_UNIT, TYPEDEF_DECL, spelled_type, without_parentheses
 from leanc.rules.library_models import OWN_ALLOCATORS
 from leanc.rules.pointer_bytes import COPIERS, UNION, Layouts, are_bytes, fields_of, holds_a_pointer, library_name, pointee, start_of
 from leanc.rules.pointer_checks import code_of_assumptions, code_run_by_assumptions, points_to_data
@@ -21,7 +21,7 @@ from leanc.rules.writable_literals import pointers_to, written_through
 
 __all__ = ["may_cut_a_pointer"]
 
-POINTER, PACKED = "*", frozenset({"PackedAttr", "MaxFieldAlignmentAttr"})
+POINTER, PACKED, ALIGNED = "*", frozenset({"PackedAttr", "MaxFieldAlignmentAttr"}), frozenset({"AlignedAttr"})
 VARIABLE_ARGUMENT = "VAArgExpr"
 HELD_BY_A_CHECK = frozenset({REFERENCE, SUBSCRIPT})
 _OVERFLOW_CHECK_RE = re.compile(r"__builtin_\w+_overflow")
@@ -31,6 +31,7 @@ class _Change(NamedTuple):
     first: str
     second: str
     is_of_an_array: bool = False
+    is_behind_a_pointer: bool = False
 
 
 def _place_of(address: dict) -> dict | None:
@@ -57,6 +58,10 @@ def _is_new(start: dict) -> bool:
     return start["kind"] == CALL and library_name(start) in OWN_ALLOCATORS
 
 
+def _has_an_attribute(declaration: dict, attributes: Collection[str]) -> bool:
+    return any(part["kind"] in attributes for part in inner(declaration))
+
+
 def _is_of_an_array(start: dict) -> bool:
     return start.get("castKind") == ARRAY_DECAY
 
@@ -74,15 +79,23 @@ class _Program:
         self.nodes = list(chain.from_iterable(unit.nodes() for unit in units))
         project = {None, *(name for unit in units for name in unit.functions)}
         self.library_calls = [node for node in self.nodes if node["kind"] == CALL and called_function(node) not in project]
+        self.kept_as_numbers: set[str] = set()
         self.changes = list(self._changes())
+        for first, second in combinations(sorted(self.kept_as_numbers), 2):
+            self.changes += self._between_pointers(first, second)
 
     def _between_pointers(self, first: str, second: str) -> Iterator[_Change]:
         if not (self._holds_a_pointer(first) and self._holds_a_pointer(second)):
+            self._note_a_number(first, second)
             return
         while first.endswith(POINTER) and second.endswith(POINTER):
             first, second = first[:-1].strip(), second[:-1].strip()
         if first != second:
-            yield from (_Change(*pair) for pair in permutations((first, second)))
+            yield from (_Change(*pair, is_behind_a_pointer=True) for pair in permutations((first, second)))
+
+    def _note_a_number(self, first: str, second: str) -> None:
+        if self.layouts.of(first) and self.layouts.of(second):
+            self.kept_as_numbers.update(filter(self._holds_a_pointer, (first, second)))
 
     def _changes(self) -> Iterator[_Change]:
         given_to_the_library = {id(argument) for call in self.library_calls for argument in inner(call)[1:]}
@@ -93,6 +106,7 @@ class _Program:
                 if first.endswith(POINTER) and second.endswith(POINTER):
                     yield from self._between_pointers(first, second)
                 elif not _is_new(start):
+                    self._note_a_number(first, second)
                     yield _Change(first, second, _is_of_an_array(start))
         for call in self.library_calls:
             if library_name(call) in COPIERS:
@@ -106,11 +120,20 @@ class _Program:
     def _holds_a_pointer(self, spelled: str) -> bool:
         return holds_a_pointer(self.layouts.of(spelled))
 
+    def _name_one_type(self, first: str, second: str) -> bool:
+        return first.count(POINTER) == second.count(POINTER) and self.layouts.name_one_record(first, second)
+
     def _lays_data_over_other_data(self, change: _Change) -> bool:
         first, second = self.layouts.of(change.first), self.layouts.of(change.second)
-        if holds_a_pointer(first) or holds_a_pointer(second):
-            return first == second and not self.layouts.name_one_record(change.first, change.second)
-        return bool(first and second) and first != second and not are_bytes(second)
+        if not (first and second):
+            return False
+        is_one_type = self._name_one_type(change.first, change.second)
+        if holds_a_pointer(first) != holds_a_pointer(second):
+            return change.is_behind_a_pointer
+        if holds_a_pointer(first):
+            return not is_one_type
+        is_a_byte = len(second) == 1 and are_bytes(second)
+        return not (is_a_byte or (first == second and is_one_type))
 
     def _names_its_own_type(self, node: dict) -> bool:
         if node["kind"] != VARIABLE_ARGUMENT:
@@ -120,7 +143,10 @@ class _Program:
     def lays_data_over_other_data(self) -> bool:
         into = [change for change in self.changes if not self.layouts.of(change.second)]
         out = [change for change in self.changes if not self.layouts.of(change.first)]
-        through_void = (_Change(first.first, second.second) for first, second in product(into, out))
+        through_void = (
+            _Change(first.first, second.second, is_behind_a_pointer=first.is_behind_a_pointer or second.is_behind_a_pointer)
+            for first, second in product(into, out)
+        )
         return any(map(self._names_its_own_type, self.nodes)) or any(map(self._lays_data_over_other_data, chain(self.changes, through_void)))
 
     def moves_a_single_member(self) -> bool:
@@ -134,29 +160,15 @@ class _Program:
         checked = (call for call in self.library_calls if _OVERFLOW_CHECK_RE.fullmatch(called_function(call)))
         return any(not _names_a_variable(start_of(inner(call)[-1])) for call in checked)
 
-    def runs_behind_the_last_array_of_a_member(self) -> bool:
-        records = list(chain.from_iterable(self.layouts.records.values()))
-        last = {fields_of(record)[-1]["id"] for record in records}
-        held = (spelled_type(field["type"]) for record in records for field in fields_of(record))
-        members = set().union(*(self.layouts.record_names(spelled) for spelled in held if POINTER not in spelled))
-        for array in (part for node in self.nodes if node["kind"] == SUBSCRIPT for part in inner(node) if _is_of_an_array(part)):
-            [place] = map(without_parentheses, inner(array))
-            while place["kind"] == MEMBER and place.get("referencedMemberDecl") in last:
-                [struct] = map(without_parentheses, inner(place))
-                is_reached = place.get("isArrow") or (struct["kind"] != MEMBER and follows_a_pointer(struct))
-                spelled = pointee(struct) if place.get("isArrow") else spelled_type(struct["type"])
-                if is_reached and not members.isdisjoint(self.layouts.record_names(spelled)):
-                    return True
-                place = struct
-        return False
-
     def writes_in_an_assumption(self) -> bool:
         unchecked = set().union(*(code_of_assumptions({"kind": TRANSLATION_UNIT, "inner": unit.declarations}) for unit in self.units))
         return any(id(node) in unchecked and _writes_through_a_pointer(node) for node in code_run_by_assumptions(self.units))
 
     def packs_a_pointer(self) -> bool:
-        packed = (node for node in self.nodes if node["kind"] == RECORD_DECL and any(part["kind"] in PACKED for part in inner(node)))
-        return any(self._holds_a_pointer(spelled_type(field["type"])) for record in packed for field in fields_of(record))
+        records = [node for node in self.nodes if node["kind"] == RECORD_DECL]
+        packed = [field for record in records for field in fields_of(record) if _has_an_attribute(record, PACKED) or _has_an_attribute(field, PACKED)]
+        packed += (node for node in self.nodes if node["kind"] == TYPEDEF_DECL and _has_an_attribute(node, ALIGNED))
+        return any(self._holds_a_pointer(spelled_type(declared["type"])) for declared in packed)
 
 
 def may_cut_a_pointer(units: Iterable[Unit], array_flows: Collection[str]) -> bool:
@@ -164,7 +176,6 @@ def may_cut_a_pointer(units: Iterable[Unit], array_flows: Collection[str]) -> bo
     return (
         uses_an_element_unseen(array_flows)
         or has_an_open_array_in_front_of_more(array_flows)
-        or program.runs_behind_the_last_array_of_a_member()
         or program.moves_a_single_member()
         or program.lays_data_over_other_data()
         or program.stores_a_result_unchecked()

@@ -63,7 +63,7 @@ LOOKED_AT = {
     "predicate that reads": f"{IN_HALVES} __CPROVER_assume(moved_or_many(p, many)); {OR_MANY}",
     "assumption that reads": f"{IN_HALVES} __CPROVER_assume(p != first || *many > 3); {OR_MANY}",
 }
-TYPED = """struct held { int used; int *cell; struct { unsigned char kind; int *names[1]; } in; }; union either { int *p; int n; };
+TYPED = """void bzero(void *, unsigned long); struct held { int used; int *cell; struct { unsigned char kind; int *names[1]; } in; }; union either { int *p; int n; };
 static void copy(void *to, const void *from, unsigned long n) { if (n != 0) memcpy(to, from, n); }
 static void clear(void *place, unsigned long n) { memset((char *)place, 0, n); }
 static void add(char *place, unsigned long n) { place += 0; n++; memset(place, 0, n); }
@@ -80,6 +80,9 @@ COPIED_LENGTHS = {
     "memset(&to, 0, sizeof *to);": True,
     "memset(places + 1, 0, (k == 1) * sizeof *places[0]);": True,
     "__builtin_memset((char *)places + 4, 0, 8);": True,
+    "bzero(&to, sizeof *to);": True,
+    "bzero(&rows[1].cell, k == 1 ? 4 : 8);": True,
+    "bzero(&rows[1].cell, sizeof held.cell); bzero(&to, sizeof to); bzero(&numbers, 5);": False,
     "copy(&to, &from, sizeof *to);": True,
     "copy(places, (void *)others, (k & 7ul) * 4 % 24);": True,
     "clear(&to, sizeof *to);": True,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -67,7 +68,7 @@ ARRAYS_WITHOUT_AN_INDEX = (
     "*list[k].text", "*(list + k)->text", "*list[k].next->text", "*(k ? list[k].next->text : list[0].next->text)", "*(0, list[k].next->text)", "*({ list[k].next->text; })", "(*list[k].grid)[0]", "*(*list[k].grid)", "*list[k].next->grid[1]",
 )
 CHECKED = [
-    "&*(e)", "(i)", "(0)", "(i++)", "&*(t++)", "&*(({ (t + i); }))", "(i)", "&*(r)", "&*(r)", "&*((c ? e : e + 1))", "&*((r + i))", "&((*({ &all[i]; }))[2])", "&((*({ &(*all)[i]; })))",
+    "(i)", "(0)", "(i++)", "&*(t++)", "&*(({ (t + i); }))", "(i)", "&*((c ? e : e + 1))", "&*((r + i))", "&((*({ &all[i]; }))[2])", "&((*({ &(*all)[i]; })))",
 ]
 
 
@@ -134,6 +135,7 @@ def test_only_stores_that_can_run_behind_a_struct_get_the_check(tmp_path):
     text = checked_text(tmp_path, f"{DECLARATIONS}{STORES}", ()).text
     stores = text[text.index("static void stores(struct node") :]
     assert [part.partition("; void ")[0] for part in stores.split(f"__auto_type {STORED_AT} = ")[1:]] == CHECKED
+    assert re.findall(rf"\(\(\{{ void {ENDS_IF}\(_Bool\);[^{{}}]*\}}\), \((\w+)\)\)", stores) == ["e", "r", "r"]
     assert text.count(f"{ENDS_IF}(lean_c") == text.count(BEHIND_THE_OBJECT)
 
 

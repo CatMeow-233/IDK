@@ -12,7 +12,7 @@ from leanc.backends.cbmc.evaluation_order import open_order
 from leanc.backends.cbmc.findings import HOW_TO_STAY_WITHIN_THE_LIMIT
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.foundation.status import Outcome
-from leanc.rules.argument_lists import LIST_NAMED_WITH_EFFECTS, LIST_USED_AGAIN, STARTS_ELSEWHERE, USED_AS_A_POINTER
+from leanc.rules.argument_lists import LIST_NAMED_WITH_EFFECTS, LIST_USED_AGAIN, STARTS_BEHIND_NO_NAME, STARTS_ELSEWHERE, USED_AS_A_POINTER
 from leanc.rules.inserted_checks import OTHER_ARGUMENT
 from leanc.rules.variable_arguments import PASSED_IN_AN_UNKNOWN_WAY, TWO_LISTS_OF_PARAMETERS
 
@@ -189,6 +189,7 @@ REFUSED = {
     ),
     "struct { int a; } s; int g(int, ...); int f(void) { return g(1, s); }": (PASSED_IN_AN_UNKNOWN_WAY, "s"),
     "int f(int n, ...) { va_list ap; { int n = 3; __builtin_va_start(ap, n); } return __builtin_va_arg(ap, int); }": (STARTS_ELSEWHERE, "__builtin_va_start(ap, n)"),
+    "int f(int n, int, ...) { va_list ap; __builtin_va_start(ap, n); return __builtin_va_arg(ap, int); }": (STARTS_BEHIND_NO_NAME, "__builtin_va_start(ap, n)"),
     **{f"int g(int, ...); int h(int); int f(int n) {{ typedef int fn(int, ...); {{ typedef {other}; {used} }} fn *p = g; return p(1, n, 0.5); }}": (TWO_LISTS_OF_PARAMETERS, "fn")
        for other, used in (("int fn(int)", "fn *q = h; n = q(n);"), ("int fn(int, int, ...)", "fn *q = 0; (void)q;"))},
 }
