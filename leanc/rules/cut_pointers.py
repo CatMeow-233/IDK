@@ -112,12 +112,16 @@ class _Program:
             return first == second and not self.layouts.name_one_record(change.first, change.second)
         return bool(first and second) and first != second and not are_bytes(second)
 
+    def _names_its_own_type(self, node: dict) -> bool:
+        if node["kind"] != VARIABLE_ARGUMENT:
+            return False
+        return points_to_data(node) if is_a_pointer(node) else self._holds_a_pointer(spelled_type(node["type"]))
+
     def lays_data_over_other_data(self) -> bool:
         into = [change for change in self.changes if not self.layouts.of(change.second)]
         out = [change for change in self.changes if not self.layouts.of(change.first)]
         through_void = (_Change(first.first, second.second) for first, second in product(into, out))
-        names_its_own_type = (node["kind"] == VARIABLE_ARGUMENT and points_to_data(node) for node in self.nodes)
-        return any(names_its_own_type) or any(map(self._lays_data_over_other_data, chain(self.changes, through_void)))
+        return any(map(self._names_its_own_type, self.nodes)) or any(map(self._lays_data_over_other_data, chain(self.changes, through_void)))
 
     def moves_a_single_member(self) -> bool:
         members = {self.layouts.of(pointee(node)) for node in self.nodes if _names_a_single_member(node)}

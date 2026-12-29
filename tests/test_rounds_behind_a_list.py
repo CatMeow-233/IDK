@@ -43,12 +43,26 @@ PACKED = """struct __attribute__((packed)) pack { struct pack *other; char name[
 static int packs(const struct pack *p, const char *name) { int c = 0; for (; p; p = p->next) c += strcmp(p->name, name) == 0; return c; }
 """
 TAGS = "struct tag { char marks[2], text[8]; }; struct item { struct tag tag; struct item *next; };"
+AS_LINK, READ = "struct link { struct node *next; };", (
+    "__builtin_va_list list; __builtin_va_start(list, count); {0} read = __builtin_va_arg(list, {0}); __builtin_va_end(list); return read;"
+)
+BESIDE_EVERY_INSERTION = """union bits { char text[8]; long number; float level; }; static const float most = (__builtin_inff ()); char *strncat(char *, const char *, unsigned long);
+static int sum(int count, ...) { __builtin_va_list list; __builtin_va_start(list, count); int number = __builtin_va_arg(list, int) + (int)__builtin_va_arg(list, double);
+    __builtin_va_end(list); return number; }
+static int depth(struct node own, int n) { int r = 0; if (n < 1) goto end; struct node *at = &own; at->name[0]++; r = depth(own, n - 1); r += depth(own, 0); end: return r + own.name[0]; }
+static int every(const char *name, _Bool c) {
+    union bits u = {{0}}; char text[4] = "a", line[8] = ""; signed char low = 126; float shares[2] = {1.0f, 2.0f}; u.number = 5; u.text[1] = 1; low++;
+    strcpy(line, c ? text : 0); strncat(line, name, 3); (c ? shares : 0)[1] /= 3.0f; (c ? text : 0)[(line + 1) - line] = 'b';
+    return sum(1, low, shares[1]) + depth((struct node){1, "a", 0}, 1) + (shares[0] < most) + (int)u.level + text[1]; }
+"""
 HELPERS = {
     "a memset behind void": "static void blank(void *place) { memset(place, 0, 12); } ",
     "a variable argument": "static void blank(int count, ...) { __builtin_va_list list; __builtin_va_start(list, count); char *at = __builtin_va_arg(list, char *);"
     " while (count > 0) at[--count] = 0; __builtin_va_end(list); } ",
     "a variable argument that is a number": "static int first(int count, ...) { __builtin_va_list list; __builtin_va_start(list, count); int number = __builtin_va_arg(list, int);"
     " __builtin_va_end(list); return number; } ",
+    "a record with a link behind the list": f"{AS_LINK} static struct link as_link(int count, ...) {{ {READ.format('struct link')} }} ",
+    "a record of numbers behind the list": f"static struct pair as_pair(int count, ...) {{ {READ.format('struct pair')} }} ",
     "the last array of a member": f"{TAGS} static void mark(struct tag *tag, int at) {{ tag->text[at] = 0; }} ",
     "the last array of a member behind a star": f"{TAGS} static void mark(struct tag *tag, int at) {{ (*tag).text[at] = 0; }} ",
     "an open array in a member": "struct open { int size; char text[]; }; struct around { struct open open; struct node *next; }; ",
@@ -68,6 +82,7 @@ RIGHT = {
     "a single member in its place": f"{NAMED} set(&one.level); size *at = &one.level; ++*at; __CPROVER_assert(one.level == 6 && count(&one, \"b\") == 1, CLAIM);",
     "a tree": "static struct leaf m = {\"m\", 0, 0}, any; struct leaf *root = 0; any.name[0] = nondet_char(); put(&root, &m); struct leaf *at = put(&root, &any);"
     " __CPROVER_assert(root == &m && (at == &any || at == &m), CLAIM);",
+    "beside every other insertion": f"{NAMED} __CPROVER_assert(every(one.name, 1) == 127 + 3 * 98 + 1 + 98, CLAIM); __CPROVER_assert(count(&one, \"b\") == 1, CLAIM);",
     "beside an assumption about pointers": f"{NAMED} const struct node *start = nondet_bool() ? &one : &last; __CPROVER_assume(start != &last); __CPROVER_assert(count(start, \"b\") == 1, CLAIM);",
 }
 ROOM, SOME = "(nondet_bool() ? 8 : 4)", "if (nondet_bool())"
@@ -106,6 +121,7 @@ LEAVES_ITS_PLACE = {
     "the real part": "struct wave { _Complex float z; struct node *next; } wave = {0}; float *at = &__real__ wave.z; at[2] = 0;",
     "a memset behind void": "blank(&one.level);",
     "a variable argument": "blank(12, &one.level);",
+    "a record with a link behind the list": "one.next = as_link(1, last).next;",
     "the last array of a member": "struct item item = {0}; mark(&item.tag, 7);",
     "the last array of a member behind a star": "struct item item = {0}; mark(&item.tag, 7);",
     "an open array in a member": "struct around around = {0}; around.open.text[4] = 0;",
@@ -124,6 +140,7 @@ KEEPS_ITS_PLACE = {
     "one type behind void": "size sizes[2] = {0}; lend(sizes); memcpy(one.name, \"abc\", 4);",
     "bytes behind void": "drop(one.name); size *sizes = malloc(8); if (sizes) *sizes = 1;",
     "a variable argument that is a number": "one.level = first(1, 2);",
+    "a record of numbers behind the list": "struct pair both = {1, 2}; one.level = as_pair(1, both).a;",
     "another array of a member": "struct item item = {0}; mark(&item.tag, 1); item.tag.text[7] = 0; struct item items[2]; items[1].tag.text[7] = 0;",
     "the last array of a struct": "struct alone alone = {0}; mark(&alone, 7);",
     "a result in a variable": "size sum = 0; __builtin_add_overflow(one.level, 1u, &sum);",
@@ -135,6 +152,16 @@ CUT_ALONE = {
     "beside a kept number": (
         "union kept { struct node *node; unsigned long number; }; ",
         f"{CURSOR} union kept k = {{&last}}; __CPROVER_assert(k.number != 0, CLAIM); for (int i = 0; i < {ROOM}; i++) c.at[i] = 0; __CPROVER_assert({WALK}, CLAIM);",
+    ),
+    "through a record behind the list": (
+        f"struct halves {{ int low, high; }}; {HELPERS['a record with a link behind the list']}"
+        f"static struct halves as_halves(int count, ...) {{ {READ.format('struct halves')} }} ",
+        f"{NAMED} struct link l = {{&last}}; struct halves h = as_halves(1, l); {SOME} h.low = 0; one.next = as_link(1, h).next; __CPROVER_assert({WALK}, CLAIM);",
+    ),
+    "beside every other insertion": (
+        BESIDE_EVERY_INSERTION,
+        f"{NAMED} struct cursor c = {{nondet_bool() ? one.name : 0}}; __CPROVER_assume(c.at != 0); every(one.name, 1); for (int i = 0; i < {ROOM}; i++) c.at[i] = 0;"
+        f" __CPROVER_assert({WALK}, CLAIM);",
     ),
     "in a packed struct": (
         PACKED, f"{ONE_PACK} struct pack **at = &one.other; {SOME} at[1] = 0; __CPROVER_assert(packs(&one, \"b\") == 1, CLAIM);",
@@ -157,7 +184,7 @@ PROOFS = {
 
 @pytest.mark.parametrize("name", RIGHT)
 def test_a_walk_behind_the_last_record_is_proved_by_the_checks_alone(tmp_path, name):
-    plain, unknown, checked, unproved = both_runs(tmp_path, program(RIGHT[name], DECLARATIONS), with_own_models=True)
+    plain, unknown, checked, unproved = both_runs(tmp_path, program(RIGHT[name], DECLARATIONS + BESIDE_EVERY_INSERTION), with_own_models=True)
     assert plain == checked == set() and unknown and unproved == []
 
 
