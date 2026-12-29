@@ -15,6 +15,7 @@ from leanc.foundation.status import Outcome
 from leanc.rules.float_quotients import DIVIDED_IN_PLACE, DIVIDED_VECTORS, DIVIDEND, DIVISOR, UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import ZERO_DIVISOR, copied
 from leanc.rules.library_models import EXACT_QUOTIENTS
+from leanc.rules.store_places import STORED_AT
 from leanc.toolchain.tools import find_cbmc, find_clang
 
 HEAD = f'# 1 "{SOURCE}"\n'
@@ -148,7 +149,9 @@ def test_a_division_in_place_with_an_effect_is_refused(tmp_path, text):
 def test_the_check_reads_the_target_as_the_division_does(tmp_path):
     text = "enum e { A, B }; struct s { float row[2][2]; }; void f(float *p, enum e at, float y) { p[at - B] /= y; }"
     result, _ = converted(enum_context(tmp_path), HEAD + text)
-    assert result.count("(*({ &p[((unsigned int)(at)) - B]; }))") == 2, result
+    target, _, divided = result.partition(DIVIDEND)
+    assert f"(*({{ &p[({{ __auto_type {STORED_AT} = (((unsigned int)(at)) - B); " in target, result
+    assert divided.count("(*({ &p[((unsigned int)(at)) - B]; }))") == 1, result
 
 
 @pytest.mark.usefixtures("needs_clang")
