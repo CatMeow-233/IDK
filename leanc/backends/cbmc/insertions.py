@@ -142,6 +142,7 @@ class Insertions:
     unions: UnionTexts = UnionTexts()
     steps: tuple[Wrap, ...] = ()
     looks: tuple[Wrap, ...] = ()
+    ends: tuple[Wrap, ...] = ()
 
     def with_pointer_checks(self, asked: PointerChecks) -> Insertions | None:
         if not asked.are_made:
@@ -151,12 +152,13 @@ class Insertions:
 
     @property
     def for_clang(self) -> EnumRewrite:
-        around = _in_parentheses((*self.held, *self.optional, *self.mandatory, *self.named_arrays, *self.pointed_elements))
+        around = _in_parentheses((*self.ends, *self.held, *self.optional, *self.mandatory, *self.named_arrays, *self.pointed_elements))
         inside = _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
     def layers(self, program: WholeProgram, *, with_optional_checks: bool = True) -> tuple[Layer, ...]:
         return (
+            Layer("the check of a run that ends with a failure", self.ends),
             Layer("the union around a member, or the braces around a value", tuple(self.unions.beside(program.union_owners))),
             Layer("a number that a run of the compiled program is compared with", self.looks),
             Layer("the variable of a pointer that is called or of a value that a recursive call passes", self.held),

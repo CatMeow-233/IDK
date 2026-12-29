@@ -110,11 +110,12 @@ CHECKED_IN_EDITABLE_CODE = frozenset({"array_bounds", "division-by-zero", "undef
 WITHIN_ONE_OBJECT = (OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY, TEXT_BEYOND_THE_ARRAY, TEXT_WITHOUT_AN_END, CUT_POINTER)
 SIGNED_ARITHMETIC_RE = re.compile(r"arithmetic overflow on signed (?!.*type conversion)")
 FAILED_CHECK_RE = re.compile(r"LEANC-REPLAY-FAILED (?P<file>[^:]*):(?P<line>[0-9]*):(?P<text>.*)")
+ENDED_RE = re.compile(r"LEANC-REPLAY-ENDED (?P<how>(?:signal|exit status) [0-9]+)")
 
 FINISHED, CONTRADICTION, ASSUMPTION_FAILED, INPUT_MISSING = 60, 61, 62, 63
 ENDS_WITHOUT_A_FAILURE = frozenset({FINISHED, INPUT_MISSING})
 SAYS_NOTHING = frozenset({NO_RESULT_CODE, NOT_STARTED_CODE})
-NO_RESULT = "no result (time limit, memory limit, a signal or an exit before the end of main)"
+NO_RESULT = "no result (time limit, memory limit, or exit(0) before the end of main)"
 NOT_STARTED = (
     f"not started (time limit of the whole step, more than {MAX_PATHS} inputs, or a changed copy after {MAX_RUNS_CUT_SHORT} runs that "
     "reached the time or memory limit)"
@@ -301,6 +302,9 @@ class _Replay:
             text = failed["text"]
             places = (Location(file=failed["file"], line=int(failed["line"])),) if failed["line"] else self.places_of_check(text)
             return _Finding(f"fails the check `{text}`", places)
+        ended = ENDED_RE.match(stderr)
+        if ended is not None:
+            return _Finding(f"ends before the end of the harness with {ended['how']}")
         spec = self.ctx.spec
         project_files = {*spec.protected_paths(), *spec.sources.editable}
         reports = parse_sanitizer_findings(stderr, project_files=project_files, base_dir=str(snapshot_cwd(self.ctx)))

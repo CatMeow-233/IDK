@@ -34,6 +34,7 @@ from leanc.rules.constant_objects import constant_objects
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
+from leanc.rules.failing_ends import failing_ends
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.float_updates import float_updates
@@ -281,6 +282,7 @@ class _Unit:
         refuse_inexact_overflow_checks(root, view, elements.integers)
         refuse_address_values(root, view)
         refuse_direct_allocations(root)
+        ends = failing_ends(root)
         refuse_unprototyped_calls(root, view)
         refuse_function_pointers_of_another_type(root, view)
         refuse_outliving_temporaries(root, view)
@@ -337,14 +339,14 @@ class _Unit:
         held = (*called_pointers(code), *recursion.values)
         unions = union_texts(root, view)
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((held, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
+        if reserved is not None and any((ends, held, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         constants = constant_objects(root, view, self.source)
         return Insertions(
             changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
-            array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code),
+            array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code), ends=ends,
         )
 
     def read(self, text: str, root: dict, tree: Unit, lengths: frozenset[str]) -> ReadUnit:

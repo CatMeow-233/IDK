@@ -11,6 +11,7 @@ from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
 from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, PARAMETER_DECL, REFERENCE, called_function, inner, nodes, without_parentheses
 from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, without_casts, wrapped
+from leanc.rules.failing_ends import failing_ends
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.harness_looks import (
     LOOK_DECLARATIONS, PROBE_REACHED, Look, NamedTypes, input_noted, looks_in_the_harness, number_type, types_named_in,
@@ -182,6 +183,7 @@ class _Harness:
                 self.read_assignment(node)
             if assigns or node["kind"] == COMPOUND_ASSIGNMENT:
                 self.in_order = self.in_order and not all(_holds_a_call(side) for side in inner(node))
+        self.insertions[:0] = failing_ends(root)
         self.types = types_named_in(root)
         self.looks = tuple(looks_in_the_harness(inner(root), self.text.decode("utf-8"), self.types))
 

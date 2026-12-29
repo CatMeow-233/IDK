@@ -35,6 +35,9 @@ _CLASS_HINTS = {
     "enum-range-check": "An enum-typed expression holds a value outside the enumeration.",
     "truth-value": "The byte of a _Bool object was written through another type (a union, a pointer, memcpy) or never got a value, and is "
     "neither 0 nor 1; reading such an object as a _Bool is undefined. Write it as a _Bool; in a harness, give it a value with nondet_bool().",
+    "reported-failure": "The harness ends this run with abort(), exit() or a return from main() with a status other than 0, as a test driver "
+    "does for a failed check. If the harness only leaves out an input there (a failed malloc(), for example), it must end with exit(0) or return 0.",
+    "unreachable-code": "The code promises the compiler that it never gets here, so the compiled program may do anything.",
     "string-literal": "A string literal or an object that is defined const is written, which is undefined in C and stops the compiled program. "
     'Copy it into an array or a variable first (char text[] = "...";).',
 }

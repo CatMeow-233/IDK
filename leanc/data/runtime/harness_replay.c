@@ -677,6 +677,29 @@ static _Noreturn void run_the_program(const struct path *path)
     end_run(is_copy || position == path->end ? REPLAY_FINISHED : REPLAY_INPUT_LEFT);
 }
 
+static int is_a_fault(int number)
+{
+    static const int FAULTS[] = {SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGSYS, SIGTRAP};
+    size_t at = 0;
+    while (at < sizeof FAULTS / sizeof *FAULTS && FAULTS[at] != number) {
+        at++;
+    }
+    return at < sizeof FAULTS / sizeof *FAULTS;
+}
+
+static int ended_with_a_failure(int status)
+{
+    int ended_itself = WIFEXITED(status) && WEXITSTATUS(status) != shared->ended_with;
+    int failed = WIFSIGNALED(status) ? is_a_fault(WTERMSIG(status)) : ended_itself && WEXITSTATUS(status) != 0;
+    if (failed) {
+        char digits[DIGITS];
+        put(report_fd, WIFSIGNALED(status) ? "LEANC-REPLAY-ENDED signal " : "LEANC-REPLAY-ENDED exit status ");
+        put(report_fd, decimal((unsigned long)(WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status)), digits));
+        put(report_fd, "\n");
+    }
+    return failed;
+}
+
 static int replayed(const struct path *path, uint64_t end)
 {
     const struct timespec poll = {0, POLL_NS};
@@ -710,7 +733,7 @@ static int replayed(const struct path *path, uint64_t end)
         }
     }
     runs_cut_short += cut_short;
-    if (shared->contradicted) {
+    if (shared->contradicted || ended_with_a_failure(status)) {
         return REPLAY_CONTRADICTION;
     }
     return WIFEXITED(status) && WEXITSTATUS(status) == shared->ended_with ? shared->ended_with : REPLAY_NO_RESULT;
