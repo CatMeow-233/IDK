@@ -335,7 +335,7 @@ class _Unit:
         declared = (*texts.declarations, *accesses_by_the_library.variables)
         statements = (
             *loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *declared, *assembly_checks(root, view),
-            *parameter_copies(root, view), *recursion.statements, *missing_returns(root, elements),
+            *parameter_copies(root, view), *recursion.statements, *missing_returns(root, view, elements),
         )
         held = (*called_pointers(code), *recursion.values)
         unions = union_texts(root, view)
