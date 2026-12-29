@@ -73,7 +73,7 @@ CUT_POINTER = "a memory function writes a part of a pointer: count the pointers,
 OPEN_ORDER = "one part of an expression changes what another part reads or changes, in an open order; compute one part in a statement of its own first"
 REPLACED_MEMBER = "a struct literal reads what an earlier member of it has replaced; store the literal in a second variable first"
 REPORTED_FAILURE = "the harness reports a failure here: abort(), or a status other than 0 from exit() or main()"
-MISSING_RETURN = "a function that returns a value ends here without a return"
+MISSING_RETURN = "a function that returns a value ends here without returning one"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
     OUTSIDE_THE_ARRAY: "array_bounds",
