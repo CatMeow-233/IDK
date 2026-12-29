@@ -216,26 +216,29 @@ def test_the_same_numbers_with_another_input_are_another_run(tmp_path, needs_too
     assert "`twice((int)(nondet_uint() % 3))` is 1 at harness/h.c:7; CBMC has no run with this input and this value" in found
 
 
+READS_ONE_MORE = SIMPLE.replace("    return 0;", "    (void)nondet_int();\n    return 0;")
+
+
 @pytest.mark.parametrize(
     ("change", "seen"),
     [
-        (("value * 2;", "value * 2 + (value == 7);"), "with nondet_int()=7 "),
-        (("value * 2;", "(__CPROVER_assume(value != 7), value * 2);"), "with nondet_int()=7 "),
+        (("value * 2;", "value * 2 + (value == 7);"), "with nondet_int()=7, "),
+        (("value * 2;", "(__CPROVER_assume(value != 7), value * 2);"), "with nondet_int()=7, "),
+        (("(void)nondet_int();", ""), "CBMC has no run with this input that comes to the end with the same numbers"),
     ],
 )
 def test_a_formula_that_lacks_one_run_is_noticed(change, seen, tmp_path, monkeypatch, needs_toolchain):
     written = native_paths.with_looks_in_the_harness
 
-    def with_another_function(*arguments) -> tuple[str, ...]:
-        editable, *others = written(*arguments)
-        other = Path(editable).with_name("other.i")
-        text = Path(editable).read_text(encoding="utf-8")
-        assert change[0] in text
-        other.write_text(text.replace(*change), encoding="utf-8")
-        return (str(other), *others)
+    def with_another_text(*arguments) -> tuple[str, ...]:
+        units = written(*arguments)
+        (at,) = [at for at, unit in enumerate(units[:2]) if change[0] in Path(unit).read_text(encoding="utf-8")]
+        other = Path(units[at]).with_name("other.i")
+        other.write_text(Path(units[at]).read_text(encoding="utf-8").replace(*change), encoding="utf-8")
+        return (*units[:at], str(other), *units[at + 1 :])
 
-    monkeypatch.setattr(native_paths, "with_looks_in_the_harness", with_another_function)
-    assert seen in lost(run_cbmc(replay_project(tmp_path, SIMPLE)))
+    monkeypatch.setattr(native_paths, "with_looks_in_the_harness", with_another_text)
+    assert seen in lost(run_cbmc(replay_project(tmp_path, READS_ONE_MORE)))
 
 
 NO_NUMBER = "static void called(void) { LEANC_REACH(\"called\"); }\nint main(void) { twice(nondet_int() % 5); called(); return 0; }\n"
@@ -298,8 +301,3 @@ def test_a_new_input_and_a_new_way_come_before_numbers_that_nothing_sets():
     other_input, other_way = NativeRun(((1, 2),), ((0, 2),), True), NativeRun(((1, 0),), ((0, 0), (1, 16)), True)
     chosen = native_paths._runs_to_look_for([*unset, other_way, other_input], 4)
     assert {run.inputs for run in chosen[:3]} == {((1, value),) for value in range(3)} and chosen[3] == other_way
-
-
-def test_a_run_that_holds_an_address_is_not_looked_for():
-    address = 0x7F00_0000_1234
-    assert native_paths._runs_to_look_for([NativeRun((), ((0, address),)), run(3)], 8) == [run(3)]

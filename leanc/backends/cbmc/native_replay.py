@@ -5,8 +5,9 @@ import posixpath
 import re
 import sys
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from itertools import zip_longest
 from pathlib import Path
 from typing import Any
@@ -60,6 +61,7 @@ __all__ = [
     "STOPPED_BECAUSE",
     "CheckedHarness",
     "Replayed",
+    "options_at_a_place",
     "reason_not_to_replay",
     "fails_natively",
     "replay_harness",
@@ -73,27 +75,33 @@ NOT_RUN = "not_run"
 RULE_ID = "native-replay"
 SANITIZER_GATE = "sanitizer"
 REPLAY_DIR = "replay"
-RUNTIME_SOURCE = "harness_replay.c"
-PROGRAM_NAME, PROGRAM_WITH_EVERY_CALL = "replay", "replay_every_call"
-RUN_OF = {PROGRAM_NAME: "native replay", PROGRAM_WITH_EVERY_CALL: "native replay without inlining"}
+RUNTIME_SOURCE, MOVES_SOURCE = "harness_replay.c", "harness_replay_moves.c"
+PROGRAM_NAME, PROGRAM_WITH_EVERY_CALL, PROGRAM_ELSEWHERE = "replay", "replay_every_call", "replay_elsewhere"
+RUN_OF = {
+    PROGRAM_NAME: "native replay",
+    PROGRAM_WITH_EVERY_CALL: "native replay without inlining",
+    PROGRAM_ELSEWHERE: "native replay at another place",
+}
 BUDGET_S = 10.0
 RUN_LIMIT_S = 2.0
 TIME_TO_REPORT_S = 1.0
 LIMITED_BY_THE_RUNTIME = 0
 NO_RESULT_CODE, NOT_STARTED_CODE = 67, 68
+OTHER_PLACES = 16
+REDZONES = (16, 32, 64)
+MAX_PRINTED_BYTES = 6 * MIB
 CHANGED_COPIES = 512
 MAX_RUNS_CUT_SHORT = 3
 MAX_TREE_BYTES = 64 * MIB
 PLAN = sanitizer_plan(("address", "undefined"))
 HARNESS_PLAN = sanitizer_plan(("address",))
 NO_INLINING = "-fno-inline"
-SAME_UNINITIALISED_BYTES = "-ftrivial-auto-var-init=pattern"
+SAME_UNINITIALISED_BYTES, OTHER_UNINITIALISED_BYTES = "-ftrivial-auto-var-init=pattern", "-ftrivial-auto-var-init=zero"
 REPORTS_COMPARISONS = ("-Xclang", "-fsanitize-coverage-type=1", "-Xclang", "-fsanitize-coverage-trace-cmp")
 QUIET_FLAGS = (*DIAGNOSTIC_FLAGS, "-w", "-Wno-error", "-Qunused-arguments")
 TREE_FLAGS = (*QUIET_FLAGS, *AST_DUMP_FLAGS)
 HARNESS_FLAGS = (
-    *QUIET_FLAGS, "-gline-tables-only", "-O0", *BUILD_FIDELITY_FLAGS, *HARNESS_PLAN.compile_flags, SAME_UNINITIALISED_BYTES,
-    *REPORTS_COMPARISONS, "-c", "-o",
+    *QUIET_FLAGS, "-gline-tables-only", "-O0", *BUILD_FIDELITY_FLAGS, *HARNESS_PLAN.compile_flags, *REPORTS_COMPARISONS,
 )
 RUNTIME_FLAGS = ("-std=c17", "-O0", "-fno-builtin", "-c", "-o")
 WRAP_FLAGS = tuple(f"-Wl,--wrap={name}" for name in ("main", "malloc", "calloc", "realloc"))
@@ -105,6 +113,7 @@ FAILED_CHECK_RE = re.compile(r"LEANC-REPLAY-FAILED (?P<file>[^:]*):(?P<line>[0-9
 
 FINISHED, CONTRADICTION, ASSUMPTION_FAILED, INPUT_MISSING = 60, 61, 62, 63
 ENDS_WITHOUT_A_FAILURE = frozenset({FINISHED, INPUT_MISSING})
+SAYS_NOTHING = frozenset({NO_RESULT_CODE, NOT_STARTED_CODE})
 NO_RESULT = "no result (time limit, memory limit, a signal or an exit before the end of main)"
 NOT_STARTED = (
     f"not started (time limit of the whole step, more than {MAX_PATHS} inputs, or a changed copy after {MAX_RUNS_CUT_SHORT} runs that "
@@ -166,11 +175,16 @@ class CheckedHarness:
     static_objects_are_open: bool = False
 
 
+EndedElsewhere = Mapping[bytes, NativeRun | None]
+RunsElsewhere = Callable[[Sequence[NativeRun]], "list[EndedElsewhere] | Diagnostic"]
+
+
 @dataclass(frozen=True)
 class Replayed:
     details: dict[str, Any]
     harness: ReplayHarness | None = None
     runs: tuple[NativeRun, ...] = ()
+    elsewhere: RunsElsewhere = lambda _: []
 
 
 @dataclass
@@ -247,17 +261,34 @@ class _Replay:
                 return built
         return harness
 
+    def object(self, name: str) -> str:
+        return str(self.directory / f"{name}.o")
+
+    def compile_harness(self, text: str, unset_bytes: str, name: str) -> list[str]:
+        return self.harness_argv((*HARNESS_FLAGS, unset_bytes, "-c", "-o", self.object(name)), self.written("harness_replay.i", text))
+
+    def compile_runtime(self, source: str, name: str) -> list[str]:
+        return [str(self.ctx.tools.clang), *RUNTIME_FLAGS, self.object(name), sandbox_visible_path(leanc_runtime_dir() / source)]
+
+    def link(self, program: str, unset_bytes: str, harness: str, *before: str) -> list[str]:
+        compiler = [str(self.ctx.tools.clang), *instrumented_compile_flags(self.ctx, PLAN), unset_bytes, *REPORTS_COMPARISONS, *before]
+        objects = [INPUT_TYPE_BY_SUFFIX, self.object(harness), self.object("runtime")]
+        return [*compiler, *self.ctx.spec.sources.editable, *objects, *WRAP_FLAGS, "-o", str(self.directory / program)]
+
     def build_steps(self, harness_text: str) -> dict[str, list[str]]:
-        ctx = self.ctx
-        clang, runtime = str(ctx.tools.clang), leanc_runtime_dir() / RUNTIME_SOURCE
-        objects = [str(self.directory / name) for name in ("harness.o", "runtime.o")]
-        compiler = [clang, *instrumented_compile_flags(ctx, PLAN), SAME_UNINITIALISED_BYTES, *REPORTS_COMPARISONS]
-        linked = [*ctx.spec.sources.editable, INPUT_TYPE_BY_SUFFIX, *objects, *WRAP_FLAGS, "-o"]
         return {
-            "compile the harness": self.harness_argv((*HARNESS_FLAGS, objects[0]), self.written("harness_replay.i", harness_text)),
-            "compile the runtime": [clang, *RUNTIME_FLAGS, objects[1], sandbox_visible_path(runtime)],
-            "build": [*compiler, *linked, str(self.directory / PROGRAM_NAME)],
-            "build without inlining": [*compiler, NO_INLINING, *linked, str(self.directory / PROGRAM_WITH_EVERY_CALL)],
+            "compile the harness": self.compile_harness(harness_text, SAME_UNINITIALISED_BYTES, "harness"),
+            "compile the runtime": self.compile_runtime(RUNTIME_SOURCE, "runtime"),
+            "build": self.link(PROGRAM_NAME, SAME_UNINITIALISED_BYTES, "harness"),
+            "build without inlining": self.link(PROGRAM_WITH_EVERY_CALL, SAME_UNINITIALISED_BYTES, "harness", NO_INLINING),
+        }
+
+    def steps_elsewhere(self, harness_text: str) -> dict[str, list[str]]:
+        moves = ("-Xlinker", self.object("moves"))
+        return {
+            "compile the harness with other unset bytes": self.compile_harness(harness_text, OTHER_UNINITIALISED_BYTES, "harness_elsewhere"),
+            "compile what moves the static objects": self.compile_runtime(MOVES_SOURCE, "moves"),
+            "build for other places": self.link(PROGRAM_ELSEWHERE, OTHER_UNINITIALISED_BYTES, "harness_elsewhere", *moves),
         }
 
     def places_of_check(self, text: str) -> tuple[Location, ...]:
@@ -286,7 +317,7 @@ class _Replay:
         location = finding.places[0] if len(finding.places) == 1 else None
         return Diagnostic(tool=TOOL, rule_id=RULE_ID, severity="error", message=text, location=location)
 
-    def request(self, paths: Sequence[ReplayInputs], options: ReplayOption, copies: int) -> bytes:
+    def request(self, paths: Sequence[ReplayInputs], options: ReplayOption, copies: int, place: int = 0) -> bytes:
         ctx, sources = self.ctx, self.ctx.spec.sources
         texts = [
             (ctx.snapshot_dir / source).read_text(encoding="utf-8", errors="replace")
@@ -295,16 +326,20 @@ class _Replay:
         limits = ReplayLimits(ctx.spec.tests.memory_mb, ctx.timeout(RUN_LIMIT_S), ctx.timeout(BUDGET_S))
         return replay_request(
             paths, copies=copies, constants=constants_spelled_in(texts), harness_text=texts[0], limits=limits, options=options,
+            place=place,
         )
 
-    def run(self, program: str, request: bytes) -> ProcResult:
+    def run(self, program: str, request: bytes, more_options: Sequence[str] = ()) -> ProcResult:
         ctx = self.ctx
         symbolizer = find_llvm_symbolizer(str(ctx.tools.clang), ctx.tools.clang_version, sandbox_active=ctx.sandbox.active)
+        env = sanitizer_env(PLAN, LIMITED_BY_THE_RUNTIME, symbolizer)
+        env["ASAN_OPTIONS"] = ":".join([env["ASAN_OPTIONS"], *more_options])
+        timeout_s = WALL_SECONDS_PER_CPU_SECOND * (ctx.timeout(BUDGET_S) + TIME_TO_REPORT_S)
         proc = ctx.run(
             [str(self.directory / program)],
-            limits=Limits(timeout_s=WALL_SECONDS_PER_CPU_SECOND * (ctx.timeout(BUDGET_S) + TIME_TO_REPORT_S)),
+            limits=Limits(timeout_s=timeout_s, max_output_bytes=MAX_PRINTED_BYTES),
             cwd=self.directory,
-            env_extra=sanitizer_env(PLAN, LIMITED_BY_THE_RUNTIME, symbolizer),
+            env_extra=env,
             stdin_data=request,
             mounts=SandboxMounts(ro=[str(self.directory)], rw=[]),
         )
@@ -322,6 +357,26 @@ class _Replay:
         has_all_results = proc.exit_code == FINISHED and len(endings.codes) >= len(paths)
         return endings if has_all_results else replace(endings, codes=(NO_RESULT_CODE,) * len(paths))
 
+    def runs_elsewhere(self, harness: ReplayHarness, runs: Sequence[NativeRun]) -> list[EndedElsewhere] | Diagnostic:
+        paths = [ReplayInputs(run.taken, exact=True) for run in runs]
+        ended: list[EndedElsewhere] = []
+        used_s = 0.0
+        if any(isinstance(self.clang(what, argv), str) for what, argv in self.steps_elsewhere(harness.text).items()):
+            return ended
+        for place in range(1, OTHER_PLACES + 1):
+            request = self.request(paths, ReplayOption.KEEPS_RUNS, copies=0, place=place)
+            proc = self.run(PROGRAM_ELSEWHERE, request, options_at_a_place(place))
+            endings = run_endings(proc.stdout)
+            if proc.exit_code == CONTRADICTION:
+                inputs = CHANGED_COPY if runs[len(endings.codes) - 1].is_copy else CHOSEN_BY_CBMC
+                return self.contradiction(inputs.format(values=listed_values(endings.taken, harness.sites, paths)), proc.stderr)
+            stopped = {run.taken: None for run, code in zip(runs, endings.codes, strict=False) if code not in SAYS_NOTHING}
+            ended.append(stopped | {run.taken: run for run in endings.finished})
+            used_s += proc.cpu_s
+            if used_s > self.ctx.timeout(BUDGET_S):
+                break
+        return ended
+
     def probe_that_only_cbmc_reaches(self, stopped: Sequence[ReplayInputs], not_reached: Sequence[Origin], sites: InputSites) -> Diagnostic | None:
         for trace in self.harness.traces:
             place, inputs = _probe_at_the_end(trace), replay_inputs(trace, sites)
@@ -335,7 +390,7 @@ class _Replay:
         chosen = [replay_inputs(trace, harness.sites) for trace in self.harness.traces]
         paths = paths_that_fit(list(dict.fromkeys(chosen)))
         request = self.request(paths, ReplayOption.REPLAYS_EVERY_PATH, copies=0)
-        endings = [run_endings(self.run(program, request).stdout).codes for program in RUN_OF]
+        endings = [run_endings(self.run(program, request).stdout).codes for program in (PROGRAM_NAME, PROGRAM_WITH_EVERY_CALL)]
         found = {inputs: _fails(codes, inputs.exact) for inputs, codes in zip(paths, zip_longest(*endings, fillvalue=NO_RESULT_CODE))}
         return [found.get(inputs) for inputs in chosen]
 
@@ -363,7 +418,11 @@ class _Replay:
         if invented is not None:
             return invented
         details = {**_counts(chosen_by_cbmc), "changed_copies": changed_copies, "probes_not_reached": [f"{place.file}:{place.line}" for place in not_reached]}
-        return Replayed(details, harness, endings.finished)
+        return Replayed(details, harness, endings.finished, partial(self.runs_elsewhere, harness))
+
+
+def options_at_a_place(place: int) -> tuple[str, str]:
+    return "detect_stack_use_after_return=0", f"redzone={REDZONES[place % len(REDZONES)]}"
 
 
 def _probe_at_the_end(trace: Sequence[dict]) -> Origin | None:

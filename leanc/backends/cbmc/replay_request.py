@@ -28,7 +28,7 @@ MAX_PATHS = 32
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 MAX_CONSTANTS = 4096
 MOST_NUMBERS_OF_A_RUN = 128
-REQUEST = "<QIIIIIII4x"
+REQUEST = "<QIIIIIIII"
 WORD_BITS = 64
 WORD_BYTES = 8
 FLOAT_FORMATS = {4: "<f", 8: "<d"}
@@ -40,7 +40,7 @@ CONSTANT_RE = re.compile(r"(?<![\w.])(?P<number>0[xX][0-9a-fA-F]{1,16}|0[bB][01]
 OCTAL_RE = re.compile(r"0[0-7]+")
 BASE_BY_PREFIX = {"0x": 16, "0b": 2}
 _NUMBERS = r"(?: [0-9]+:[0-9]+)*"
-RUN_ENDINGS_RE = re.compile(rf"(?P<codes>(?:[0-9]+c? )*)(?:\n(?P<taken>(?:[0-9a-f]{{2}})*))?(?P<finished>(?:\nc?{_NUMBERS};{_NUMBERS})*)(?:\n=(?P<reached>[0-9]+))?")
+RUN_ENDINGS_RE = re.compile(rf"(?P<codes>(?:[0-9]+c? )*)(?:\n(?P<taken>(?:[0-9a-f]{{2}})*))?(?P<finished>(?:\nc?{_NUMBERS};{_NUMBERS};(?:[0-9a-f]{{2}})*+)*)(?:\n=(?P<reached>[0-9]+))?")
 FROM_A_COMPARISON = COPY = "c"
 LEAF_RE = re.compile(rf"[^{re.escape(ValueKind.CONTINUED)}]{re.escape(ValueKind.CONTINUED)}*")
 
@@ -63,6 +63,7 @@ class NativeRun:
     inputs: tuple[tuple[int, int], ...]
     looks: tuple[tuple[int, int], ...]
     is_copy: bool = False
+    taken: bytes = b""
 
     @property
     def is_cut(self) -> bool:
@@ -110,12 +111,13 @@ def replay_request(
     harness_text: str,
     limits: ReplayLimits,
     options: ReplayOption = ReplayOption.NONE,
+    place: int = 0,
 ) -> bytes:
     seed = hashlib.sha256(harness_text.encode("utf-8")).digest()[:WORD_BYTES]
     times_ms = (int(limits.run_s * 1000), int(limits.total_s * 1000))
     header = struct.pack(
         REQUEST, int.from_bytes(seed, "little"), len(paths), copies, len(constants), limits.memory_mb, *times_ms,
-        options,
+        options, place,
     )
     words = struct.pack(f"<{len(paths) + len(constants)}Q", *(len(inputs.data) for inputs in paths), *constants)
     return b"".join([header, words, *(inputs.data for inputs in paths)])
@@ -147,7 +149,8 @@ def run_endings(printed: str) -> RunEndings:
     codes = tuple(int(code.removesuffix(FROM_A_COMPARISON)) for code in read["codes"].split())
     finished = (line.split(";") for line in read["finished"].splitlines()[1:])
     runs = tuple(
-        NativeRun(_numbers(inputs.removeprefix(COPY)), _numbers(looks), inputs.startswith(COPY)) for inputs, looks in finished
+        NativeRun(_numbers(inputs.removeprefix(COPY)), _numbers(looks), inputs.startswith(COPY), bytes.fromhex(taken))
+        for inputs, looks, taken in finished
     )
     return RunEndings(codes, bytes.fromhex(read["taken"] or ""), read["codes"].count(FROM_A_COMPARISON), runs, int(read["reached"] or 0))
 

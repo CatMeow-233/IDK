@@ -3,14 +3,14 @@ from __future__ import annotations
 import re
 import struct
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
-from itertools import combinations
+from itertools import combinations, groupby
 
 from leanc.backends.cbmc.argv import JSON_OUTPUT, build_cbmc_argv
 from leanc.backends.cbmc.execution import STAGE, TOOL, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate
-from leanc.backends.cbmc.native_replay import Replayed
+from leanc.backends.cbmc.native_replay import EndedElsewhere, Replayed
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, PROPERTY_VIOLATED
 from leanc.backends.cbmc.program_inputs import ProgramInputs, with_looks_in_the_harness
 from leanc.backends.cbmc.replay_harness import ReplayHarness
@@ -23,7 +23,7 @@ from leanc.rules.harness_looks import (
 )
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 
-__all__ = ["DETAIL_KEY", "MISSING", "NOT_COMPARED", "RULE_ID", "missing_native_run"]
+__all__ = ["DETAIL_KEY", "MISSING", "NOT_COMPARED", "NOT_FIXED", "RULE_ID", "missing_native_run"]
 
 DETAIL_KEY = "native_paths"
 RULE_ID = "native-path"
@@ -33,8 +33,10 @@ MAX_LISTED_VALUES = 6
 LEAST_TIMEOUT_S = 3.0
 LEAST_SHARE_S, SHARE, OTHER_TOOLS_S = 0.5, 0.25, 3.5
 COST_BESIDE_THE_VACUITY_RUN = 1.3
-COMPARED, MISSING, NOT_COMPARED = "compared", "missing", "not_compared"
+COMPARED, MISSING, NOT_COMPARED, NOT_FIXED = "compared", "missing", "not_compared", "not_fixed"
 ADDRESSES = range(5 << 44, 8 << 44)
+POINTER_BITS = 64
+ELEMENT_RE = re.compile(r"(?P<array>.+)\[(?P<at>[0-9]+)\]")
 NOT_A_NUMBER = 0x7FF8000000000000
 WORD = 1 << 64
 ENTRY_POINT_OPTION = "--function"
@@ -63,6 +65,10 @@ TOO_EXPENSIVE = (
 NOTHING_LOOKED_AT = (
     "no run of the compiled program to the end of the harness has a number to compare: a variable of the harness at a LEANC_REACH, or a number "
     "in an assertion"
+)
+NOTHING_FIXED = (
+    "the compiled program itself gives every such number, or the way through the harness, otherwise when its memory lies elsewhere or its "
+    "unset bytes are others"
 )
 DISAGREE = "CBMC and the compiled program disagree: with {inputs} the compiled program runs to the end of the harness, and "
 MISSING_NUMBER = (
@@ -99,11 +105,15 @@ def _numbers_at(place: int, numbers: Sequence[dict[int, list[int]]], any_more: s
     return _table("long long", f"{NUMBERS}{place}", rows), choice
 
 
-def _definitions(runs: Sequence[NativeRun], looks: int, functions: int, asks_at_each_look: bool = False) -> str:
+def _definitions(
+    runs: Sequence[NativeRun], looks: int, functions: int, asks_at_each_look: bool = False, not_fixed: Collection[int] = ()
+) -> str:
     numbers = [_by_place(run, looks) for run in runs]
     places = range(looks + functions + 1)
     any_more = f"{IS_CUT}[{RUN}][0]" if any(run.is_cut for run in runs) else "0"
-    tables, choices = zip(*(_numbers_at(place, numbers, any_more) for place in places if any(run[place] for run in numbers)))
+    asked = [place for place in places if place not in not_fixed and any(run[place] for run in numbers)]
+    tables, choices = zip(*(_numbers_at(place, numbers, any_more) for place in asked))
+    choices += tuple(f"case {place}: return 1;" for place in sorted(not_fixed))
     after_a_look = [f'__CPROVER_assert({SEEN}[0] != {number + 1}, "look");' for number in range(len(runs[0].looks))] if asks_at_each_look else []
     at_the_end = [f'__CPROVER_assert({RUN} != {number}, "native run");' for number in range(len(runs))]
     return f"""extern unsigned {RUN};
@@ -178,9 +188,39 @@ def _way_through(run: NativeRun) -> tuple[int, ...]:
     return tuple(place for place, _ in run.looks)
 
 
+def _eight_bytes_around(look: Look) -> tuple | None:
+    element = ELEMENT_RE.fullmatch(look.code) if look.is_beside and look.type in INTEGERS else None
+    if element is None:
+        return None
+    bits = INTEGERS[look.type].bits
+    return look.begin, element["array"], int(element["at"]) * bits // POINTER_BITS, bits
+
+
+def _addresses_in_smaller_numbers(looks: Sequence[Look], run: NativeRun) -> Iterator[set[int]]:
+    for eight_bytes, found in groupby(run.looks, lambda seen: _eight_bytes_around(looks[seen[0]])):
+        if eight_bytes is None:
+            continue
+        *_, bits = eight_bytes
+        numbers, together = list(found), POINTER_BITS // bits
+        for parts in (numbers[first : first + together] for first in range(0, len(numbers), together)):
+            if sum(value % (1 << bits) << bits * at for at, (_, value) in enumerate(parts)) in ADDRESSES:
+                yield {place for place, _ in parts}
+
+
+def _numbers_that_change(looks: Sequence[Look], runs: Sequence[NativeRun], ended: Sequence[EndedElsewhere]) -> frozenset[int]:
+    pairs = (pair for run in runs for found in ended if run.taken in found for pair in zip(run.looks, found[run.taken].looks, strict=True))
+    changed = {place for (place, value), (_, other) in pairs if value != other}
+    addresses = (places for run in runs for places in _addresses_in_smaller_numbers(looks, run))
+    return frozenset(changed.union(*(places for places in addresses if not changed.isdisjoint(places))))
+
+
+def _goes_the_same_way(run: NativeRun, ended: Sequence[EndedElsewhere]) -> bool:
+    others = (found[run.taken] for found in ended if run.taken in found)
+    return all(other is not None and _way_through(other) == _way_through(run) for other in others)
+
+
 def _runs_to_look_for(runs: Sequence[NativeRun], most: int) -> list[NativeRun]:
-    without_addresses = [run for run in runs if not any(value in ADDRESSES for _, value in (*run.inputs, *run.looks))]
-    different = {(run.inputs, run.looks): run for run in reversed(without_addresses)}.values()
+    different = {(run.inputs, run.looks): run for run in reversed(runs)}.values()
     left = [(run, _way_through(run), _kinds_of_numbers(run)) for run in reversed(different)]
     chosen: list[NativeRun] = []
     known: set[tuple] = set()
@@ -205,12 +245,13 @@ class _Comparison:
     harness: ReplayHarness
     looks: Sequence[Look]
     runs: Sequence[NativeRun]
+    not_fixed: frozenset[int] = frozenset()
 
     def reached(self, runs: Sequence[NativeRun], assertions: int, *, asks_at_each_look: bool = False) -> list[bool] | str:
         ctx = self.gate.ctx
         limits = replace(self.gate.limits, timeout_s=min(self.gate.limits.timeout_s, max(LEAST_TIMEOUT_S, _share_s(self.gate))))
         wraps = tuple(look.wrap(number) for number, look in enumerate(self.looks))
-        definitions = _definitions(runs, len(self.looks), len(self.harness.sites.functions), asks_at_each_look)
+        definitions = _definitions(runs, len(self.looks), len(self.harness.sites.functions), asks_at_each_look, self.not_fixed)
         try:
             texts = with_looks_in_the_harness(ctx, self.judged, wraps, f"{LOOK_DECLARATIONS}\n", _input_functions(self.harness), definitions)
         except RefusedCode as crossing:
@@ -232,12 +273,22 @@ class _Comparison:
         reached = self.reached(self.runs, len(self.runs))
         return reached if isinstance(reached, str) else [run for run, is_reached in zip(self.runs, reached, strict=True) if not is_reached]
 
+    def of_what_is_fixed(self, missing: Sequence[NativeRun], ended: Sequence[EndedElsewhere]) -> _Comparison:
+        same_way = [run for run in missing if _goes_the_same_way(run, ended)]
+        not_fixed = _numbers_that_change(self.looks, same_way, ended)
+        left = tuple(run for run in same_way if not not_fixed.issuperset(_way_through(run)))
+        return replace(self, runs=left, not_fixed=not_fixed)
+
+    def names_of_what_is_not_fixed(self) -> list[str]:
+        found = (self.looks[place] for place in sorted(self.not_fixed))
+        return list(dict.fromkeys(f"`{look.code}` at {look.file}:{look.line}" for look in found))
+
     def disagreement(self, run: NativeRun) -> Diagnostic:
         names = {number: name for name, number in self.harness.sites.functions.items()}
         inputs = [f"{names[number]}()={_shown(value, self.harness.input_types[number])}" for number, value in run.inputs]
         reached = self.reached([run], len(run.looks), asks_at_each_look=True)
         lacking = [] if isinstance(reached, str) else [look for look, is_reached in zip(run.looks, reached, strict=True) if not is_reached]
-        place, value = lacking[0] if lacking else run.looks[-1]
+        place, value = lacking[0] if lacking else [look for look in run.looks if look[0] not in self.not_fixed][-1]
         look = self.looks[place]
         location = Location(file=look.file, line=look.line)
         text = DISAGREE + (MISSING_NUMBER if lacking else OTHER_END)
@@ -286,4 +337,17 @@ def missing_native_run(gate: CbmcGate, judged: ProgramInputs, replayed: Replayed
         gate.details[DETAIL_KEY] = {NOT_COMPARED: missing}
         return None
     gate.details[DETAIL_KEY] = {COMPARED: len(comparison.runs), MISSING: len(missing)}
+    if not missing:
+        return None
+    ended = replayed.elsewhere(missing)
+    if isinstance(ended, Diagnostic):
+        return ended
+    found = len(comparison.runs) - len(missing)
+    comparison = comparison.of_what_is_fixed(missing, ended)
+    missing = comparison.missing_runs() if comparison.not_fixed and comparison.runs else comparison.runs
+    if isinstance(missing, str) or not found + len(comparison.runs):
+        gate.details[DETAIL_KEY] = {NOT_COMPARED: missing or NOTHING_FIXED}
+        return None
+    names = {NOT_FIXED: comparison.names_of_what_is_not_fixed()} if comparison.not_fixed else {}
+    gate.details[DETAIL_KEY] = {COMPARED: found + len(comparison.runs), MISSING: len(missing), **names}
     return comparison.disagreement(missing[0]) if missing else None

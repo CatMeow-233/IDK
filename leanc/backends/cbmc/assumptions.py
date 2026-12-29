@@ -41,6 +41,7 @@ UNREACHED_CODE_BASIS = (
 )
 NATIVE_PATHS_LABEL = "native runs that CBMC must have too"
 NATIVE_PATHS_ARE_EVIDENCE = "evidence that CBMC computes the program as the compiled one does, no proof"
+NOT_FIXED_BY_THE_PROGRAM = "left out, because the compiled program itself gives other values when its memory lies elsewhere or its unset bytes are others"
 NATIVE_REPLAY_LABEL = "native replay of the inputs that CBMC chose for paths through the harness"
 NATIVE_REPLAY_IS_EVIDENCE = (
     "without a failed check or a sanitizer report in the compiled program (evidence for these inputs, not a proof that CBMC and "
@@ -218,7 +219,10 @@ def native_paths_statement(paths: dict) -> str:
     compared = f"{NATIVE_PATHS_LABEL}: {paths['compared']} runs of the compiled program to the end of the harness"
     if paths["missing"]:
         return f"{compared}; CBMC does not have {paths['missing']} of them"
-    return f"{compared}; CBMC has each of them, with the same input and the same numbers where Lean C compares them in the harness: {NATIVE_PATHS_ARE_EVIDENCE}"
+    not_fixed = paths.get("not_fixed", [])
+    left_out = f"; {NOT_FIXED_BY_THE_PROGRAM}: {_shortened(not_fixed)}" if not_fixed else ""
+    same = "CBMC has each of them, with the same input and the same numbers where Lean C compares them in the harness"
+    return f"{compared}; {same}: {NATIVE_PATHS_ARE_EVIDENCE}{left_out}"
 
 
 def scope_assumptions(

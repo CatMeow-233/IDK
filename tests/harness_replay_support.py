@@ -13,6 +13,7 @@ from leanc.backends.cbmc.native_replay import (
     RUNTIME_FLAGS,
     RUNTIME_SOURCE,
     WRAP_FLAGS,
+    options_at_a_place,
 )
 from leanc.backends.cbmc.replay_inputs import HEADER, InputKind, ReplayInputs
 from leanc.backends.cbmc.replay_request import ReplayLimits, ReplayOption, RunEndings, replay_request, run_endings
@@ -67,6 +68,7 @@ def run_compiled(
     constants: tuple[int, ...] = (),
     cut: int | None = None,
     options: ReplayOption = ReplayOption.NONE,
+    place: int = 0,
 ) -> tuple[int, RunEndings, str]:
     request = replay_request(
         [ReplayInputs(path, exact=True) for path in paths],
@@ -75,8 +77,11 @@ def run_compiled(
         harness_text=body,
         limits=ReplayLimits(memory_mb=512, run_s=run_s, total_s=total_s),
         options=options,
+        place=place,
     )
     env = sanitizer_env(HARNESS_PLAN, LIMITED_BY_THE_RUNTIME, None)
+    if place:
+        env["ASAN_OPTIONS"] = ":".join((env["ASAN_OPTIONS"], *options_at_a_place(place)))
     proc = subprocess.run([str(program)], input=request[:cut], env=env, capture_output=True, timeout=PROGRAM_TIMEOUT_S, check=False)
     return proc.returncode, run_endings(proc.stdout.decode("ascii")), proc.stderr.decode("utf-8")
 

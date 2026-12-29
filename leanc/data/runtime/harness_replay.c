@@ -30,7 +30,8 @@ enum leaf_kind { LEAF_SIGNED = 's', LEAF_BOOL = 'b', LEAF_FLOAT = 'f', LEAF_POIN
 enum { KEEPS_RUNS = 1, REPLAYS_EVERY_PATH = 2 };
 enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, COPIES_AT_RANDOM = 256, MAX_RUNS_CUT_SHORT = 3 };
 enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 8192, MAX_CHANGED_BYTES = 1 << 16 };
-enum { MAX_NUMBERS = 128, MAX_KEPT_TEXT = 2 << 20, MOST_TEXT_OF_A_RUN = 128 * MAX_NUMBERS };
+enum { MAX_NUMBERS = 128, MAX_KEPT_TEXT = 4 << 20, MOST_TEXT_OF_THE_NUMBERS = 128 * MAX_NUMBERS };
+enum { LARGEST_MOVED = 1 << 17, STEP_ON_THE_STACK = 48, LEFT_ON_THE_STACK = 1 << 16 };
 enum { POLL_NS = 20 * 1000 * 1000, MS_PER_S = 1000, US_PER_MS = 1000, NS_PER_MS = 1000 * 1000, PAGES_PER_MB = 256, DIGITS = 24 };
 enum { WALL_TIME_PER_CPU_TIME = 4, CPU_CLOCK_BITS = 3, CPU_CLOCK_OF_A_PROCESS = 2 };
 
@@ -52,7 +53,7 @@ struct request {
     uint32_t run_ms;
     uint32_t total_ms;
     uint32_t options;
-    uint32_t unused;
+    uint32_t place;
 };
 struct input_header {
     uint32_t id;
@@ -174,6 +175,17 @@ static const char *decimal(unsigned long number, char digits[DIGITS])
         number /= 10;
     } while (number != 0);
     return at;
+}
+
+static char *append_hex(char *end, const unsigned char *bytes, size_t size)
+{
+    static const char HEX[] = "0123456789abcdef";
+    for (size_t at = 0; at < size; at++) {
+        *end++ = HEX[bytes[at] >> 4];
+        *end++ = HEX[bytes[at] & 15];
+    }
+    *end = 0;
+    return end;
 }
 
 static void put(int file, const char *text)
@@ -614,6 +626,30 @@ static int over_the_memory_limit(long run)
     return resident_pages / PAGES_PER_MB > request.memory_mb;
 }
 
+static void move_the_heap(void)
+{
+    for (size_t size = 1; size < LARGEST_MOVED; size += size / 8 + 1) {
+        for (uint32_t moved = 0; moved < request.place; moved++) {
+            (void)__real_malloc(size);
+        }
+    }
+}
+
+static void leave_other_bytes_on_the_stack(void)
+{
+    unsigned char left[LEFT_ON_THE_STACK];
+    fill_bytes(left, (unsigned char)request.place, sizeof left);
+}
+
+static void run_at_another_place(void)
+{
+    unsigned char moved[STEP_ON_THE_STACK * request.place];
+    fill_bytes(moved, 0, sizeof moved);
+    move_the_heap();
+    leave_other_bytes_on_the_stack();
+    (void)__real_main();
+}
+
 static _Noreturn void run_the_program(const struct path *path)
 {
     kernel(SYS_prctl, PR_SET_PDEATHSIG, SIGKILL, 0, 0);
@@ -626,7 +662,11 @@ static _Noreturn void run_the_program(const struct path *path)
     current = path;
     position = path->start;
     reports_left = learns ? MAX_REPORTS : 0;
-    (void)__real_main();
+    if (request.place == 0) {
+        (void)__real_main();
+    } else {
+        run_at_another_place();
+    }
     end_run(is_copy || position == path->end ? REPLAY_FINISHED : REPLAY_INPUT_LEFT);
 }
 
@@ -680,26 +720,24 @@ static void write_down(const struct numbers *numbers)
 
 static void write_down_the_run(void)
 {
-    if (!(request.options & KEEPS_RUNS) || shared->looks.count == 0 || kept_length + MOST_TEXT_OF_A_RUN > MAX_KEPT_TEXT) {
+    size_t most_text = MOST_TEXT_OF_THE_NUMBERS + 2 * shared->logged;
+    if (!(request.options & KEEPS_RUNS) || shared->looks.count == 0 || shared->log_is_cut || kept_length + most_text > MAX_KEPT_TEXT) {
         return;
     }
     kept_length = (size_t)(append(kept_runs + kept_length, is_copy ? "\nc" : "\n") - kept_runs);
     write_down(&shared->inputs);
     kept_length = (size_t)(append(kept_runs + kept_length, ";") - kept_runs);
     write_down(&shared->looks);
+    kept_length = (size_t)(append_hex(append(kept_runs + kept_length, ";"), shared->log, shared->logged) - kept_runs);
 }
 
 static void show_the_contradiction(void)
 {
-    static const char HEX[] = "0123456789abcdef";
     static char report[1 << 16];
     static char values[2 * MAX_SHOWN_BYTES + 1];
     size_t shown = shared->logged < MAX_SHOWN_BYTES ? shared->logged : MAX_SHOWN_BYTES;
     long length = kernel(SYS_lseek, report_fd, 0, SEEK_CUR, 0);
-    for (size_t at = 0; at < shown; at++) {
-        values[2 * at] = HEX[shared->log[at] >> 4];
-        values[2 * at + 1] = HEX[shared->log[at] & 15];
-    }
+    (void)append_hex(values, shared->log, shown);
     put(STDOUT_FILENO, "\n");
     put(STDOUT_FILENO, values);
     kernel(SYS_lseek, report_fd, 0, SEEK_SET, 0);
