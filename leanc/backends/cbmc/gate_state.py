@@ -366,7 +366,8 @@ class CbmcGate:
     def start_ahead(self, mode: Mode, limits: Limits | None = None) -> None:
         if self.inputs is None:
             raise ValueError("the CBMC translation units were not prepared")
-        argv = build_cbmc_argv(self.ctx, mode=mode, inputs=self.inputs.for_mode(mode), smaller=self.smaller_bounds)
+        inputs, needs_every_check = self.inputs.for_mode(mode), self.inputs.need_every_check
+        argv = build_cbmc_argv(self.ctx, mode=mode, inputs=inputs, smaller=self.smaller_bounds, needs_every_check=needs_every_check)
         self.ctx.ahead(argv, beside=self.search_beside(mode), **analysis_options(self.ctx, mode, limits or self.limits))
 
     def search_beside(self, mode: Mode) -> SearchBeside | None:
@@ -382,8 +383,8 @@ class CbmcGate:
         if mode not in self.reserved:
             self.reserve_record(mode)
         record = self.reserved.pop(mode)
-        inputs, beside = self.inputs.for_mode(mode), self.search_beside(mode)
-        run = execute_cbmc(self.ctx, mode, limits or self.limits, inputs, record.log_name, selected, self.smaller_bounds, beside)
+        inputs, needs_every_check, beside = self.inputs.for_mode(mode), self.inputs.need_every_check, self.search_beside(mode)
+        run = execute_cbmc(self.ctx, mode, limits or self.limits, inputs, record.log_name, selected, self.smaller_bounds, beside, needs_every_check)
         self.used_s += own_solver_s(run.proc)
         self.invocations.insert(record.position, run.invocation)
         if run.proc.beside is not None:

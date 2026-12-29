@@ -67,6 +67,7 @@ class WholeProgram:
     unions_that_start_open: frozenset[str] = frozenset()
     function_calls: frozenset[str] = frozenset()
     owners_of_unions: frozenset[str] = frozenset()
+    objects_that_change_unseen: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))

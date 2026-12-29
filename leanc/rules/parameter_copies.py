@@ -10,7 +10,7 @@ from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, declared_in
 from leanc.rules.writable_literals import kept_addresses
 
-__all__ = ["GIVEN_PREFIX", "STARTS_THE_OTHER_ARGUMENTS", "parameter_copies"]
+__all__ = ["GIVEN_PREFIX", "STARTS_THE_OTHER_ARGUMENTS", "object_of", "parameter_copies"]
 
 GIVEN_PREFIX = f"{INSERTED_PREFIX}given_"
 ENTRY_POINT = "main"
@@ -21,14 +21,14 @@ STARTS_THE_OTHER_ARGUMENTS = (
 )
 
 
-def _object_in(place: dict) -> str | None:
+def object_of(place: dict) -> str | None:
     named = next((part for part in parts_of_the_object(place) if part["kind"] in (REFERENCE, CALL, COMPOUND_LITERAL)), {})
     return named.get("referencedDecl", {}).get("id")
 
 
 def _pointed_to(function: dict) -> list[dict]:
     kept = {id(address) for address in kept_addresses(function)}
-    taken = {_object_in(inner(address)[0]) for address in taken_addresses(function) if id(address) in kept}
+    taken = {object_of(inner(address)[0]) for address in taken_addresses(function) if id(address) in kept}
     return [node for node in inner(function) if node["kind"] == PARAMETER_DECL and node["id"] in taken]
 
 

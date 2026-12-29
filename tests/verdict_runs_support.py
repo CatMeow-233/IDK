@@ -68,6 +68,10 @@ unsigned w_tally(const unsigned char *table, size_t count)
     struct view view = {to.p[totals.sum >> 32].name};
     strcat(view.name, count > 2 ? "LONGEST" : "a");
     unsigned total = w_steps[count & 1u](from.p->used);
+    {
+        unsigned none = 0, *of = &none;
+        total += *of;
+    }
     free(from.p);
     return total + w_copied((struct marked){{{1}}, "a", ""}, 1) + w_depth(1, 2.0f) - 2u;
 }

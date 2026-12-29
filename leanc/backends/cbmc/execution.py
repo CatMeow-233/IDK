@@ -121,8 +121,9 @@ def execute_cbmc(
     selected: Sequence[str] = (),
     smaller: Mapping[str, int] = APPROVED_BOUNDS,
     beside: Beside | None = None,
+    needs_every_check: bool = True,
 ) -> CbmcRun:
-    argv = build_cbmc_argv(ctx, mode=mode, inputs=inputs, selected=selected, smaller=smaller)
+    argv = build_cbmc_argv(ctx, mode=mode, inputs=inputs, selected=selected, smaller=smaller, needs_every_check=needs_every_check)
     proc = ctx.run(argv, beside=beside, **analysis_options(ctx, mode, limits))
     raw_path = new_raw_file(ctx, f"cbmc-{mode}")
     raw_path.write_text(proc.stdout, encoding="utf-8")

@@ -115,6 +115,10 @@ class ProgramInputs:
     def declaring_units(self) -> tuple[str, ...]:
         return self.vacuity or self.verify
 
+    @property
+    def need_every_check(self) -> bool:
+        return self.unconverted is not None or bool(self.program.objects_that_change_unseen)
+
     def for_mode(self, mode: Mode) -> tuple[str, ...]:
         models = self.with_known_zeros if self.zeros_are_known else {}
         library = tuple(models.get(path, path) for path in self.library)

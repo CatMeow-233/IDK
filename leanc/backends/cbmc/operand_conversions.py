@@ -33,6 +33,7 @@ from leanc.rules.clang_tree import IntegerType, MisreadCode, RefusedCode, Wrap, 
 from leanc.rules.constant_objects import constant_objects
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.direct_allocations import refuse_direct_allocations
+from leanc.rules.ended_objects import objects_that_change_unseen
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
@@ -368,7 +369,7 @@ class _Unit:
             *byte_flows(root, is_editable=self.source in self.ctx.spec.sources.editable), array_flows=inserted.array_flows,
             array_lengths=lengths,
             unions_with_pointers=unions.with_pointers, unions_that_start_open=unions.owners.start_open, function_calls=unions.owners.calls,
-            owners_of_unions=unions.owners.owners,
+            owners_of_unions=unions.owners.owners, objects_that_change_unseen=objects_that_change_unseen(root, view),
         )
         try:
             inserted.refuse_crossings(view, tells)

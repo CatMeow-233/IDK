@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pytest
 from loop_bounds_support import search_at_once, search_of, used_bounds
+from record_layout_support import layout_project, tally_source
 from verdict_runs_support import ALREADY_OVER, OBJECT_BITS, RIGHT, WRONG, bounds_of, every_part, marks_missing_in, recorded_steps
 
 from leanc.backends.cbmc import block_size_search, bounded_runs, known_zeros, run_cbmc
@@ -58,6 +59,13 @@ def test_every_step_carries_the_options_of_every_other_one(tmp_path, monkeypatch
     of_the_verdict, of_the_first = used["pointers"], used["stores"]
     assert of_the_verdict and used["vacuity"] == used["sliced"] == of_the_verdict and used["coverage"] == of_the_first
     assert {listed for step, listed, _ in ran if step in ("vacuity", "sliced", "coverage")} == {ran[-1][1]}
+
+
+@pytest.mark.parametrize("added, repeats", [("0", False), ("({ unsigned char none = 0; const unsigned char *at = &none; *at; })", True)], ids=["none", "one"])
+def test_a_check_is_repeated_only_where_an_object_ends_inside_a_function(tmp_path, added, repeats):
+    result = run_cbmc(layout_project(tmp_path, source=tally_source("", added)))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert {mode for mode, argv in result.details["argv"].items() if RETAIN_TRIVIAL_CHECKS in argv} == ({"verify"} if repeats else set())
 
 
 @pytest.mark.parametrize("first_try_s", [ALREADY_OVER, 60.0], ids=["listed sizes", "any size"])

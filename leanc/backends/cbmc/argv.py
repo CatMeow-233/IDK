@@ -78,13 +78,13 @@ def _property_check_flags(spec: Spec) -> list[str]:
     return flags
 
 
-def _mode_args(spec: Spec, mode: Mode) -> list[str]:
+def _mode_args(spec: Spec, mode: Mode, *, needs_every_check: bool) -> list[str]:
     if mode in VACUITY_MODES:
         return [SLICE_FORMULA] if mode == "sliced" else []
     if mode == "bounds":
         return [*ONLY_UNWINDING_ASSERTIONS]
     if mode in VERIFY_MODES:
-        return [*_property_check_flags(spec), RETAIN_TRIVIAL_CHECKS, SHOW_POINTS_TO_SETS]
+        return [*_property_check_flags(spec), *([RETAIN_TRIVIAL_CHECKS] if needs_every_check else []), SHOW_POINTS_TO_SETS]
     return [*COVERAGE_CRITERION, *(PRINT_COVERING_PATHS if mode == "paths" else ())]
 
 
@@ -142,6 +142,7 @@ def build_cbmc_argv(
     inputs: Sequence[str],
     selected: Sequence[str] = (),
     smaller: Mapping[str, int] = APPROVED_BOUNDS,
+    needs_every_check: bool = True,
 ) -> list[str]:
     if mode not in MODES:
         raise ValueError(f"unknown CBMC mode {mode!r} (expected one of {', '.join(MODES)})")
@@ -156,7 +157,7 @@ def build_cbmc_argv(
         cbmc,
         *inputs,
         *compile_translation(spec).semantic_args,
-        *_mode_args(spec, mode),
+        *_mode_args(spec, mode, needs_every_check=needs_every_check),
         *unwind_args(verification, smaller),
     ]
     if _cbmc_accepts_unwinding_assertions(mode):
