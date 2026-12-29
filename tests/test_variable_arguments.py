@@ -12,9 +12,9 @@ from leanc.backends.cbmc.evaluation_order import open_order
 from leanc.backends.cbmc.findings import HOW_TO_STAY_WITHIN_THE_LIMIT
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.foundation.status import Outcome
-from leanc.rules.argument_lists import LIST_NAMED_WITH_EFFECTS, LIST_USED_AGAIN, USED_AS_A_POINTER
+from leanc.rules.argument_lists import LIST_NAMED_WITH_EFFECTS, LIST_USED_AGAIN, STARTS_ELSEWHERE, USED_AS_A_POINTER
 from leanc.rules.inserted_checks import OTHER_ARGUMENT
-from leanc.rules.variable_arguments import PASSED_IN_AN_UNKNOWN_WAY
+from leanc.rules.variable_arguments import PASSED_IN_AN_UNKNOWN_WAY, TWO_LISTS_OF_PARAMETERS
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 
@@ -37,6 +37,7 @@ POSITIVE = (
     "static int F_c(int n, va_list ap) { va_list b; __builtin_va_copy(b, ap); int s = 0; while (n--) s += __builtin_va_arg(b, int) > 0; __builtin_va_end(b); "
     "return s; }\n"
 )
+FIRST = "static int F_c(va_list a, int k) { va_list b; @BEFORE@__builtin_va_copy(b, a); int r = __builtin_va_arg(b, int); __builtin_va_end(b); return r * 10 + k; }\n"
 CALLED = "}\nint F(int n) { return F_s(3, n, 2, 5); }"
 BEGIN = f"static int F_s(int n, ...) {{ {START}"
 RIGHT = {
@@ -91,6 +92,36 @@ RIGHT = {
     "read_by_address_then_handed": (
         f"{SUM}static int F_w(va_list *p) {{ return __builtin_va_arg(*p, int); }}\n{BEGIN}int r = F_w(&ap); r += F_v(n - 1, ap); {END}return r; {CALLED}"
     ),
+    "started_behind_another_parameter": (
+        "static int F_s(const char *text, int n, ...) { va_list ap, b; __builtin_va_start(ap, text); int k = n; __builtin_va_start(b, k); "
+        f"int r = __builtin_va_arg(ap, int) * 10 + __builtin_va_arg(b, int); __builtin_va_end(b); {END}__builtin_va_start(ap, n + 0); r = r * 10 + __builtin_va_arg(ap, int); "
+        f"{END}__builtin_va_start(ap, (n)); r = r * 10 + __builtin_va_arg(ap, int); {END}return r; }}\nint F(int n) {{ return F_s(\"a\", 9, n + 4, 2); }}"
+    ),
+    "not_read_at_all": (
+        f"static int F_n(int n, va_list ap) {{ (void)ap; return n; }}\nstatic int F_m(int n, va_list ap) {{ return n; }}\n"
+        f"{BEGIN}int r = F_m(n, ap); r = r * 10 + __builtin_va_arg(ap, int); r = r * 10 + F_n(n, ap); {END}return r; {CALLED}"
+    ),
+    "copied_behind_an_assertion": (
+        "void __assert_fail(const char *, const char *, unsigned, const char *) __attribute__((noreturn));\n"
+        + FIRST.replace("@BEFORE@", "(k < 9) ? (void)0 : __assert_fail(\"k\", \"f\", 1, \"g\"); ")
+        + f"{BEGIN}int r = F_c(ap, 1); r = r * 10 + __builtin_va_arg(ap, int); {END}return r; {CALLED}"
+    ),
+    "copied_on_one_path": f"{FIRST.replace('@BEFORE@', 'if (k == 1) return 0; else ')}{BEGIN}int r = F_c(ap, 1); r += F_c(ap, 2); r = r * 10 + __builtin_va_arg(ap, int); {END}return r; {CALLED}",
+    "stepped_beside_a_copy": f"{FIRST.replace('@BEFORE@', '')}{BEGIN}int r = F_c(ap, __builtin_va_arg(ap, int)); {END}return r; {CALLED}",
+    "stepped_beside_a_reader": f"static int F_w(int k, va_list ap) {{ return k * 10 + __builtin_va_arg(ap, int); }}\n{BEGIN}int r = F_w(__builtin_va_arg(ap, int), ap); {END}return r; {CALLED}",
+    "ended_through_a_pointer": (
+        f"struct F_r {{ va_list ap; int k; }};\n{SUM}static int F_w(struct F_r *r, int n, ...) {{ __builtin_va_start(r->ap, n); int s = F_v(n, r->ap); __builtin_va_end(r->ap); return s; }}\n"
+        "int F(int n) { struct F_r r; return F_w(&r, 3, n, 2, 5); }"
+    ),
+    "a_struct_from_a_list": (
+        "struct F_r { int k; char t[4]; }; static struct F_r F_w(va_list ap) { struct F_r r = {__builtin_va_arg(ap, int), \"abc\"}; return r; }\n"
+        f"static void F_x(int *r, va_list ap) {{ *r += __builtin_va_arg(ap, int); }}\n{BEGIN}va_list b; __builtin_va_copy(b, ap); int r = F_w(ap).k; F_x(&r, b); __builtin_va_end(b); {END}return r; {CALLED}"
+    ),
+    "compared_and_classified": (
+        "static int F_s(int n, ...) { va_list ap; __builtin_va_start(ap, n); int r = __builtin_isless(__builtin_va_arg(ap, double), 1.5); "
+        "r = r * 2 + __builtin_isgreater(1.0f, (float)__builtin_va_arg(ap, double)); r = r * 2 + (__builtin_isinf_sign(__builtin_va_arg(ap, double)) != 0); "
+        f"r = r * 5 + __builtin_fpclassify(0, 1, 4, 3, 2, __builtin_va_arg(ap, double)); {END}return r; }}\nint F(int n) {{ return F_s(4, n * 1.0, n / 2.0f, n > 1 ? __builtin_inf() : 0.0, n * 0.5); }}"
+    ),
     "two_calls_in_one_expression": f"{SUM}{BEGIN}int r = F_v(n, ap); {END}return r; }}\nint F(int n) {{ return F_s(3, n, 2, 5) - F_s(1, n); }}",
 }
 USED_AGAIN = {
@@ -105,6 +136,26 @@ USED_AGAIN = {
         f"return s; {CALLED}"
     ),
     "behind_a_pointer": f"{SUM}static int F_w(va_list *p) {{ return __builtin_va_arg(*p, int); }}\n{BEGIN}int r = F_v(1, ap); r += F_w(&ap); {END}return r; {CALLED}",
+    "read_under_a_second_name": (
+        "static int F_w(va_list a, va_list same) { va_list b; int last = __builtin_va_arg(same, int); __builtin_va_copy(b, a); int r = __builtin_va_arg(b, int); __builtin_va_end(b); "
+        f"return r * 10 + last; }}\n{BEGIN}int r = F_w(ap, ap); {END}return r; {CALLED}"
+    ),
+    "read_through_its_address": f"{FIRST.replace('int k', 'va_list *k').replace('* 10 + k', '').replace('@BEFORE@', '(void)__builtin_va_arg(*k, int); ')}{BEGIN}int r = F_c(ap, &ap); {END}return r; {CALLED}",
+    "read_at_file_scope": (
+        f"static va_list F_a; static int F_next(void) {{ return __builtin_va_arg(F_a, int); }}\n{FIRST.replace('@BEFORE@', 'k += F_next(); ')}"
+        f"static int F_s(int n, ...) {{ __builtin_va_start(F_a, n); int r = F_c(F_a, 1); __builtin_va_end(F_a); return r; {CALLED}"
+    ),
+    "copied_again_behind_a_label": (
+        "static int F_w(va_list a, va_list *p) { va_list b; int i = 0, r = 0; again: __builtin_va_copy(b, a); r = r * 10 + __builtin_va_arg(b, int); __builtin_va_end(b); "
+        f"r += __builtin_va_arg(*p, int); if (i++ < 1) goto again; return r; }}\n{BEGIN}int r = F_w(ap, &ap); {END}return r; {CALLED}"
+    ),
+    "replaced_while_it_is_held": (
+        f"static int F_w(va_list a, va_list *p, va_list *q) {{ __builtin_va_copy(*p, *q); return __builtin_va_arg(a, int); }}\n"
+        f"{BEGIN}va_list b; __builtin_va_copy(b, ap); (void)__builtin_va_arg(b, int); int r = F_w(ap, &ap, &b); __builtin_va_end(b); {END}return r; {CALLED}"
+    ),
+    "handed_behind_the_list_of_parameters": (
+        f"static int F_w(int k, ...) {{ return k; }}\n{BEGIN}int r = F_w(1, ap); r += __builtin_va_arg(ap, int); {END}return r; {CALLED}"
+    ),
 }
 READ_WRONGLY = {
     "float_as_float": "float s = __builtin_va_arg(ap, float); r = s > 1;} int F(int n) { return F_s(1, 1.5f); }",
@@ -129,6 +180,9 @@ REFUSED = {
         PASSED_IN_AN_UNKNOWN_WAY, "__builtin_va_arg(ap, struct mixed)",
     ),
     "struct { int a; } s; int g(int, ...); int f(void) { return g(1, s); }": (PASSED_IN_AN_UNKNOWN_WAY, "s"),
+    "int f(int n, ...) { va_list ap; { int n = 3; __builtin_va_start(ap, n); } return __builtin_va_arg(ap, int); }": (STARTS_ELSEWHERE, "__builtin_va_start(ap, n)"),
+    **{f"int g(int, ...); int h(int); int f(int n) {{ typedef int fn(int, ...); {{ typedef {other}; {used} }} fn *p = g; return p(1, n, 0.5); }}": (TWO_LISTS_OF_PARAMETERS, "fn")
+       for other, used in (("int fn(int)", "fn *q = h; n = q(n);"), ("int fn(int, int, ...)", "fn *q = 0; (void)q;"))},
 }
 LISTED = "typedef __builtin_va_list va_list; int kept;\n"
 NEXT = "static int next(va_list ap) { return __builtin_va_arg(ap, int); }\n"
@@ -186,6 +240,14 @@ def test_cbmc_itself_refutes_promoted_arguments(tmp_path):
         assert any(why.startswith("dereference failure: pointer outside object bounds") for why in failed)
 
 
+def test_cbmc_itself_starts_behind_the_parameter_that_is_named(tmp_path):
+    shapes = {"start": f"static int F_s(int m, int n, ...) {{ va_list ap; __builtin_va_start(ap, m); int r = __builtin_va_arg(ap, int); {END}return r; }}\nint F(int n) {{ return F_s(2, 7, n); }}"}
+    values = results_of_the_build(tmp_path, TYPES, shapes, range(4))
+    program = f"{TYPES}{named(shapes)}{compared_for_any_argument(values, 1)}"
+    assert failed_checks(tmp_path, HEAD + program) == {("main", "start")}
+    assert failed_checks(tmp_path, converted(tmp_path, program)) == {("main", "start is reached")}
+
+
 @pytest.mark.parametrize("name", USED_AGAIN)
 def test_a_list_that_is_used_again_is_a_limit_and_no_counterexample(tmp_path, name):
     program = _of_any_number(name, USED_AGAIN[name])
@@ -204,7 +266,7 @@ def test_an_argument_of_another_type_is_reported(tmp_path, name):
 def test_what_lean_c_cannot_check_is_refused_with_a_way_out(tmp_path, code):
     why, shown = REFUSED[code]
     problem = checked_text(tmp_path, f"{HEAD}typedef __builtin_va_list va_list;\n{code}\n", ()).text
-    assert problem.outcome is Outcome.INCONCLUSIVE and f"{SOURCE}:2: {why.format(code=shown)}" in problem.summary
+    assert problem.outcome is Outcome.INCONCLUSIVE and f"{SOURCE}:2: {why.format(code=shown, name=shown if why == TWO_LISTS_OF_PARAMETERS else 'n')}" in problem.summary
 
 
 @pytest.mark.parametrize("code", ORDERS)

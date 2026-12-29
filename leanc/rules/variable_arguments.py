@@ -14,7 +14,7 @@ from leanc.rules.library_models import FORMAT_ARGUMENT
 from leanc.rules.memory_places import POINTER_TYPE_RE
 from leanc.rules.union_arrays import ADDED_MEMBER
 
-__all__ = ["PASSED_IN_AN_UNKNOWN_WAY", "ArgumentsOfAnyType", "arguments_of_any_type", "extra_arguments"]
+__all__ = ["PASSED_IN_AN_UNKNOWN_WAY", "TWO_LISTS_OF_PARAMETERS", "ArgumentsOfAnyType", "arguments_of_any_type", "extra_arguments"]
 
 OF_THE_TOOLS = ("__builtin_", "__CPROVER_")
 FLOATING, WITHOUT_A_FLOATING_NUMBER = 1, 2
@@ -23,6 +23,10 @@ MORE_ARGUMENTS = "..."
 PASSED_IN_AN_UNKNOWN_WAY = (
     "`{code}` is an argument behind the list of parameters whose type has no name, or holds floating-point numbers beside other members, so Lean C "
     "cannot check that it is read as what it was passed as; pass a pointer to it, or its members one by one"
+)
+TWO_LISTS_OF_PARAMETERS = (
+    "two function types with different lists of parameters have the name `{name}` in this file, so Lean C cannot tell which arguments of this call "
+    "stand behind the list; give the types different names"
 )
 _PARAMETERS_RE, _TOKEN_RE = re.compile(r"\((?!\*)"), re.compile(r"[(),]|\.\.\.")
 _NAME_OF_A_TYPE_RE, _READ_TYPE_RE = re.compile(r"(?:(?:struct|union) )?[\w$]+"), re.compile(r"\s*,([^{}]+)\)")
@@ -48,9 +52,11 @@ def extra_arguments(call: dict, typedefs: dict[str, set[str]]) -> list[dict]:
     if function.startswith(OF_THE_TOOLS):
         return []
     spelled = spelled_type(callee.get("type"))
-    meant = typedefs.get(spelled.removesuffix(POINTER).strip(), {spelled})
-    [parameters, *others] = set(map(_parameters_before_the_others, meant))
-    return [] if parameters is None or others else given[parameters:]
+    name = spelled.removesuffix(POINTER).strip()
+    [parameters, *others] = set(map(_parameters_before_the_others, typedefs.get(name, {spelled})))
+    if others:
+        raise MisreadCode(TWO_LISTS_OF_PARAMETERS.format(name=name), source_offset(call))
+    return [] if parameters is None else given[parameters:]
 
 
 @dataclass(frozen=True)
