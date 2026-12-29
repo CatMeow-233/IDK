@@ -319,7 +319,7 @@ class _Code:
         for union in (node for node in self.unit.nodes() if node.get("tagUsed") == UNION and self.shapes.holds_a_pointer(self.origins.place_of_a_record(node))):
             members = {self.origins.members[field["id"]]: self.origins.type_of(field) for field in fields_of(union)}
             bits = {self.origins.members[field["id"]] for field in fields_of(union) if BIT_FIELD_MARK in field}
-            whole = [member for member, place in members.items() if self.shapes.carries(place) and element(place) == place and member not in bits]
+            whole = [member for member, place in members.items() if self.shapes.carries(place) and member not in bits]
             for member in whole:
                 self.graph.join(member, whole[0])
             used = {member: place for member, place in members.items() if member in read}
