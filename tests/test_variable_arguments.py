@@ -149,6 +149,10 @@ USED_AGAIN = {
         "static int F_w(va_list a, va_list *p) { va_list b; int i = 0, r = 0; again: __builtin_va_copy(b, a); r = r * 10 + __builtin_va_arg(b, int); __builtin_va_end(b); "
         f"r += __builtin_va_arg(*p, int); if (i++ < 1) goto again; return r; }}\n{BEGIN}int r = F_w(ap, &ap); {END}return r; {CALLED}"
     ),
+    "replaced_before_the_copy": (
+        f"{FIRST.replace('int k', 'va_list *k').replace('* 10 + k', '').replace('@BEFORE@', '__builtin_va_copy(k[0], k[1]); ')}"
+        f"{BEGIN}va_list b[2]; __builtin_va_copy(b[0], ap); __builtin_va_copy(b[1], ap); (void)__builtin_va_arg(b[1], int); int r = F_c(b[0], b); {END}return r; {CALLED}"
+    ),
     "replaced_while_it_is_held": (
         f"static int F_w(va_list a, va_list *p, va_list *q) {{ __builtin_va_copy(*p, *q); return __builtin_va_arg(a, int); }}\n"
         f"{BEGIN}va_list b; __builtin_va_copy(b, ap); (void)__builtin_va_arg(b, int); int r = F_w(ap, &ap, &b); __builtin_va_end(b); {END}return r; {CALLED}"

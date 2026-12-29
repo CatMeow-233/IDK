@@ -249,6 +249,17 @@ SHAPES = {
         "static const char *F_t(int n) { struct names p = {\"ab\", \"\"}; return n ? F_t(n - 1) ? \"yes\" : 0 : (n < 0 ? 0 : p.last[0] ? 0 : \"end\"); }\n"
         "int F(int n) { const char *t = F_t(n) ?: 0, *u = n & 1 ? 0 : \"abc\"; return (t ? t[0] : 1) * 10 + (u ? (int)(u + 2 - u) + u[1] : 3); }"
     ),
+    "a_table_or_nothing": (
+        "int F(int n) { struct message list[2] = {messages[n], {1, {{2, n}}}}, *end = (n >= 0 ? list : 0) + 1; end->as.parts[n & 1] += (float)n / 3.0f; "
+        "const int *p = (n < 4 ? list[1].as.parts : (void *)0) + (n & 1); struct names s = {\"ab\", \"\"}; strcpy(n > 4 ? 0 : s.last, n < 9 ? s.first : 0); signed char low = 127; low++; int r = n ? F(0) / n : 0; "
+        "return (int)(end - (n < 9 ? list : 0)) * 100 + *p + (low < 0, (n < 9 ? list : 0))[1].kind + s.last[0] + (n < 9 ? cells : 0)[n].bytes[1] + r; }"
+    ),
+    "numbers_compared_as_they_are_read": (
+        "static int F_c(__builtin_va_list ap) { __builtin_va_list b; __builtin_va_copy(b, ap); int n = 0; while (!__builtin_isnan(__builtin_va_arg(b, double))) n++; __builtin_va_end(b); return n; }\n"
+        "static int F_v(int m, int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, m); int k = F_c(ap), r = 0; for (int i = 0; i < k; i++) "
+        "r += __builtin_isless(__builtin_va_arg(ap, double), shares[i] / 3.0f) * 2 + __builtin_isgreater(shares[i] / 2.0f, 1.0f / (i + 1)); __builtin_va_end(ap); return r * 10 + k; }\n"
+        "int F(int n) { float f = shares[n]; f /= 7.0f; return F_v(1, 2, f, n / 4.0, __builtin_nanf(\"\")) + (n ? F(n - 1) : 0); }"
+    ),
     "a_table_of_literals": (
         "static const struct message F_t[2] = {(struct message){1, {{5, 6}}}, ((struct message){2, {.bits = {3, 4, 127}}})};\n"
         "int F(int n) { static union cell c = (union cell){.word = 0x01020304u}; static struct message m = (struct message){3, {.text = \"xyz\"}}; "
