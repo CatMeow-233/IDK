@@ -220,6 +220,7 @@ class CbmcGate:
             unreached_code=self.details["unreached_code"],
             own_models=self.details["library_models"]["own"],
             native_replay=self.details["native_replay"],
+            address_reads=sorted(self.inputs.program.address_reads) if self.inputs else [],
             smaller_bounds=self.runs["verify"].smaller if "verify" in self.runs else {},
         )
         self.details["assumptions"] = scope + solver_statements(self.details["solver"])

@@ -6,6 +6,7 @@ from enum import Enum
 from itertools import chain
 from typing import NamedTuple
 
+from leanc.rules.address_reads import AddressRead
 from leanc.rules.array_flows import copies_a_text_unseen
 from leanc.rules.byte_flows import bytes_reach_a_truth_value
 from leanc.rules.clang_tree import RefusedCode, Wrap, shortened, wrapped
@@ -68,6 +69,7 @@ class WholeProgram:
     function_calls: frozenset[str] = frozenset()
     owners_of_unions: frozenset[str] = frozenset()
     objects_that_change_unseen: frozenset[str] = frozenset()
+    address_reads: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
@@ -142,6 +144,7 @@ class Insertions:
     array_flows: frozenset[str] = frozenset()
     unions: UnionTexts = UnionTexts()
     steps: tuple[Wrap, ...] = ()
+    address_reads: tuple[AddressRead, ...] = ()
 
     def with_pointer_checks(self, asked: PointerChecks) -> Insertions | None:
         if not asked.are_made:
@@ -173,6 +176,9 @@ class Insertions:
             Layer("the name of a member array", tuple(self._exact_accesses(program))),
             Layer("a step written as an assignment", self.steps),
         )
+
+    def with_address_reads(self, text: str, program: WholeProgram) -> str:
+        return _text_with((*self.layers(program), Layer("the question for an address in a number", tuple(read.wrap for read in self.address_reads))), text)
 
     def refuse_crossings(self, text: str, program: WholeProgram) -> None:
         for checks in (PointerChecks.NONE, PointerChecks.EVERY_ACCESS, PointerChecks.COPIED_POINTERS):

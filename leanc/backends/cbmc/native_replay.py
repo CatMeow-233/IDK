@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from leanc.backends.cbmc.address_reads import paths_to_address_reads
 from leanc.backends.cbmc.execution import STAGE, TOOL, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.replay_harness import ReplayHarness, declared_for_replay, read_harness
@@ -348,7 +349,8 @@ def replay_harness(
 def _paths_through_the_harness(gate: CbmcGate) -> list[list[dict]]:
     covering = [test.get("trace") for test in gate.runs["paths"].output.tests] if "paths" in gate.runs else []
     probes = gate.runs["vacuity"].output.results or [] if "vacuity" in gate.runs else []
-    traces = (*covering, *(result.get("trace") for result in probes if is_reach_probe(result)))
+    addresses = paths_to_address_reads(gate) if reason_not_to_replay(gate.ctx) is None else []
+    traces = (*addresses, *covering, *(result.get("trace") for result in probes if is_reach_probe(result)))
     return [steps_of(trace) for trace in traces if trace]
 
 

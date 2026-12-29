@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -16,6 +16,7 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.lang.clang_ast import PLACE_KEY
+from leanc.rules.address_reads import AddressRead, address_reads
 from leanc.rules.address_values import refuse_address_values
 from leanc.rules.array_flows import concerns, every_slot, followed_slots
 from leanc.rules.array_indexes import array_index_checks, text_checks
@@ -141,6 +142,9 @@ class ReadUnit:
     def mandatory_checks_beside(self, program: WholeProgram) -> str:
         return self.inserted.mandatory_checks(self.checked, program)
 
+    def with_address_reads(self, program: WholeProgram) -> str:
+        return self.inserted.with_address_reads(self.checked, program)
+
     def with_order_checks(self, checks: tuple[Wrap, ...]) -> ReadUnit:
         return replace(self, inserted=replace(self.inserted, order=checks))
 
@@ -196,13 +200,18 @@ class _Unit:
 
     def refused(self, code: RefusedCode, view: str, text: str) -> ToolProblem:
         outcome = Outcome.INCONCLUSIVE if isinstance(code, MisreadCode) else Outcome.ERROR
-        if code.offset is None:
-            return self.problem(str(code), outcome)
-        origin = origin_lines(text)[view.encode("utf-8").count(b"\n", 0, code.offset)]
-        if origin is None:
-            return self.problem(str(code), outcome)
-        place = Location(file=snapshot_file(self.ctx)(origin.file) or origin.file, line=origin.line)
-        return self.problem(f"{place.short()}: {code}", outcome, place=place)
+        [place] = [None] if code.offset is None else self.places_of([code.offset], view, text)
+        return self.problem(str(code) if place is None else f"{place.short()}: {code}", outcome, place=place)
+
+    def places_of(self, offsets: Iterable[int], view: str, text: str) -> list[Location | None]:
+        data, origins, shown = view.encode("utf-8"), origin_lines(text), snapshot_file(self.ctx)
+        found = (origins[data.count(b"\n", 0, offset)] for offset in offsets)
+        return [origin and Location(file=shown(origin.file) or origin.file, line=origin.line) for origin in found]
+
+    def shown_reads(self, reads: Sequence[AddressRead], view: str, text: str) -> frozenset[str]:
+        places = self.places_of([read.wrap.begin for read in reads], view, text) if reads else []
+        placed = zip(reads, places, strict=True)
+        return frozenset(f"`{read.member}` beside `{read.pointer}` at {place.short() if place else self.source}" for read, place in placed)
 
     def problem(
         self, why: str, outcome: Outcome = Outcome.ERROR, function: str = FILE_SCOPE, place: Location | None = None
@@ -343,7 +352,7 @@ class _Unit:
         return Insertions(
             changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
-            array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code),
+            array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code), address_reads=tuple(address_reads(code)),
         )
 
     def read(self, text: str, root: dict, tree: Unit, lengths: frozenset[str]) -> ReadUnit:
@@ -370,6 +379,7 @@ class _Unit:
             array_lengths=lengths,
             unions_with_pointers=unions.with_pointers, unions_that_start_open=unions.owners.start_open, function_calls=unions.owners.calls,
             owners_of_unions=unions.owners.owners, objects_that_change_unseen=objects_that_change_unseen(root, view),
+            address_reads=self.shown_reads(inserted.address_reads, view, text),
         )
         try:
             inserted.refuse_crossings(view, tells)

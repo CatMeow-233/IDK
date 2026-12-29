@@ -44,6 +44,11 @@ NATIVE_REPLAY_IS_EVIDENCE = (
     "without a failed check or a sanitizer report in the compiled program (evidence for these inputs, not a proof that CBMC and "
     "the compiled program agree)"
 )
+ADDRESS_READ_AS_A_NUMBER = (
+    "CBMC does not notice when the program reads an address as a number: it takes the place inside the object for it, often 0, the compiled "
+    "program the address. these numbers share their bytes with a pointer in a union, so check in the code before each of them that a number was "
+    "stored there"
+)
 NOTHING_REPLAYED = "so nothing was compared with the compiled program"
 
 
@@ -224,6 +229,7 @@ def scope_assumptions(
     unreached_code: dict | None = None,
     own_models: Sequence[str] = (),
     native_replay: dict | None = None,
+    address_reads: Sequence[str] = (),
     smaller_bounds: Mapping[str, int] | None = None,
 ) -> list[str]:
     verification = ctx.spec.verification
@@ -246,6 +252,8 @@ def scope_assumptions(
     statements += [f"{INPUT_BOUND_LABEL}: {_bound_text(bound)}" for bound in verification.input_bounds]
     if static_state:
         statements.append(static_state_statement(static_state))
+    if address_reads:
+        statements.append(f"{ADDRESS_READ_AS_A_NUMBER}: {_shortened(list(address_reads))}")
     statements += _model_statements(ctx) + own_models_statements(own_models)
     if platform:
         statements.append(f"C semantics as modelled by CBMC for {platform}")

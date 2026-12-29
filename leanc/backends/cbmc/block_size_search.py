@@ -21,6 +21,7 @@ __all__ = [
     "are_few",
     "arrays_are_the_cost",
     "cpu_s_of_the_first_try",
+    "for_at_most",
     "found_sizes",
     "limits_of_the_first_try",
     "may_list_sizes",
@@ -43,7 +44,7 @@ RECORDS_OF_A_BYTE = (
 )
 
 
-def _for_at_most(limits: Limits, timeout_s: float) -> Limits:
+def for_at_most(limits: Limits, timeout_s: float) -> Limits:
     return replace(limits, timeout_s=min(limits.timeout_s, timeout_s))
 
 
@@ -53,7 +54,7 @@ def may_list_sizes(models: LibraryModels | None) -> bool:
 
 def limits_of_the_first_try(gate: CbmcGate) -> Limits:
     if may_list_sizes(gate.models) and not (gate.models.typed_blocks_first or gate.models.sizes_are_settled):
-        return _for_at_most(gate.limits, FIRST_TRY_S)
+        return for_at_most(gate.limits, FIRST_TRY_S)
     return gate.limits
 
 
@@ -80,7 +81,7 @@ def arrays_are_the_cost(run: CbmcRun) -> bool:
 
 
 def found_sizes(gate: CbmcGate, models: LibraryModels, *, quickly: bool = False) -> FoundSizes | None:
-    ctx, limits = gate.ctx, _for_at_most(gate.limits, QUICK_SEARCH_S if quickly else SEARCH_S)
+    ctx, limits = gate.ctx, for_at_most(gate.limits, QUICK_SEARCH_S if quickly else SEARCH_S)
     texts = texts_that_note_sizes(ctx, gate.inputs, models.with_blocks_by_size(None))
     usual = {} if quickly or gate.search is None or gate.smaller_bounds else gate.search.with_usual_rounds
     for bounds in [gate.smaller_bounds, *([usual] if usual else [])]:

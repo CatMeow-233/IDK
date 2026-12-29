@@ -59,6 +59,7 @@ __all__ = [
     "preprocessed_harness",
     "record_program",
     "texts_that_note_sizes",
+    "with_address_reads",
     "with_exact_stores",
     "with_library_models",
     "with_pointer_checks",
@@ -71,7 +72,7 @@ VERIFY_DIR = "verify"
 VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
 POINTERS_SUFFIX, STORES_SUFFIX, ARRAYS_SUFFIX = "_pointers", "_stores", "_arrays"
-OPERANDS_DIR = "operands"
+OPERANDS_DIR, ADDRESS_READS_DIR = "operands", "address_reads"
 WHOLE_PROGRAM_FILE = "whole_program.json"
 PARENT_DIR = ".."
 EDITABLE_ROLE = "editable source"
@@ -486,6 +487,12 @@ def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs, checks: Poin
 def with_exact_stores(ctx: BackendContext, inputs: ProgramInputs, lost: Collection[LostStore], records: Collection[str]) -> ProgramInputs:
     exact = [read.with_exact_stores(lost, records) for _, read in inputs.read]
     return _written_again(ctx, inputs, exact, STORES_SUFFIX, _write(_build_root(ctx), HIDDEN_PLACE_UNIT, hidden_place_model()))
+
+
+def with_address_reads(ctx: BackendContext, inputs: ProgramInputs) -> tuple[str, ...]:
+    texts = ((unit.target, normalised_vacuity_text(read.with_address_reads(inputs.program))) for unit, read in inputs.read)
+    models = tuple(inputs.read_by_the_probes.get(path, path) for path in inputs.library)
+    return (*(_write(_build_root(ctx) / ADDRESS_READS_DIR, target, text) for target, text in texts), *models)
 
 
 def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:
