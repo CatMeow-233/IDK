@@ -134,17 +134,17 @@ MORE_CONSTANTS_ONLY_CLANG_COMPUTES = {
         Shape("static size_t w_f(int c) { char a = 1, b = 2; return sizeof(c ? a : b); }", "w_f(1)"),
         "is 1 for CBMC and 4 for clang",
     ),
-    "test for a constant expression of the Linux kernel": (
-        Shape(
-            "#define W_CONSTANT(x) sizeof(*(8 ? ((void *)((long)(x) * 0l)) : (int *)8))\n"
-            "static size_t w_f(int n) { return 5 - W_CONSTANT(n); }",
-            "w_f(1)",
-        ),
-        "is 4 for CBMC and 1 for clang",
-    ),
 }
 AGREEING_CONSTANTS = {
     "nothing to compare": (Shape("static int w_f(void) { return 0; }", "w_f()"), 0),
+    "test for a constant expression of the Linux kernel": (
+        Shape(
+            "#define W_CONSTANT(x) sizeof(*(8 ? ((void *)((long)(x) * 0l)) : (int *)8))\n"
+            "static size_t w_f(int n) { return 5 - W_CONSTANT(n) - W_CONSTANT(3); }",
+            "w_f(1)",
+        ),
+        2,
+    ),
     "size of a typedef parameter name's array": (
         Shape(
             "typedef int (*w_cmp)(const void *a, const void *b);\n#define W_N(x) (sizeof (x) / sizeof (x)[0])\n"
