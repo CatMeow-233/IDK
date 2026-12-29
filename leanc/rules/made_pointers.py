@@ -15,7 +15,7 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.known_forms import Result, library_function
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL
-from leanc.rules.place_types import UNKNOWN_TYPE, PlaceTypes, behind, element, in_any_file, is_whole
+from leanc.rules.place_types import UNKNOWN_TYPE, PlaceTypes, behind, element, is_whole
 from leanc.rules.pointer_bytes import fields_of
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER
 from leanc.rules.pointer_sources import ASSIGNMENT, CONDITIONAL_WITHOUT_A_MIDDLE, NULL_POINTER, ONLY_THE_LAST, OTHER_TYPE, STATEMENT_EXPRESSION, is_a_pointer
@@ -55,7 +55,7 @@ UNKNOWN = Flow(Maker(Form.UNKNOWN, UNKNOWN_TYPE))
 
 
 def memory_of(place: str) -> str:
-    return f"memory of {in_any_file(element(place))}"
+    return f"memory of {element(place)}"
 
 
 def result_of(function: str) -> str:

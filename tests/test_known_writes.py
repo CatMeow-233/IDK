@@ -8,7 +8,7 @@ import known_object_support
 import pytest
 from known_object_support import cbmc, failed, read_unit
 from known_writes_support import (
-    ANOTHER_FILE, BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, FILES, HELD, HELPERS, KNOWN, READING, UNKNOWN_DECLARATIONS, alone, file_of, forms, functions,
+    BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, FILES, HELD, HELPERS, KNOWN, OTHER_FILES, READING, UNKNOWN_DECLARATIONS, alone, file_of, forms, functions,
 )
 
 from leanc.backends.cbmc.insertions import PointerChecks
@@ -130,9 +130,16 @@ def test_a_walk_through_an_object_made_arbitrary_is_refuted(tmp_path):
 @pytest.mark.parametrize("name", FILES)
 def test_the_files_of_a_program_are_read_together(tmp_path, name):
     first, is_known = FILES[name]
-    second = file_of(ANOTHER_FILE[name], with_records=False)
-    units = [read_unit(tmp_path, text).tree for text in (file_of(first), second)]
+    units = [read_unit(tmp_path, text).tree for text in (file_of(first), *(file_of(text, with_records=False) for text in OTHER_FILES[name]))]
     assert the_tables_refuse(units) != is_known and not the_tables_refuse(units[1:])
+
+
+def test_a_call_without_its_last_argument_is_no_known_call(tmp_path):
+    unit = read_unit(tmp_path, alone("memset(&one, 0, sizeof one);")).tree
+    assert not the_tables_refuse([unit])
+    [call] = [node for node in unit.nodes() if node["kind"] == CALL and called_function(node) == "memset"]
+    children(call).pop()
+    assert has_an_unknown_form([unit])
 
 
 def test_a_program_that_cannot_be_read_may_cut_a_pointer(tmp_path):

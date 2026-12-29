@@ -11,7 +11,7 @@ from leanc.rules.pointer_bytes import UNION, fields_of, records_by_name
 from leanc.rules.pointer_checks import VECTOR_LENGTH
 from leanc.rules.typeof_types import names_of_types
 
-__all__ = ["BYTES", "FUNCTION", "UNKNOWN_TYPE", "VOID", "PlaceTypes", "Shape", "Shapes", "behind", "element", "has_a_name", "in_any_file", "is_a_pointer_type", "is_a_row_of", "is_whole"]
+__all__ = ["BYTES", "FUNCTION", "UNKNOWN_TYPE", "VOID", "PlaceTypes", "Shape", "Shapes", "behind", "element", "has_a_name", "is_a_pointer_type", "is_a_row_of", "is_whole"]
 
 POINTER, UNKNOWN_TYPE, FUNCTION, VOID, LIST_OF_ARGUMENTS = "*", "?", "code", "void", {"__builtin_va_list": {"struct __va_list_tag[1]"}}
 BYTES = frozenset({"char", "signed char", "unsigned char", "_Bool"})
@@ -52,10 +52,6 @@ def is_a_pointer_type(place: str) -> bool:
 
 def is_whole(place: str) -> bool:
     return is_a_pointer_type(place) or element(place) in AS_WIDE_AS_A_POINTER
-
-
-def in_any_file(place: str) -> str:
-    return _FILE_RE.sub("", place)
 
 
 class Field(NamedTuple):
@@ -143,7 +139,7 @@ class PlaceTypes:
         return Shape(record["tagUsed"], tuple(map(self._field, (field for field in fields_of(record) if NAME_KEY in field or BIT_FIELD_MARK not in field))))
 
     def _field(self, field: dict) -> Field:
-        place, name = in_any_file(self.of(spelled_type(field["type"]))), element(spelled_type(field["type"]).strip())
+        place, name = _FILE_RE.sub("", self.of(spelled_type(field["type"]))), element(spelled_type(field["type"]).strip())
         records = self.named.get(element(place), ())
         at = _UNNAMED_RE.fullmatch(name)
         record = self.unnamed.get(at[1]) if at is not None else records[0] if len(records) == 1 else None

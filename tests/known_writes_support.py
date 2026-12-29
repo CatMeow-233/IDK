@@ -120,7 +120,9 @@ CUT = {
     "a table that ends in a record": "{ struct table table = {1, 2, {{&end}, {0}}}; memset(&table, 0, rare ? 12 : 8); one.next = table.rows[0].link; }",
     "a table cleared by a number of bytes": "{ struct table table = {1, 2, {{&end}, {0}}}; if (rare) memset(&table, 0, 12); one.next = table.rows[0].link; }",
     "a record without a name": "{ struct { size low, high; struct cell *link; } plain = {1, 2, &end}; memset(&plain, 0, rare ? 12 : 8); one.next = plain.link; }",
-    "half of a pointer as a bit-field": "{ union { struct cell *cell; unsigned long low : 32; } half = {&end}; half.low *= !rare; one.next = half.cell; }",
+    "half of a pointer as a bit-field": "{ union { struct cell *cell; unsigned long low : 32; } half = {&end}; if (rare) half.low = 0; one.next = half.cell; }",
+    "half of a pointer through the address of a union": "{ union { size half[2]; struct cell *cell; } turned = {.cell = &end}; size *at = (size *)&turned; if (rare) *at = 0; one.next = turned.cell; }",
+    "the first pointer of a record through its address": f"{{ struct view view = {{&one.level}}; size **at = (size **)&view; (*at)[{FAR}] = 0; }}",
     "a copy that ends in a record": "{ struct table table = {1, 2, {{&end}, {0}}}, none = {0}; memcpy(&table, &none, rare ? 12 : 8); one.next = table.rows[0].link; }",
     "a copy of another record": "{ struct front front = {&end, 1, 2}; struct longer longer; memcpy(&longer, &front, sizeof longer); one.next = longer.link; }",
     "a record that ends in a union": "{ struct slot slot = {1, 2, {&end}}; memset(&slot, 0, rare ? 12 : 8); one.next = slot.as.link; }",
@@ -228,12 +230,18 @@ FILES = {
     "one name for two records": ("static struct other kept; static void put(struct other *other) { other->low = 1; } static void start(void) { put(&kept); }", True),
     "one name for two records behind void": ("void take(void *); static struct other kept; static void start(void) { take(&kept); }", False),
     "a private function of another file": (CALLS_SWAB, False),
+    "a pointer kept by a file that does not know the record": (
+        "void keep(struct other **, struct other *); static struct longer longer; static void start(void) { struct other *kept; keep(&kept, (struct other *)&longer); kept->low = 0; }", False,
+    ),
 }
-ANOTHER_FILE = {
-    "a record of both files": "\n\nstruct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; static void set(struct item *item) { item->level = 1; }",
-    "one name for two records": "struct other { size low, high; struct cell *link; }; static void set(struct other *other) { other->low = 1; }",
-    "one name for two records behind void": "struct other { size low, high; struct cell *link; }; void take(void *place) { struct other *other = place; other->low = 1; }",
-    "a private function of another file": "static void swab(const void *from, void *to, long length) { (void)from; (void)to; (void)length; }",
+OTHER_FILES = {
+    "a record of both files": ("\n\nstruct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; static void set(struct item *item) { item->level = 1; }",),
+    "one name for two records": ("struct other { size low, high; struct cell *link; }; static void set(struct other *other) { other->low = 1; }",),
+    "one name for two records behind void": ("struct other { size low, high; struct cell *link; }; void take(void *place) { struct other *other = place; other->low = 1; }",),
+    "a private function of another file": ("static void swab(const void *from, void *to, long length) { (void)from; (void)to; (void)length; }",),
+    "a pointer kept by a file that does not know the record": (
+        "struct other; void keep(struct other **at, struct other *other) { *at = other; }", "struct other { size low, high; struct cell *link; }; static void set(struct other *other) { other->low = 1; }",
+    ),
 }
 
 
