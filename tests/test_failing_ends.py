@@ -154,6 +154,17 @@ def test_the_bounded_gate_reports_the_status_of_the_harness(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("declared, end", [("char where[8];", "abort();"), ("int seen, more;", "exit(3);"), ("char where[8], more;", "abort();")])
+def test_a_harness_that_ends_directly_behind_a_declaration_is_replayed(tmp_path, declared, end):
+    harness = SIMPLE.replace("int main", "#include <stdlib.h>\nint main").replace("    assert(doubled == value + value);", f"    if (doubled != value + value) {{{declared}{end}}}")
+    wrong = run_cbmc(replay_project(tmp_path / "wrong", harness, source=WRONG_SOURCE))
+    [failure] = wrong.failures
+    assert wrong.outcome is Outcome.FAIL and "The compiled program fails with these inputs too" in failure.explanation, failure.explanation
+    right = run_cbmc(replay_project(tmp_path / "right", harness))
+    assert right.outcome is Outcome.PASS and right.details["native_replay"]["inputs"] > 0, right.summary
+
+
+@pytest.mark.usefixtures("needs_toolchain")
 def test_the_inserted_checks_do_not_stand_for_assertions_that_the_harness_lost(tmp_path):
     result = run_cbmc(replay_project(tmp_path, SWITCHED_OFF))
     assert result.outcome is Outcome.ERROR and result.details["harness_assertions"] == {"in_source": 1, "cbmc_properties": 0}, result.summary

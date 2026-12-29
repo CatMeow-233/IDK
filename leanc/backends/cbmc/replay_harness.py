@@ -147,6 +147,7 @@ class _Harness:
                 self.functions[name] = self.next_identifier()
 
     def read_declarations(self, statement: dict, in_block: bool) -> None:
+        filled = ""
         for variable in inner(statement):
             if variable["kind"] != VAR_DECL or "init" in variable or variable.get("storageClass") in NOT_AUTOMATIC:
                 continue
@@ -156,9 +157,9 @@ class _Harness:
                 self.variables[place] = None
                 continue
             self.variables[place] = identifier = self.next_identifier()
-            filled = f" leanc_replay_input({identifier}, (void *)&{name}, sizeof {name});"
-            behind = statement["range"]["end"]["offset"] + 1
-            self.insertions.append(Wrap(behind, behind, filled, ""))
+            filled += f" leanc_replay_input({identifier}, (void *)&{name}, sizeof {name});"
+        behind = statement["range"]["end"]["offset"] + 1
+        self.insertions += [Wrap(behind, behind, "", filled)] if filled else []
 
     def read_assignment(self, node: dict) -> None:
         sides = inner(node)
