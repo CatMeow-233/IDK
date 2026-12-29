@@ -84,6 +84,10 @@ STEPPED = {
         "without_a_middle": "*((a ?: NONE) + 1) + ((n > 1 ? spare : NONE) ?: a)[2] * 100",
         "kept_in_a_variable": "({ const int *end = (n > 0 ? spare : NONE) + 3; end[-1] + (int)(end - spare); })",
     }.items()},
+    "of_a_type_without_a_name": (
+        "static struct { int x; char y; } F_u[3] = {{1, 2}, {3, 4}, {5, 6}}; "
+        "int F(int n) { return n ? ((n > 0 ? F_u : 0) + 1)->x * 10 + (n > 0 ? F_u : (void *)0)[n - 1].y : 7; }"
+    ),
     "in_static_objects": (
         "enum { NO, YES }; static const int *const F_p = YES ? spare : (void *)0, *F_t[2] = {NO ? spare : 0, 1 ? (int[]){4, 5} : 0};\n"
         "int F(int n) { static const int *k = 1 ? spare : 0; static const char *s = 1 ? \"abcde\" : (void *)0; return F_p[n] + (F_t[n & 1] ? F_t[n & 1][1] : 1) * 10 + *(k + 1) + s[n]; }"
