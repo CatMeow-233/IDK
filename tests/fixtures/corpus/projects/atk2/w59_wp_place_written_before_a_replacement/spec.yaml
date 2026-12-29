@@ -1,0 +1,27 @@
+leanc_spec: 1
+spec_id: w59-wp-place-written-before-a-replacement
+version: 1
+title: "a call that writes through a parameter before it replaces it, beside a read of that place"
+requirement: |
+  Return 1 for every seed.
+language: {name: c, standard: c17}
+target:
+  function: settle
+  signature: "int settle(unsigned seed)"
+  params:
+    - {name: seed, type: "unsigned", description: "a small number"}
+  returns: {type: int, description: "always 1"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
