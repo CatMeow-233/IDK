@@ -37,16 +37,19 @@ def _text_with(layers: Iterable[Layer], text: str) -> str:
 
 
 def _refuse_crossings(layers: Iterable[Layer], text: str) -> None:
-    inserted = ((wrap, layer.what) for layer in layers for wrap in layer.wraps if wrap.begin < wrap.end)
+    inserted: dict[Wrap, str] = {}
+    for layer in layers:
+        inserted |= dict.fromkeys((wrap for wrap in layer.wraps if wrap not in inserted), layer.what)
     still_open: list[tuple[Wrap, str]] = []
-    for wrap, what in sorted(inserted, key=lambda found: (found[0].begin, -found[0].end)):
+    for wrap, what in sorted(inserted.items(), key=lambda found: (found[0].begin, -found[0].end)):
         while still_open and still_open[-1][0].end <= wrap.begin:
             still_open.pop()
         if still_open and (still_open[-1][0].end < wrap.end or still_open[-1][0].opening == COMMENT_START):
             outer, other = still_open[-1]
-            code = text.encode("utf-8")[outer.begin : wrap.end].decode("utf-8", "replace")
+            code = text.encode("utf-8")[outer.begin : max(outer.end, wrap.end)].decode("utf-8", "replace")
             raise RefusedCode(CROSSING.format(one=other, other=what, code=shortened(code)), outer.begin)
-        still_open.append((wrap, what))
+        if wrap.begin < wrap.end:
+            still_open.append((wrap, what))
 
 
 def _in_parentheses(checks: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
@@ -72,10 +75,10 @@ class WholeProgram:
     owners_of_unions: frozenset[str] = frozenset()
     objects_that_change_unseen: frozenset[str] = frozenset()
     address_reads: frozenset[str] = frozenset()
+    moved_elements: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
-    moved_elements: frozenset[str] = frozenset()
 
     @property
     def bytes_in_truth_values(self) -> bool:
