@@ -129,6 +129,9 @@ ORDER_MATTERS = {
     "a cursor another function may move": "static unsigned put(struct sink *s) { struct sink *at = s; follow(&at); at->len = 1; return 0; } unsigned f(void) { return second.len + put(&first); }",
     "a cursor to the next one": "static unsigned put(struct sink *s) { struct sink *at = s->next; at->len = 1; return 0; } unsigned f(void) { return second.len + put(&first); }",
     "a cursor from a replaced parameter": "static unsigned put(unsigned *p, unsigned *q) { p = q; unsigned *at = p; *at = 5; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return b + put(&a, &b); }",
+    "a place written before its parameter is replaced": "static unsigned put(unsigned *p, unsigned *q) { *p = 5; p = q; *p = 5; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return a + put(&a, &b); }",
+    "a parameter that is replaced only if it is null": "static unsigned put(unsigned *p, unsigned *q) { if (!p) p = q; *p = 5; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return a + put(&a, &b); }",
+    "a cursor from a parameter that is replaced later": "static unsigned put(unsigned *p, unsigned *q) { unsigned *at = p; p = q; *at = *p; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return a + put(&a, &b); }",
     "cursors that take each other's place": "static unsigned put(unsigned *p, unsigned *q) { unsigned *at = p, *to = q; while (*p--) { unsigned *old = at; at = to; to = old; } *at = 5; return 0; } "
     "unsigned f(void) { unsigned a = 1, b = 2; return b + put(&a, &b); }",
     "variable arguments": "int f(int n, ...) { va_list a; va_start(a, n); int r = va_arg(a, int) - va_arg(a, int); va_end(a); return r; }",
