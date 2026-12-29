@@ -11,6 +11,7 @@ from front_end_words_support import run_in
 from record_layout_support import HARNESS, SOURCE_FILE, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.operand_conversions import NAME_IN_USE
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import ZERO_DIVISOR
 from leanc.rules.number_macros import NAN_WITH_OTHER_BITS
@@ -167,6 +168,21 @@ def test_cbmc_itself_computes_an_operand_several_times(tmp_path):
 def test_a_nan_with_other_bits_is_refused_with_a_way_out(tmp_path, code, shown):
     problem = checked_text(tmp_path, f"{HEAD}double nan(const char *);\n{code}\n", ()).text
     assert problem.outcome is Outcome.INCONCLUSIVE and f"{SOURCE}:2: {NAN_WITH_OTHER_BITS.format(code=shown)}" in problem.summary
+
+
+@pytest.mark.parametrize("code, name", [
+    ("int f(double lean_c_right) { return __builtin_isgreater(1.5, lean_c_right); }", "lean_c_right"),
+    ("struct s { double d; }; int g(int, ...); int f(struct s lean_c_union_value) { return g(1, lean_c_union_value); }", "lean_c_union_value"),
+])
+def test_a_name_of_the_inserted_code_is_refused(tmp_path, code, name):
+    problem = checked_text(tmp_path, f"{HEAD}{code}\n", ()).text
+    assert problem.outcome is Outcome.ERROR and NAME_IN_USE.format(name=name) in problem.summary
+
+
+def test_a_check_inside_code_that_is_replaced_is_refused(tmp_path):
+    code = "int f(double y, double x) { return __builtin_fpclassify((int)y, 1, 4, 3, 2, x++); }"
+    problem = checked_text(tmp_path, f"{HEAD}{code}\n", ()).text
+    assert problem.outcome is Outcome.ERROR and "the value of a macro of <math.h>" in problem.summary and "each would end inside the other" in problem.summary
 
 
 @pytest.mark.usefixtures("needs_layout_tools")

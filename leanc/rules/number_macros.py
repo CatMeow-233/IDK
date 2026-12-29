@@ -55,7 +55,7 @@ def _not_a_number(code: EvaluatedCode, call: dict, around: dict[int, dict]) -> I
     yield instead_of(source_offset(call), end_offset(call), _with_these_bits(kind, is_negative=False))
 
 
-def _name(call: dict, code: str = "") -> Wrap:
+def _name(call: dict, code: str) -> Wrap:
     function = children(call)[0]
     return instead_of(source_offset(function), end_offset(function), code)
 
@@ -64,9 +64,9 @@ def _compared(call: dict, condition: str) -> tuple[Wrap, ...]:
     _, left, right = children(call)
     kind = spelled_type(left["type"])
     return (
-        _name(call),
-        Wrap(source_offset(left), end_offset(left), f"({{ {kind} {LEFT_VALUE} = (", ")"),
-        Wrap(source_offset(right), end_offset(right), f"{RIGHT_VALUE} = (", f"); (int)({condition}); }})"),
+        instead_of(source_offset(call), source_offset(left), f"({{ {kind} {LEFT_VALUE} = ("),
+        instead_of(end_offset(left), source_offset(right), f"), {RIGHT_VALUE} = ("),
+        instead_of(end_offset(right), end_offset(call), f"); (int)({condition}); }})"),
     )
 
 
@@ -74,11 +74,12 @@ def _read_once(code: EvaluatedCode, call: dict) -> tuple[Wrap, ...]:
     _, *others, number = children(call)
     if may_be_read_again(number):
         return ()
-    begin = source_offset(number)
-    before = [(source_offset(others[0]), begin)] if others else []
-    given = "".join(code.text.encode("utf-8")[slice(*place)].decode("utf-8").replace("\n", " ") for place in before)
-    opening, again = f"({{ {spelled_type(number['type'])} {CHECKED_VALUE} = (", f"{called_function(call)}({given}{CHECKED_VALUE}); }})"
-    return _name(call), *(instead_of(*place) for place in before), Wrap(begin, end_offset(number), opening, f"); {again}")
+    before, (begin, end) = source_offset(others[0]) if others else source_offset(number), (source_offset(number), end_offset(number))
+    given = code.text.encode("utf-8")[before:begin].decode("utf-8").replace("\n", " ")
+    return (
+        instead_of(source_offset(call), begin, f"({{ {spelled_type(number['type'])} {CHECKED_VALUE} = ("),
+        instead_of(end, end_offset(call), f"); {called_function(call)}({given}{CHECKED_VALUE}); }})"),
+    )
 
 
 def number_macros(code: EvaluatedCode) -> tuple[Wrap, ...]:
