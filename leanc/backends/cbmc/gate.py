@@ -9,7 +9,7 @@ from leanc.backends.cbmc.bounded_runs import shown_bounds
 from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platform_architecture
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.cost import stopped_in_the_solver
-from leanc.backends.cbmc.coverage import coverage_by_file, unreached_code
+from leanc.backends.cbmc.coverage import coverage_by_file, entered_functions, unreached_code
 from leanc.backends.cbmc.exact_stores import run_with_exact_stores, use_blocks_that_hold_every_store
 from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
@@ -59,6 +59,7 @@ from leanc.backends.cbmc.record_layouts import RecordLayouts, check_record_layou
 from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.static_state import editable_static_objects
 from leanc.backends.cbmc.symbol_names import misread_names
+from leanc.backends.cbmc.target_entry import read_the_calls, record_the_target
 from leanc.backends.cbmc.vacuity_stage import check_vacuity, start_vacuity, vacuity_run_wanted
 from leanc.backends.cbmc.verdict_runs import run_for_the_verdict
 from leanc.foundation.models import Diagnostic, Location, StageResult
@@ -205,6 +206,7 @@ def _record_unreached_code(gate: CbmcGate, verify_run: CbmcRun) -> None:
         return
     harness = gate.ctx.spec.verification.harness
     gate.details["unreached_code"] = {"files": unreached_code(goals, [*editable, harness])}
+    record_the_target(gate, entered_functions(goals, editable))
     if gate.ctx.spec.verification.coverage:
         _record_coverage(gate, coverage)
 
@@ -305,6 +307,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if inputs.trees is not None and inputs.order is not None:
         gate.report_order(inputs.order)
         gate.refuse_names(misread_names(inputs.trees))
+        read_the_calls(gate)
     tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
     if not isinstance(tables, ToolProblem):
         harness_table, editable_tables = tables
@@ -409,6 +412,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     judged, gate.inputs = gate.inputs, as_written
     gate.use_bounds(shown_bounds(first_run))
     _record_unreached_code(gate, first_run)
+    if gate.gap_reasons:
+        return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(gate.gap_reasons))
     disagreement = replay_natively(gate)
     if not isinstance(disagreement, Diagnostic):
         disagreement = missing_native_run(gate, judged, disagreement)

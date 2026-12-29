@@ -39,6 +39,11 @@ UNREACHED_CODE_BASIS = (
     "after an assumption that blocks every path, code on the line of its function's closing brace, a static function that "
     "nothing refers to, a function with a __CPROVER_HIDE label"
 )
+TARGET_ENTERED = {
+    True: " calling {target}()",
+    False: "; no execution enters {target}()",
+    None: "; whether an execution enters {target}() was not determined",
+}
 NATIVE_PATHS_LABEL = "native runs that CBMC must have too"
 NATIVE_PATHS_ARE_EVIDENCE = "evidence that CBMC computes the program as the compiled one does, no proof"
 NOT_FIXED_BY_THE_PROGRAM = "left out, because the compiled program itself gives other values when its memory lies elsewhere or its unset bytes are others"
@@ -239,6 +244,7 @@ def scope_assumptions(
     static_state: list[str] | None = None,
     unmeasured_release: str | None = None,
     unreached_code: dict | None = None,
+    target_entered: bool | None = None,
     own_models: Sequence[str] = (),
     native_replay: dict | None = None,
     smaller_bounds: Mapping[str, int] | None = None,
@@ -251,8 +257,8 @@ def scope_assumptions(
         + ", ".join(ctx.spec.effective_cbmc_checks())
         + " - plus every assertion of the approved harness; other properties are not checked",
         (
-            f"inputs as constrained by the approved harness {verification.harness} (its code and its LEANC_ASSUME preconditions) "
-            f"calling {ctx.spec.target.function}(); executions outside these constraints are not covered"
+            f"inputs as constrained by the approved harness {verification.harness} (its code and its LEANC_ASSUME preconditions)"
+            f"{TARGET_ENTERED[target_entered].format(target=ctx.spec.target.function)}; executions outside these constraints are not covered"
         ),
     ]
     if unmeasured_release:
