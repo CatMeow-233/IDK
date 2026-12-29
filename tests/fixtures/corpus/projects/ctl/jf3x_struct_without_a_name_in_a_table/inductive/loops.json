@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/tally.c", "line": 5, "invariant": ["0 <= i", "i <= t->n", "0 <= s", "s <= i"], "assigns": ["i", "s"], "decreases": "t->n - i"}, {"file": "src/tally.c", "line": 15, "invariant": ["0 <= i", "i <= n", "t.n == n"], "assigns": ["i", "t.items"], "decreases": "n - i"}]}
