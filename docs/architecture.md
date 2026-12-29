@@ -72,7 +72,7 @@ import，但**模組**依賴圖必須無循環。`leanc` 內部的 import 一律
   讀取 DFCC 保留初始值的可編輯物件）、`annotation`（契約 ↔ 迴圈位置、claimed 函式入口、verify / vacuity 文字；迴圈前的文字在 `rules/loop_fronts`，連結前的改名在 `rules/loop_names`，兩種意義的型別名稱在 `type_names`，跨位元組的位元欄位在 `rules/bit_field_writes`）→ `link`、`program`
   （`goto-cc --verbosity 2`，可信單元先、可編輯單元後；連結前比對各單元符號表中可信單元與可編輯單元都定義的名稱，並拒絕定義位置不指向任何檔案、又不是 CBMC 內建物件的定義；未宣告函式）、`symbols`（連結後符號表：可信符號綁定、`$link` 重新命名、
   `leanc_` 名稱、claimed 函式與 `main`、回傳型別）、`library_calls`（拒絕沒有模型能回答的函式庫呼叫）、`loop_state`（DFCC 不檢查也不遺忘的迴圈狀態）、`loops`（`--dfcc main --apply-loop-contracts`、`--show-loops`、殘留迴圈）、`linked_program`（DFCC 開始前的程式：緊接迴圈的條件跳躍、多於宣告的引數）→
-  `build`（verify 與 vacuity 兩個程式）→ `steps`（工具執行、限制、逾時）、`lost_accesses` 與 `stand_ins`（verify 之前：CBMC 送到替身物件的寫入與重複讀取）、`runs`（cbmc argv：強制檢查、unwind）、`checks`（harness
+  `linking`（由文字編譯並連結出程式：可信單元、各可編輯單元的順序與共用型別、函式庫模型、DFCC）→ `build`（讀取與檢查檔案，verify 與 vacuity 兩個程式）→ `steps`（工具執行、限制、逾時）、`lost_accesses` 與 `stand_ins`（verify 之前：CBMC 送到替身物件的寫入與重複讀取）、`runs`（cbmc argv：強制檢查、unwind）、`checks`（harness
   規則斷言、無法判定的性質、harness 斷言數量）、`evidence`（契約 ↔ CBMC 迴圈與五個迴圈類別）、`bounded_look`（即將通過時，不帶契約的有界執行）、`remedies`（失敗性質的解決辦法文字）、`assigned_ranges`（`__CPROVER_object_upto` 範圍的完整性檢查）、`findings`（原因代碼、kind
   `unproved`）、`probes`（vacuity 探針判定）、`scope`（範圍敘述與 `details.scope`）、`problems`（建置問題 → 結果）→ `gate`。
 * `repair`：補丁處理（`patch`）與修復 / 生成政策（`policy.check_candidate` / `check_generated`，以 `lang` 與 `rules` 實作）；

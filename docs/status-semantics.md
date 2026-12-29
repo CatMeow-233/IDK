@@ -129,7 +129,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   診斷（`details.assigned_conditions`、原因代碼 `harness_condition_assigns`），關卡不會 PASS；找到的反例照常回報。inductive harness 中是 `ERROR`。
 * **harness 以結束回報失敗**：CBMC 在 `abort()`、`exit()`、`_Exit()` 處不出聲地結束路徑，也不理會 `main()` 的傳回值，所以 Lean C 在 harness 的文字（包括它使用的受保護標頭檔）中檢查它們：
   `abort()` 與非 0 狀態是反例（`reported-failure`），`exit(0)` 與 `return 0` 排除該輸入。在 `inductive` 關卡中，`main()` 最後的 `return` 的非 0 值是未證明的性質。
-  `details.claims_of_the_approved_files` 是 CBMC 檢查的主張數（受保護檔案中的斷言與失敗的結束）；為 0 時驗證範圍寫明錯誤的結果不會被回報，狀態不變。
+  `details.claims_of_the_approved_files`（`cbmc` 與 `inductive` 關卡）是 CBMC 檢查的主張數（受保護檔案中的斷言與失敗的結束）；為 0 時驗證範圍寫明錯誤的結果不會被回報，狀態不變。
 * **沒有 `return` 就結束的函式**：有執行到達一個有傳回值的函式的右大括號，或其中沒有值的 `return;` 時，關卡為 `INCONCLUSIVE`（診斷 `missing-return`），不是反例：C 只在呼叫者使用該值時才稱之為未定義行為。由 CBMC 判定，所以 harness 排除掉的輸入不算。
 * **`NDEBUG` 與測試驅動程式**：`compile.defines` 或 `compile.flags` 定義 `NDEBUG` 時，測試驅動程式與 Lean 向量驅動程式以 `-UNDEBUG` 編譯，可編輯原始檔不變。受保護標頭檔因此有不同的程式碼、或驅動程式用到的巨集因此不同時，
   `sanitizer` 關卡為 `INCONCLUSIVE`（Lean 測試向量為 `TOOL_ERROR`），診斷 `driver-assertions`，並列在 `details.approved_file_problems`。
