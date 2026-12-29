@@ -14,7 +14,8 @@ from leanc.foundation.run_ahead import Command
 from leanc.foundation.runner import ProcResult
 from leanc.rules.array_check_functions import ENDS_IF
 from leanc.rules.called_pointers import CALLED_POINTER
-from leanc.rules.inserted_checks import COMMENT_END, COMMENT_START, OTHER_ARGUMENT
+from leanc.rules.failing_ends import IS_A_SUCCESS
+from leanc.rules.inserted_checks import COMMENT_END, COMMENT_START, MISSING_RETURN, OTHER_ARGUMENT, REPORTED_FAILURE
 from leanc.rules.library_models import EXACT_QUOTIENTS
 from leanc.rules.parameter_copies import GIVEN_PREFIX
 from leanc.rules.pointer_differences import LOW
@@ -39,6 +40,13 @@ struct marked { union { unsigned char bytes[4]; unsigned word; } as; char first[
 typedef unsigned (*w_step)(unsigned);
 extern const w_step w_steps[];
 static unsigned w_same(unsigned n) { return n; }
+static unsigned w_named(unsigned n)
+{
+    switch (n % 2u) {
+    case 0: return 1;
+    case 1: return 1;
+    }
+}
 static unsigned w_depth(unsigned n, float part)
 {
     unsigned depth = 1;
@@ -90,14 +98,16 @@ unsigned w_tally(const unsigned char *table, size_t count)
         total += *of;
     }
     free(from.p);
-    return total + w_copied((struct marked){{{1}}, "a", ""}, 1) + w_depth(1, 2.0f) + w_listed(count > 9 ? 0 : marks, 2, more, 1.0f, more, 2.0f) - 4u;
+    return total + w_copied((struct marked){{{1}}, "a", ""}, 1) + w_depth(1, 2.0f) + w_listed(count > 9 ? 0 : marks, 2, more, 1.0f, more, 2.0f) - 5u + w_named(more);
 }
 const w_step w_steps[] = {w_same, w_same};
 """
-EVERY_PART_HARNESS = HARNESS.replace("total <= 4u * 255u", "total == 7")
+EVERY_PART_HARNESS = HARNESS.replace("total <= 4u * 255u", "total == 7").replace("#include <stddef.h>", "#include <stdlib.h>").replace(
+    "    return 0;", "    if (total > 9)\n        abort();\n    return total == 7 ? 0 : 3;"
+)
 BOUNDS_RE = re.compile(r"--unwind \d+(?: --unwindset \S+)?")
 MARKS_OF_THE_REPAIRS = (
-    CALLED_POINTER, GIVEN_PREFIX, OWN_PREFIX, MARK_OF_AN_ADDED_RECORD, LOW, " += 1)", *EXACT_QUOTIENTS[:1], "w_steps[2]", OTHER_ARGUMENT, "__CPROVER_inff()", f"{ENDS_IF}({IS_BEHIND})", f"depth {COMMENT_START}+{COMMENT_END}=",
+    CALLED_POINTER, GIVEN_PREFIX, OWN_PREFIX, MARK_OF_AN_ADDED_RECORD, LOW, " += 1)", *EXACT_QUOTIENTS[:1], "w_steps[2]", OTHER_ARGUMENT, "__CPROVER_inff()", MISSING_RETURN, f"(__CPROVER_assert(0, \"{REPORTED_FAILURE}\")", f"{IS_A_SUCCESS}, \"{REPORTED_FAILURE}\"", f"{ENDS_IF}({IS_BEHIND})", f"depth {COMMENT_START}+{COMMENT_END}=",
 )
 MARKS_OF_A_STEP = {
     "bounds": "--no-assertions",

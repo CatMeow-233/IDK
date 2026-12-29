@@ -22,17 +22,17 @@ INSIDE_EACH_OTHER = Insertions(
     unions=UnionTexts((UnionText((Wrap(*SUM, "{", "}"),)),)), steps=(Wrap(*SUM, "<step ", ">"),), looks=(Wrap(*SUM, "<look ", ">"),),
     arguments=ArgumentsOfAnyType((Wrap(*SUM, "<mark ", ">"),), (Wrap(*SUM, "<read ", ">"),)), hidden_places=(Wrap(*SUM, "<store ", ">"),),
     stored_places=StoredPlaces((StoredPlace(frozenset(), "struct row", Wrap(*SUM, "<end ", ">")),)), named_arrays=(Wrap(*SUM, "<array ", ">"),),
-    numbers=(Wrap(*SUM, "<number ", ">"),),
+    numbers=(Wrap(*SUM, "<number ", ">"),), ends=(Wrap(*SUM, "<fail ", ">"),), loop_names=(Wrap(*SUM, "<name ", ">"),),
 )
 PROGRAM = WholeProgram(moved_elements=frozenset({"struct row"}))
 
 
 def test_the_order_of_the_layers_decides_only_between_insertions_of_one_place():
     INSIDE_EACH_OTHER.refuse_crossings(TEXT, PROGRAM)
-    inside = "<mark <look <check <read <store <end <array <step <number <held f(b)> + c>>>>>>>>>"
-    assert INSIDE_EACH_OTHER.every_check(TEXT, PROGRAM) == f"{{ int own_a = {{{inside}}}; }}\n"
+    inside = "<mark <look <check <read <store <end <array <step <number <name <held f(b)> + c>>>>>>>>>>"
+    assert INSIDE_EACH_OTHER.every_check(TEXT, PROGRAM) == f"{{ int own_a = <fail {{{inside}}}>; }}\n"
     without_an_end = inside.replace("<end ", "").replace(">>", ">", 1)
-    assert INSIDE_EACH_OTHER.every_check(TEXT, WholeProgram()) == f"{{ int own_a = {{{without_an_end}}}; }}\n"
+    assert INSIDE_EACH_OTHER.every_check(TEXT, WholeProgram()) == f"{{ int own_a = <fail {{{without_an_end}}}>; }}\n"
 
 
 @pytest.mark.parametrize("inserted, one, other", [
