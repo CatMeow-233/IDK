@@ -91,7 +91,7 @@ struct shared_with_the_run {
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
 void *__real_realloc(void *old, size_t size);
-int __real_main(void);
+int __real_main(int count, char **arguments, char **environment);
 void __ubsan_get_current_report_data(const char **, const char **, const char **, unsigned *, unsigned *, char **);
 
 static _Alignas(8) unsigned char request_bytes[MAX_REQUEST_BYTES];
@@ -641,13 +641,20 @@ static void leave_other_bytes_on_the_stack(void)
     fill_bytes(left, (unsigned char)request.place, sizeof left);
 }
 
+static void run_main(void)
+{
+    static char name[] = "harness";
+    static char *arguments[] = {name, NULL};
+    (void)__real_main(1, arguments, arguments + 1);
+}
+
 static void run_at_another_place(void)
 {
     unsigned char moved[STEP_ON_THE_STACK * request.place];
     fill_bytes(moved, 0, sizeof moved);
     move_the_heap();
     leave_other_bytes_on_the_stack();
-    (void)__real_main();
+    run_main();
 }
 
 static _Noreturn void run_the_program(const struct path *path)
@@ -663,7 +670,7 @@ static _Noreturn void run_the_program(const struct path *path)
     position = path->start;
     reports_left = learns ? MAX_REPORTS : 0;
     if (request.place == 0) {
-        (void)__real_main();
+        run_main();
     } else {
         run_at_another_place();
     }

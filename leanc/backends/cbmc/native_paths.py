@@ -42,10 +42,11 @@ NOT_A_NUMBER = 0x7FF8000000000000
 WORD = 1 << 64
 ENTRY_POINT_OPTION = "--function"
 ANY_INPUT = f"__VERIFIER_nondet_{INSERTED_PREFIX}"
-RUN, TIMES, SEEN, ALL, MOST, NUMBERS, IS_CUT, IS_THE_SAME, NUMBER, RUNS_THE_HARNESS = (
+RUN, TIMES, SEEN, ALL, MOST, NUMBERS, IS_CUT, IS_THE_SAME, NUMBER, RUNS_THE_HARNESS, CALLS_MAIN = (
     f"{INSERTED_PREFIX}{name}"
-    for name in ("run", "times", "seen", "all", "most", "numbers", "is_cut", "is_the_same", "number", "runs_the_harness")
+    for name in ("run", "times", "seen", "all", "most", "numbers", "is_cut", "is_the_same", "number", "runs_the_harness", "calls_main")
 )
+ARGUMENTS_OF_MAIN = ("1", "0", "0")
 ANSWER = r"^\[{function}\.assertion\.(?P<number>[0-9]+)\] .*: (?P<status>{holds}|{violated})$"
 FLOAT_AS_BITS = f"""static long long {INSERTED_PREFIX}bits(double value)
 {{
@@ -157,20 +158,21 @@ __CPROVER_HIDE:;
     {LOOKED_AT}(place, {INSERTED_PREFIX}bits(value));
     return value;
 }}
-int main(void);
+void {CALLS_MAIN}(void);
 void {RUNS_THE_HARNESS}(void)
 {{
 __CPROVER_HIDE:;
     __CPROVER_assume({RUN} < {len(runs)});
-    main();
+    {CALLS_MAIN}();
     __CPROVER_assume({SEEN}[0] >= {ALL}[{RUN}][0] && {SEEN}[1] >= {ALL}[{RUN}][1]);
     {" ".join(at_the_end)}
 }}
 """
 
 
-def _input_functions(harness: ReplayHarness) -> str:
-    return "\n" + "".join(
+def _behind_the_harness(harness: ReplayHarness) -> str:
+    arguments = ", ".join(ARGUMENTS_OF_MAIN[: harness.parameters_of_main])
+    return f"\nvoid {CALLS_MAIN}(void) {{ __CPROVER_HIDE:; main({arguments}); }}\n" + "".join(
         f"__typeof__({name}()) {ANY_INPUT}{number}(void); __typeof__({name}()) {name}(void) {{ __typeof__({name}()) value = {ANY_INPUT}{number}(); "
         f"{input_noted(number, harness.input_types[number])}return value; }}\n"
         for name, number in harness.sites.functions.items()
@@ -254,7 +256,7 @@ class _Comparison:
         wraps = tuple(look.wrap(number) for number, look in enumerate(self.looks))
         definitions = _definitions(runs, len(self.looks), len(self.harness.sites.functions), asks_at_each_look, self.not_fixed)
         try:
-            texts = with_looks_in_the_harness(ctx, self.judged, wraps, f"{LOOK_DECLARATIONS}\n", _input_functions(self.harness), definitions)
+            texts = with_looks_in_the_harness(ctx, self.judged, wraps, f"{LOOK_DECLARATIONS}\n", _behind_the_harness(self.harness), definitions)
         except RefusedCode as crossing:
             return str(crossing)
         function = LOOKED_AT if asks_at_each_look else RUNS_THE_HARNESS
