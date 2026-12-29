@@ -14,8 +14,8 @@ __all__ = [
 ]
 
 FRONT, ANY = "lean_c_front", "lean_c_any"
-IN_FRONT_OF_A_LOOP, BEHIND_A_LOOP = f"{{ int {FRONT}; ", " }"
-ON_A_PATH_OF_ITS_OWN, END_OF_THE_PATH = f"if ({FRONT}) {{ ", "__CPROVER_assume(0); } "
+IN_FRONT_OF_A_LOOP, BEHIND_A_LOOP = "{ __CPROVER_assume(1); ", " }"
+ON_A_PATH_OF_ITS_OWN, END_OF_THE_PATH = f"{{ int {FRONT}; if ({FRONT}) {{ ", "__CPROVER_assume(0); } "
 PLACE = f"{{{{ __typeof__({{place}}) {ANY}; if (&({{place}})) __CPROVER_array_replace((char *)&({{place}}), (char *)&{ANY}); }}}} "
 RANGE = f"{{{{ char {ANY}[{{size}}]; if (({{pointer}}) && ({{size}})) __CPROVER_array_replace((char *)({{pointer}}), {ANY}); }}}} "
 OBJECT = "if ({pointer}) __CPROVER_havoc_object((void *)({pointer})); "

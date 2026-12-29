@@ -137,7 +137,7 @@ def _loop_insertions(unit: EditableUnit, loops: Sequence[MatchedLoop], run_by_lo
     view = UnitView(unit.pp)
     set_inside = [variables_set_inside(unit.pp[item.site.body_open : item.site.body_close]) for item in loops]
     compared = [are_compared and is_run_by_another_loop(view, item, loops, run_by_loops) for item in loops]
-    fronts = [IN_FRONT_OF_A_LOOP + (in_front_of_a_contracted_loop(view, item) if is_compared else "") for item, is_compared in zip(loops, compared)]
+    fronts = [in_front_of_a_contracted_loop(view, item) if is_compared else IN_FRONT_OF_A_LOOP for item, is_compared in zip(loops, compared)]
     return _Loops(
         behind=[Insertion(item.site.body_close + 1, BEHIND_A_LOOP) for item in loops],
         contracts=[contract_insertion(item, variables) for item, variables in zip(loops, set_inside)],

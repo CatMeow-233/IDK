@@ -110,7 +110,7 @@ def test_a_member_in_an_assigns_clause_must_have_an_address():
 def test_insertions_at_one_place_stand_in_the_order_of_the_layers():
     body = "int f(int n, int i)\n{ goto a;while (i < n) {while (i < n) { i++; }}while (i < n) { i--; }\na: return i; }\n".replace(";while", ";\nwhile").replace("{while", "{\nwhile").replace("}while", "}\nwhile")
     text = annotated(body, contract(3, assigns=["i"]), contract(4), contract(5))
-    assert text.count(IN_FRONT_OF_A_LOOP) == 3 and text.count("{") == text.count("}")
+    assert text.count(IN_FRONT_OF_A_LOOP) == 2 and text.count("{ int lean_c_front; ") == 1 and text.count("{") == text.count("}")
     assert merged([Insertion(3, "a"), Insertion(1, "b")], [Insertion(3, "c")]) == [Insertion(3, "ac"), Insertion(1, "b")]
 
 

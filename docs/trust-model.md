@@ -288,7 +288,7 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
 | 迴圈改寫範圍 `__CPROVER_object_upto(a, n * 4)` 的最後一個元素 | CBMC 保留該元素的舊值，錯誤的程式得到 `VERIFIED_INDUCTIVE` | 自帶的範圍模型 |
 | 帶契約的迴圈呼叫含靜態區域變數的函式，或名稱以 `nondet` 開頭的函式；變數名稱以 `$object` 結尾 | DFCC 不檢查也不遺忘這些寫入：迴圈只像執行了兩次 | 定義迴圈的程式碼之語法樹與連結後的符號表 → `INCONCLUSIVE` |
 | 帶契約的迴圈呼叫 harness 中含有迴圈的函式（例如記錄傳送次數的替身） | DFCC 拿沒有契約的迴圈與一個沒有人設定的寫入集比較，之後不再檢查：未列入 assigns 的寫入通過，迴圈只像執行了兩次（語料 `atk2/ft2_letters_counted_by_the_harness`） | 這種迴圈視為沒有契約 → `INCONCLUSIVE`（`loop_without_contract`） |
-| 帶契約的迴圈緊接在條件跳躍之後（`if (c) { while (...) } else ...`；函式經由指標呼叫時還有 `if (c) goto x; for (; ...)`） | goto-instrument 把該跳躍改接到迴圈，`else` 分支從證明中消失，錯誤的程式得到 `VERIFIED_INDUCTIVE`（語料 `atk2/lc1_refusal_beside_a_loop`、`lc2_exit_in_front_of_a_loop`） | 每個迴圈（harness 的也是）在宣告之後的獨立區塊中；連結後的程式再檢查每個迴圈開頭與 do 條件之前的跳躍 → `INCONCLUSIVE` |
+| 帶契約的迴圈緊接在條件跳躍之後（`if (c) { while (...) } else ...`；函式經由指標呼叫時還有 `if (c) goto x; for (; ...)`） | goto-instrument 把該跳躍改接到迴圈，`else` 分支從證明中消失，錯誤的程式得到 `VERIFIED_INDUCTIVE`（語料 `atk2/lc1_refusal_beside_a_loop`、`lc2_exit_in_front_of_a_loop`） | 每個迴圈（harness 的也是）在獨立區塊中，前面有一個恆成立的假設；連結後的程式再檢查每個迴圈開頭與 do 條件之前的跳躍 → `INCONCLUSIVE` |
 | assigns 列出位元欄位，或漏列同一位元組中的鄰居 | 欄位保留舊值，鄰居的寫入沒有被回報（`atk2/lc3_flag_that_keeps_its_value`、`lc4_flag_beside_a_counter`） | 位元欄位沒有位址 → `contract_rejected` |
 | 內層迴圈在第一輪就結束（也可能在輔助函式中，或只在條件中寫入），外層契約漏列它的一項 | DFCC 只在完整的一輪之後比較兩份清單（`atk2/lc5_position_moved_by_a_helper` 到 `lc7_blanks_read_by_the_condition`） | 迴圈之前、在自己的一條路徑上，把每一項與外層的清單比較 → `INCONCLUSIVE` |
 | 以 `NULL` 或 0 作為可變引數函式的第一個額外引數（`mark(t, NULL)`） | DFCC 把可寫清單放在額外引數之後，函式收到的清單是空指標，寫入全部不檢查（`atk2/lc8_mark_with_a_closing_null`） | 連結後的程式中引數比參數多的呼叫 → `INCONCLUSIVE` |

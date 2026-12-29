@@ -203,7 +203,7 @@ def test_the_first_write_of_a_loop_goes_to_a_variable_of_the_loop(loop):
     assert WRITTEN[loop] in written and "static void g(void) { for (;;) ; }" in written
 
 
-FIRST, FRONT = "({ int lean_c_first = 0; }), ", "{ int lean_c_front; "
+FIRST, FRONT = "({ int lean_c_first = 0; }), ", "{ __CPROVER_assume(1); "
 STANDING = {
     "if (k) while (k) k--; else k++;": f"if (k) {FRONT}while ({FIRST}k) k--; }} else k++;",
     "do k--; while (k); k++;": f"{FRONT}do if (({{ int lean_c_first = 0; }}), 0) ; else  k--; while ({FIRST}k); }} k++;",
