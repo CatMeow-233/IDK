@@ -59,7 +59,7 @@ def verdict_on(tmp_path, statements: str, source: str = SOURCE) -> StageResult:
 
 
 def names(result: StageResult) -> set[str]:
-    return {found.split(" at ")[0].strip("`") for found in result.details[DETAIL_KEY].get(NOT_FIXED, [])}
+    return {found.split(" at ")[0].strip("`") for found in (result.details[DETAIL_KEY] or {}).get(NOT_FIXED, [])}
 
 
 EIGHT = {f"[{at}]" for at in range(8)}
@@ -113,6 +113,29 @@ def test_a_wrong_number_beside_a_filling_byte_and_an_address_is_found(tmp_path, 
     assert result.outcome is Outcome.INCONCLUSIVE and result.details[DETAIL_KEY][MISSING] > 0, result.summary
     (found,) = [item for item in result.diagnostics if item.rule_id == RULE_ID]
     assert "`state` is " in found.message and names(result) == {"raw[1]", *(f"links{at}" for at in EIGHT)}
+
+
+READS_ITS_LIST_TWICE = """#include <stdarg.h>
+#include "p.h"
+static int largest(int count, va_list list) { int best = 0; while (count-- > 0) { int one = va_arg(list, int); if (one > best) best = one; } return best; }
+static int above(int limit, int count, va_list list) { int found = 0; while (count-- > 0) if (va_arg(list, int) > limit) found++; return found; }
+static int widest(int *found, int count, ...)
+{
+    va_list list;
+    va_start(list, count);
+    int most = largest(count, list);
+    *found = above(80, count, list);
+    va_end(list);
+    return most;
+}
+int twice(int value) { int found; widest(&found, 3, value, 90, 7); return found; }
+"""
+
+
+def test_a_number_that_changes_without_a_view_of_other_bytes_is_still_a_missing_one(tmp_path, needs_toolchain):
+    harness = "int main(void)\n{\n    int found = twice(nondet_int() % 9);\n    LEANC_REACH(\"called\");\n    assert(found >= 0 && found <= 3);\n    return 0;\n}\n"
+    result = run_cbmc(replay_project(tmp_path, harness, READS_ITS_LIST_TWICE, HEADER, unwind=UNWIND))
+    assert result.outcome is not Outcome.PASS and names(result) == set(), result.details[DETAIL_KEY]
 
 
 HOLDS_AT_ONE_PLACE = """int *block = malloc(8);

@@ -5,10 +5,10 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Set
 from typing import NamedTuple
 
-from leanc.lang.clang_ast import FUNCTION_BODY_KIND, RECORD_DECL
+from leanc.lang.clang_ast import FUNCTION_BODY_KIND, RECORD_DECL, ROOT_KIND
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, CALL, REFERENCE, STEPS, UNEVALUATED, called_function, parts_of_the_object, taken_addresses, type_text,
+    ADDRESS_OF, CALL, REFERENCE, STEPS, UNEVALUATED, Unit, called_function, parts_of_the_object, taken_addresses, type_text,
 )
 from leanc.rules.clang_tree import (
     BIT_FIELD_MARK, BOOL, CASTS, FIELD_DECL, INITIALISER_LIST, INTEGERS, MEMBER, PARENTHESES, POINTER_CAST, children, nodes, spelled_type,
@@ -16,7 +16,7 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.writable_literals import VECTOR_LENGTH
 
-__all__ = ["ByteFlows", "Types", "byte_flows", "bytes_reach_a_truth_value", "members_of_unions"]
+__all__ = ["ByteFlows", "Types", "byte_flows", "bytes_reach_a_truth_value", "members_of_unions", "numbers_show_other_bytes"]
 
 UNION, RECORD_TYPE = "union", "RecordType"
 VOID, TYPE_OF, WITHOUT_A_NAME, ANOTHER_TYPE, FUNCTION = "void", "typeof", "", "another type", "function"
@@ -270,18 +270,27 @@ def byte_flows(root: dict, *, is_editable: bool) -> ByteFlows:
     return ByteFlows(_names(flow for flow in flows if not flow.is_behind_const), _names(behind_const), lost, unit.holders)
 
 
-def bytes_reach_a_truth_value(flows: Iterable[str], holders: Set[str]) -> bool:
+def _sources_of(kinds: Iterable[str], flows: Iterable[str]) -> Iterator[tuple[str, set[str]]]:
     into = defaultdict(set)
     for flow in flows:
         source, _, target = flow.partition(INTO)
         into[target].add(source)
-
-    def sources(kind: str) -> set[str]:
+    for kind in kinds:
         found, pending = set(), [kind]
         while pending:
             new = into[pending.pop()] - found
             found |= new
             pending += new
-        return found
+        yield kind, found
 
-    return any(sources(holder) - {holder, VOID} for holder in holders)
+
+def bytes_reach_a_truth_value(flows: Iterable[str], holders: Set[str]) -> bool:
+    return any(sources - {holder, VOID} for holder, sources in _sources_of(holders, flows))
+
+
+def numbers_show_other_bytes(units: Iterable[Unit]) -> bool:
+    flows: list[_Flow] = []
+    for unit in (_Unit({"kind": ROOT_KIND, "inner": tree.declarations}) for tree in units):
+        copies = (flow for flow in unit.written_by_the_library() if flow.sources != {ANOTHER_TYPE})
+        flows += [*unit.through_pointers(unit.conversions()), *copies, *unit.through_unions(), *unit.through_steps_over_bytes()]
+    return any(sources - {VOID, *BYTES_OF_A_NUMBER} for _, sources in _sources_of(BYTES_OF_A_NUMBER, _names(flows)))

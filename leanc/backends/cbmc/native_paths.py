@@ -16,6 +16,7 @@ from leanc.backends.cbmc.program_inputs import ProgramInputs, with_looks_in_the_
 from leanc.backends.cbmc.replay_harness import ReplayHarness
 from leanc.backends.cbmc.replay_request import NativeRun
 from leanc.foundation.models import Diagnostic, Location
+from leanc.rules.byte_flows import numbers_show_other_bytes
 from leanc.rules.clang_tree import INTEGERS, RefusedCode
 from leanc.rules.enum_operands import clang_view
 from leanc.rules.harness_looks import (
@@ -339,7 +340,7 @@ def missing_native_run(gate: CbmcGate, judged: ProgramInputs, replayed: Replayed
     gate.details[DETAIL_KEY] = {COMPARED: len(comparison.runs), MISSING: len(missing)}
     if not missing:
         return None
-    ended = replayed.elsewhere(missing)
+    ended = replayed.elsewhere(missing) if numbers_show_other_bytes(judged.trees) else []
     if isinstance(ended, Diagnostic):
         return ended
     found = len(comparison.runs) - len(missing)
