@@ -15,7 +15,7 @@ __all__ = [
 ]
 
 FRONT, ANY, ALL = (f"{INSERTED_PREFIX}{name}" for name in ("front", "any", "all"))
-IN_FRONT_OF_A_LOOP, BEHIND_A_LOOP = "{ __CPROVER_assume(1); ", " }"
+IN_FRONT_OF_A_LOOP, BEHIND_A_LOOP = "{ __CPROVER_assume(1); ", " __CPROVER_assume(1); }"
 ON_A_PATH_OF_ITS_OWN, END_OF_THE_PATH = f"{{ int {FRONT}; if ({FRONT}) {{ ", "__CPROVER_assume(0); } "
 ALL_OF_IT = f"*(struct {{{{ __typeof__({{place}}) {ALL}; }}}} *)&({{place}})"
 PLACE = f"if (&({{place}})) {ALL_OF_IT} = {ALL_OF_IT}; "

@@ -158,3 +158,25 @@ def test_the_struct_around_the_bit_fields_is_accepted(tmp_path, needs_cbmc):
     assert result.outcome is Outcome.PASS, result.summary
     wrong = checked(tmp_path / "wrong", FLAGS, [(*WITH_FLAGS, ["i", "*p"], "n - i")], "c != 1", header=HEADER)
     assert wrong.outcome is Outcome.INCONCLUSIVE and only_codes(wrong) == {Reason.PROPERTY_UNPROVED}
+
+
+SEARCH = """static int same(int p, int q) { return p == q; }
+static int near(int p, int q) { return p / 2 == q / 2; }
+""" + function("""int (*equal)(int, int) = x > 3 ? same : near;
+int i, j;
+for (i = 0; i < n; i++) {
+    for (j = 0; j < i; j++) {
+        if (equal(a[i], a[j])) break;
+    }
+    if (j < i) LEAVE;
+}
+END return i;""")
+
+
+@pytest.mark.parametrize("leave, end", [("break", ""), ("goto out", "out:")])
+def test_a_jump_out_of_the_outer_loop_may_stand_directly_behind_the_inner_one(tmp_path, needs_cbmc, leave, end):
+    text = SEARCH.replace("LEAVE", leave).replace("END", end)
+    loops = [("for (i = 0;", ["0 <= i", "i <= n"], ["i", "j"], "n - i"), ("for (j = 0;", ["0 <= j", "j <= i"], ["j"], "i - j")]
+    right, wrong = (checked(tmp_path / str(at), text, loops, claim) for at, claim in enumerate(["0 <= c && c <= n", "c < n"]))
+    assert right.outcome is Outcome.PASS, right.summary
+    assert only_codes(wrong) == {Reason.PROPERTY_UNPROVED}, wrong.summary
