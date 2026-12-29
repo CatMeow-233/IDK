@@ -132,6 +132,8 @@ DIFFERING_RECORDS = {
     "member_typed_by_a_macro": (ONE_RECORD.format("int", "x"), ONE_RECORD.format("long", "x"), "member x of struct p is int in the one and long int in the other"),
     "aligned_record": (ALIGNED, ALIGNED.replace("16", "8"), "the alignment of struct p is not the same (here.c:1 and there.c:1)"),
     "aligned_member": (ALIGNED, "struct p { _Alignas(32) long a[4]; };\nint f(struct p n)", "the alignment of struct p is not the same"),
+    "alignment_of_a_stack_slot": (ALIGNED.replace("16", "8"), ALIGNED.replace("__attribute__((aligned(16))) ", ""), None),
+    "the_same_alignment_of_an_element": (ALIGNED, "struct p { _Alignas(16) long a[4]; };\nint f(struct p n)", None),
     "the_same_alignment_of_a_member": (ALIGNED, "typedef long row[4] __attribute__((aligned(16)));\nstruct p { row a; };\nint f(struct p n)", None),
     "aligned_object": ("extern int f[8] __attribute__((aligned(32)));\nint f[8] = {1}", "extern int f[8] __attribute__((aligned(32)))", None),
     "vector": ("typedef int v __attribute__((vector_size(8)));\nv f(v n)", "typedef int v __attribute__((vector_size(16)));\nv f(v n)", "its result is"),
