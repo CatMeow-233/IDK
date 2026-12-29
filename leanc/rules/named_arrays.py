@@ -20,7 +20,7 @@ from leanc.rules.array_flows import (
 from leanc.rules.array_indexes import Arrays, TextArrays
 from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, LIBC_NAMES, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import (
-    ARRAY_DECAY, BINARY_OPERATOR, CALL, UNEVALUATED, called_function, nodes, type_text, without_parentheses,
+    BINARY_OPERATOR, CALL, UNEVALUATED, called_function, nodes, type_text, without_parentheses,
 )
 from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, children, end_offset, source_offset
 from leanc.rules.constant_values import EvaluatedCode, Number
