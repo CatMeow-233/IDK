@@ -77,7 +77,8 @@ class _Program:
         self.uses: list[_Use] = []
         self.found: set[Loose] = set()
         self.used_as: defaultdict[str, set[tuple[str, frozenset[str]]]] = defaultdict(set)
-        codes = [_Code(self, unit, number) for number, unit in enumerate(units)]
+        types = [PlaceTypes(unit, self.shapes, number) for number, unit in enumerate(units)]
+        codes = [_Code(self, unit, types[number], number) for number, unit in enumerate(units)]
         self.shapes.numbers_hold_pointers = any(code.makes_a_pointer_of_a_number() for code in codes)
         for code in codes:
             code.read()
@@ -137,10 +138,10 @@ class _Program:
 
 
 class _Code:
-    def __init__(self, program: _Program, unit: Unit, number: int) -> None:
+    def __init__(self, program: _Program, unit: Unit, types: PlaceTypes, number: int) -> None:
         self.program, self.shapes, self.graph, self.unit = program, program.shapes, program.graph, unit
         self.functions = {**program.functions, **unit.functions}
-        self.origins = Origins(program.graph, PlaceTypes(unit, program.shapes), unit, number, set(self.functions))
+        self.origins = Origins(program.graph, types, unit, number, set(self.functions))
         self.read_members: set[str] = set()
         self.not_read: set[int] = set()
 
@@ -327,7 +328,7 @@ class _Code:
         return shape is not None and shape.tag != UNION and all(field.name and self._sees_every_pointer(field.place) for field in shape.fields)
 
     def join_members_of_unions(self, read: set[str]) -> None:
-        for union in (node for node in self.unit.nodes() if node.get("tagUsed") == UNION and self.shapes.holds_a_pointer(self.origins.place_of_a_record(node))):
+        for union in (node for node in self.unit.nodes() if node.get("tagUsed") == UNION and self.shapes.holds_a_pointer(self.origins.types.place_of(node))):
             members = {self.origins.members[field["id"]]: self.origins.type_of(field) for field in fields_of(union)}
             bits = {self.origins.members[field["id"]] for field in fields_of(union) if BIT_FIELD_MARK in field}
             whole = [member for member, place in members.items() if self.shapes.carries(place) and member not in bits]

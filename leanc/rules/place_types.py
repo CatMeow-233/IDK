@@ -11,7 +11,7 @@ from leanc.rules.pointer_bytes import UNION, fields_of, records_by_name
 from leanc.rules.pointer_checks import VECTOR_LENGTH
 from leanc.rules.typeof_types import names_of_types
 
-__all__ = ["BYTES", "FUNCTION", "UNKNOWN_TYPE", "VOID", "PlaceTypes", "Shape", "Shapes", "behind", "element", "has_a_name", "is_a_pointer_type", "is_a_row_of", "is_whole"]
+__all__ = ["BYTES", "FUNCTION", "UNKNOWN_TYPE", "VOID", "PlaceTypes", "Shape", "Shapes", "behind", "element", "has_a_name", "in_any_file", "is_a_pointer_type", "is_a_row_of", "is_whole"]
 
 POINTER, UNKNOWN_TYPE, FUNCTION, VOID, LIST_OF_ARGUMENTS = "*", "?", "code", "void", {"__builtin_va_list": {"struct __va_list_tag[1]"}}
 BYTES = frozenset({"char", "signed char", "unsigned char", "_Bool"})
@@ -21,7 +21,7 @@ AS_WIDE_AS_A_POINTER = frozenset({"long", "unsigned long", "long long", "unsigne
 RECORDS, ENUM, UNNAMED_ENUM = ("struct ", "union "), "enum ", "enum without a name"
 _DECLARATOR_RE, _ARRAY_RE = re.compile(r"\((\*+)((?:\[\d*\])*)\)"), re.compile(r"(.*?)((?:\[[^][]*\])+)")
 _UNNAMED_RE = re.compile(r".*\((?:unnamed|anonymous)(?: (?:struct|union|enum))? at (.*)\)")
-_NAME_RE, _TYPEOF_RE = re.compile(r"(?:struct )?\w+"), re.compile(r"typeof ?\(\w+\)")
+_FILE_RE, _NAME_RE, _TYPEOF_RE = re.compile(r"@\d+"), re.compile(r"(?:struct )?\w+(?:@\d+)?"), re.compile(r"typeof ?\(\w+\)")
 _VECTOR_RE = re.compile(r"__attribute__\(\(__vector_size__\((\d+)[\w ]+\)\)\)\)? (.+)|(.+) __attribute__\(\(ext_vector_type\((\d+)\)\)\)")
 
 
@@ -54,10 +54,15 @@ def is_whole(place: str) -> bool:
     return is_a_pointer_type(place) or element(place) in AS_WIDE_AS_A_POINTER
 
 
+def in_any_file(place: str) -> str:
+    return _FILE_RE.sub("", place)
+
+
 class Field(NamedTuple):
     name: str | None
     place: str
     is_a_bit_field: bool
+    shape: Shape | None
 
 
 class Shape(NamedTuple):
@@ -71,6 +76,9 @@ class Shapes:
         self.answers: dict[tuple[str, str], bool] = {}
         self.numbers_hold_pointers = False
 
+    def is_another_in_each_file(self, name: str) -> bool:
+        return len(self.known.get(name, ())) > 1
+
     def carries(self, place: str) -> bool:
         return is_a_pointer_type(place) or (self.numbers_hold_pointers and element(place) in AS_WIDE_AS_A_POINTER)
 
@@ -78,23 +86,25 @@ class Shapes:
         shapes = self.known.get(place, ())
         return next(iter(shapes)) if len(shapes) == 1 else None
 
-    def _any_part(self, question: str, place: str, answer: Callable[[str], bool]) -> bool:
-        place, shape = element(place), self.of(element(place))
+    def _any_part(self, question: str, place: str, answer: Callable[[str, Shape | None], bool]) -> bool:
+        def holds(part: str, shape: Shape | None) -> bool:
+            return answer(part, shape) or any(holds(element(field.place), field.shape) for field in (shape.fields if shape else ()))
+
+        place = element(place)
         if (question, place) not in self.answers:
-            self.answers[question, place] = True
-            parts = () if shape is None else shape.fields
-            self.answers[question, place] = answer(place) or any([self._any_part(question, field.place, answer) for field in parts])
+            self.answers[question, place] = holds(place, self.of(place))
         return self.answers[question, place]
 
     def holds_a_pointer(self, place: str) -> bool:
-        return self._any_part("pointer", place, lambda part: self.of(part) is None and (self.carries(part) or not _is_a_number(part)))
+        return self._any_part("pointer", place, lambda part, shape: shape is None and (self.carries(part) or not _is_a_number(part)))
 
     def is_unknown(self, place: str) -> bool:
-        return self._any_part("unknown", place, lambda part: part == UNKNOWN_TYPE or len(self.known.get(part, ())) > 1)
+        return self._any_part("unknown", place, lambda part, shape: part == UNKNOWN_TYPE or (shape is None and self.is_another_in_each_file(part)))
 
     def first_members(self, place: str) -> Iterator[str]:
-        while (shape := self.of(element(place))) is not None and shape.tag != UNION and shape.fields and not shape.fields[0].is_a_bit_field:
-            place = shape.fields[0].place
+        shape = self.of(element(place))
+        while shape is not None and shape.tag != UNION and shape.fields and not shape.fields[0].is_a_bit_field:
+            place, shape = shape.fields[0].place, shape.fields[0].shape
             yield from (place, element(place))
 
     def is_the_first_member(self, member: str, place: str) -> bool:
@@ -109,23 +119,43 @@ def _is_a_number(place: str) -> bool:
 
 
 class PlaceTypes:
-    def __init__(self, unit: Unit, shapes: Shapes) -> None:
-        self.names, self.shapes = names_of_types({"kind": "", "inner": unit.declarations}) | LIST_OF_ARGUMENTS, shapes
-        records = records_by_name([unit.declarations]).items()
-        self.unnamed = {at[1]: record for name, listed in records for record in listed if (at := _UNNAMED_RE.fullmatch(name)) is not None}
+    def __init__(self, unit: Unit, shapes: Shapes, number: int) -> None:
+        self.names, self.shapes, self.number = names_of_types({"kind": "", "inner": unit.declarations}) | LIST_OF_ARGUMENTS, shapes, number
+        listed = [(name, record) for name, records in records_by_name([unit.declarations]).items() for record in records]
+        self.unnamed = {at[1]: record for name, record in listed if (at := _UNNAMED_RE.fullmatch(name)) is not None}
+        self.named: dict[str, list[dict]] = {}
         self.known: dict[str, str] = {}
-        self.records: dict[str, str] = {}
-        for name, record in ((name, record) for name, listed in records for record in listed):
-            shape, has_no_name = self._shape(record), _UNNAMED_RE.fullmatch(name) is not None
-            place = f"{shape.tag} {record[NAME_KEY]}" if NAME_KEY in record else str(shape) if has_no_name else name
-            is_the_second = place in self.records.values() and not has_no_name
-            self.records[record["id"]] = place
-            shapes.known.setdefault(place, set()).update((shape, Shape("", ())) if is_the_second else (shape,))
+        self.own: dict[str, Shape] = {}
+        for name, record in listed:
+            if NAME_KEY in record or _UNNAMED_RE.fullmatch(name) is None:
+                self.named.setdefault(f"{record['tagUsed']} {record[NAME_KEY]}" if NAME_KEY in record else name, []).append(record)
+        own = {name: self._shape(records[0]) for name, records in self.named.items() if len(records) == 1}
+        for name, shape in own.items():
+            shapes.known.setdefault(name, set()).add(shape)
+        self.own.update(own)
+        self.known.clear()
+
+    def place_of(self, record: dict) -> str:
+        name = next((name for name, records in self.named.items() if any(record is one for one in records)), None)
+        return self._of_an_unnamed_record(record) if name is None else self._of_a_record(name)
 
     def _shape(self, record: dict) -> Shape:
-        listed = (field for field in fields_of(record) if NAME_KEY in field or BIT_FIELD_MARK not in field)
-        fields = (Field(field.get(NAME_KEY), self.of(spelled_type(field["type"])), BIT_FIELD_MARK in field) for field in listed)
-        return Shape(record["tagUsed"], tuple(fields))
+        return Shape(record["tagUsed"], tuple(map(self._field, (field for field in fields_of(record) if NAME_KEY in field or BIT_FIELD_MARK not in field))))
+
+    def _field(self, field: dict) -> Field:
+        place, name = in_any_file(self.of(spelled_type(field["type"]))), element(spelled_type(field["type"]).strip())
+        records = self.named.get(element(place), ())
+        at = _UNNAMED_RE.fullmatch(name)
+        record = self.unnamed.get(at[1]) if at is not None else records[0] if len(records) == 1 else None
+        return Field(field.get(NAME_KEY), place, BIT_FIELD_MARK in field, None if record is None else self._shape(record))
+
+    def _of_a_record(self, name: str) -> str:
+        if len(self.named.get(name, ())) > 1:
+            return UNKNOWN_TYPE
+        if name not in self.own or not self.shapes.is_another_in_each_file(name):
+            return name
+        self.shapes.known[f"{name}@{self.number}"] = {self.own[name]}
+        return f"{name}@{self.number}"
 
     def of(self, spelled: str) -> str:
         if spelled not in self.known:
@@ -137,7 +167,7 @@ class PlaceTypes:
         declarator, unnamed, array = _DECLARATOR_RE.search(spelled), _UNNAMED_RE.fullmatch(spelled), _ARRAY_RE.fullmatch(spelled)
         if unnamed is not None:
             unknown = UNNAMED_ENUM if spelled.startswith(ENUM) else UNKNOWN_TYPE
-            return str(self._shape(self.unnamed[unnamed[1]])) if unnamed[1] in self.unnamed else unknown
+            return self._of_an_unnamed_record(self.unnamed[unnamed[1]]) if unnamed[1] in self.unnamed else unknown
         if declarator is not None:
             start, end = spelled[: declarator.start()].strip(), spelled[declarator.end() :]
             return f"{FUNCTION if end.startswith('(') else self.of(f'{start}{end}')}{declarator[1]}{declarator[2]}"
@@ -148,13 +178,20 @@ class PlaceTypes:
             return f"{self.of(spelled.removesuffix(POINTER).strip())}{POINTER}"
         return self._of_a_name(spelled)
 
+    def _of_an_unnamed_record(self, record: dict) -> str:
+        shape = self._shape(record)
+        self.shapes.known.setdefault(str(shape), set()).add(shape)
+        return str(shape)
+
     def _of_a_name(self, name: str) -> str:
         vector = _VECTOR_RE.fullmatch(name)
         if vector is not None:
             return name if self.of(vector[2] or vector[3]) in SCALARS else UNKNOWN_TYPE
-        if name in SCALARS or name.startswith((ENUM, *RECORDS)):
+        if name in SCALARS or name.startswith(ENUM):
             return name
-        meanings = {name if meaning == name else self.of(meaning) for meaning in self.names.get(name, ())}
+        if name.startswith(RECORDS):
+            return self._of_a_record(name)
+        meanings = {self._of_a_record(name) if meaning == name else self.of(meaning) for meaning in self.names.get(name, ())}
         if meanings:
             return meanings.pop() if len(meanings) == 1 else UNKNOWN_TYPE
         return FUNCTION if name.endswith(")") and _TYPEOF_RE.fullmatch(name) is None else UNKNOWN_TYPE

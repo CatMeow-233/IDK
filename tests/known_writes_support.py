@@ -96,6 +96,7 @@ HELD = {**HELD_PLACES, **HELD_CHANGES, **HELD_NUMBERS, **HELD_STATEMENTS, **HELD
 FAR = "(rare ? 2 : 0)"
 CUT = {
     "a base record that memset() clears": "{ struct part *part = (struct part *)&one; memset(part, 0, rare ? 12 : 8); }",
+    "a second record of one name": "{ struct two { size a; } small = {1}, *at = &small; at->a = 0; }",
     "a base record that moves": "{ struct part *part = (struct part *)&one; part[rare].low = 0; }",
     "a base record that becomes another one": "{ struct part *part = (struct part *)&one; ((struct longer *)part)->low = 0; }",
     "one block as two records": "{ void *block = malloc(sizeof(struct longer)); struct longer *longer = block; struct other *other = block; if (longer) { longer->link = &end; other->high = 0; one.next = longer->link; } }",
@@ -206,12 +207,14 @@ UNKNOWN_DECLARATIONS = {
 CALLS_SWAB = "void swab(const void *, void *, long); static void swapped(void) { swab(&end, &one.level, 12); }"
 FILES = {
     "a record of both files": ("struct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; static size read(struct item *item) { return item->next->level = *item->as.at; }", True),
-    "one name for two records": ("static struct other kept; static void put(struct other *other) { other->low = 1; } static void start(void) { put(&kept); }", False),
+    "one name for two records": ("static struct other kept; static void put(struct other *other) { other->low = 1; } static void start(void) { put(&kept); }", True),
+    "one name for two records behind void": ("void take(void *); static struct other kept; static void start(void) { take(&kept); }", False),
     "a private function of another file": (CALLS_SWAB, False),
 }
 ANOTHER_FILE = {
     "a record of both files": "\n\nstruct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; static void set(struct item *item) { item->level = 1; }",
     "one name for two records": "struct other { size low, high; struct cell *link; }; static void set(struct other *other) { other->low = 1; }",
+    "one name for two records behind void": "struct other { size low, high; struct cell *link; }; void take(void *place) { struct other *other = place; other->low = 1; }",
     "a private function of another file": "static void swab(const void *from, void *to, long length) { (void)from; (void)to; (void)length; }",
 }
 

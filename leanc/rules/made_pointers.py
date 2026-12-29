@@ -15,7 +15,7 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.known_forms import Result, library_function
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL
-from leanc.rules.place_types import UNKNOWN_TYPE, PlaceTypes, behind, element, is_whole
+from leanc.rules.place_types import UNKNOWN_TYPE, PlaceTypes, behind, element, in_any_file, is_whole
 from leanc.rules.pointer_bytes import fields_of
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER
 from leanc.rules.pointer_sources import ASSIGNMENT, CONDITIONAL_WITHOUT_A_MIDDLE, NULL_POINTER, ONLY_THE_LAST, OTHER_TYPE, STATEMENT_EXPRESSION, is_a_pointer
@@ -55,7 +55,7 @@ UNKNOWN = Flow(Maker(Form.UNKNOWN, UNKNOWN_TYPE))
 
 
 def memory_of(place: str) -> str:
-    return f"memory of {element(place)}"
+    return f"memory of {in_any_file(element(place))}"
 
 
 def result_of(function: str) -> str:
@@ -147,11 +147,8 @@ class Origins:
     def __init__(self, graph: Graph, types: PlaceTypes, unit: Unit, number: int, functions: set[str]) -> None:
         self.graph, self.types, self.unit, self.number, self.functions = graph, types, unit, number, functions
         self.function, self.variables, self.members = OWN, {}, {}
-        for record in (node for node in unit.nodes() if node["kind"] == RECORD_DECL and node["id"] in types.records):
-            self.members |= {field["id"]: member_of(self.place_of_a_record(record), field.get("name")) for field in fields_of(record)}
-
-    def place_of_a_record(self, record: dict) -> str:
-        return self.types.records.get(record["id"], UNKNOWN_TYPE)
+        for record in (node for node in unit.nodes() if node["kind"] == RECORD_DECL):
+            self.members |= {field["id"]: member_of(types.place_of(record), field.get("name")) for field in fields_of(record)}
 
     def type_of(self, node: dict) -> str:
         return self.types.of(spelled_type(node.get("type")))
