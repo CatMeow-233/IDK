@@ -135,6 +135,10 @@ CUT = {
     "a member in a record": f"view_of(&one.level).at[{FAR}] = 0;",
     "a member in a compound literal": f"{{ struct view *view = &(struct view){{&one.level}}; view->at[{FAR}] = 0; }}",
     "a member in a second record of one name": f"{{ struct view {{ size *at; size more; }} view = {{&one.level}}; view.at[{FAR}] = 0; }}",
+    "an array that a number keeps": "{ union { size *from; unsigned long number; } first = {one.words}; union { size *to; unsigned long number; } second; second.number = first.number;"
+    f" second.to[{FAR}] = 0; }}",
+    "an array that a number keeps for memset()": "{ union { size *from; unsigned long number; } first = {one.words}; union { size *to; unsigned long number; } second; second.number = first.number;"
+    " memset(second.to, 0, rare ? 16 : 8); }",
     "a member in a table": f"{{ size *table[1] = {{&one.level}}; table[0][{FAR}] = 0; }}",
     "a member that a variable keeps": f"{{ seen = &one.level; seen[{FAR}] = 0; }}",
     "a member through a pointer to void": f"{{ void *at; give(&at, &one.level); ((size *)at)[{FAR}] = 0; }}",
@@ -154,6 +158,15 @@ CUT = {
     "a function without a model": "{ void swab(const void *, void *, long); swab(&end, &one.level, rare ? 12 : 4); }",
     "a cast to a union": "{ union shown shown = (union shown)&one; shown.two->b = 0; }",
     "a record from the arguments": "{ __builtin_va_list list; struct front front = __builtin_va_arg(list, struct front); one.next = front.first; }",
+}
+UNSEEN = {
+    "a member": f"{{ struct view view = {{one.words}}; view.at[{FAR}] = 0; }}",
+    "a table": f"{{ size *kept[2] = {{one.words}}; kept[0][{FAR}] = 0; }}",
+    "a block": f"{{ size **kept = malloc(sizeof *kept); if (kept) {{ *kept = one.words; (*kept)[{FAR}] = 0; }} }}",
+    "a variable that lasts": f"{{ static size *kept; kept = one.words; kept[{FAR}] = 0; }}",
+    "a pointer to a pointer": f"{{ size *kept; *(void **)&kept = one.words; kept[{FAR}] = 0; }}",
+    "a copy of a pointer": f"{{ size *first = one.words, *kept; memcpy(&kept, &first, sizeof kept); kept[{FAR}] = 0; }}",
+    "a copy of a record": f"{{ struct view first = {{one.words}}, kept = first; kept.at[{FAR}] = 0; }}",
 }
 AT_A_MEMBER = f"&one.level + {FAR}"
 MEMBERS_BY_SIZE = {1: "mark", 2: "few", 4: "level", 8: "when"}
@@ -204,7 +217,7 @@ KNOWN = {
     "a pointer to void for one type": "{ void *at; give(&at, &one); ((struct cell *)at)->level = 1; }",
     "a buffer read as words": "{ static size buffer[4]; size *at = buffer; at += 3; *at = 1; memset(buffer, 0, sizeof buffer); }",
     "a member array behind void": "{ wipe(one.words, rare ? 8 : 4); size *at = one.words; at[1] = 0; }",
-    "a text in a member": "{ char *text = one.name; while (*text) *text++ = 0; snprintf(one.name, sizeof one.name, \"%d\", form); strtol(one.name, &text, 10); }",
+    "a text in a member": "{ char *text = one.name, *behind; while (*text) *text++ = 0; snprintf(one.name, sizeof one.name, \"%d\", form); strtol(one.name, &behind, 10); }",
     "an end that a member keeps": "strtol(\"5\", &one.ends[0], 10);",
     "one member as bytes": "{ struct cell *cell = &end; memset(&one.next, 0, sizeof one.next); memcpy(&one.last, &cell, sizeof cell); memcpy(&one.part, &end.part, sizeof one.part); }",
     "a sum in a member": "{ size sum; __builtin_add_overflow(one.level, 1u, &sum); one.level = sum; }",

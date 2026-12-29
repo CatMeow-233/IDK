@@ -8,7 +8,8 @@ import known_object_support
 import pytest
 from known_object_support import cbmc, failed, read_unit
 from known_writes_support import (
-    BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, FILES, HELD, HELPERS, KNOWN, OTHER_FILES, READING, UNKNOWN_DECLARATIONS, alone, file_of, forms, functions,
+    BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, FILES, HELD, HELPERS, KNOWN, OTHER_FILES, READING, UNKNOWN_DECLARATIONS, UNSEEN, alone, file_of, forms,
+    functions,
 )
 
 from leanc.backends.cbmc.insertions import PointerChecks
@@ -61,6 +62,12 @@ def moved(tmp_path_factory) -> dict[str, Unit]:
 @pytest.mark.parametrize("name", [*CUT, *BY_NAME])
 def test_a_write_that_no_check_holds_may_cut_a_pointer(moved, name):
     assert the_tables_refuse([moved[name]]) and may_cut_a_pointer([moved[name]], ())
+
+
+@pytest.mark.parametrize("name", UNSEEN)
+def test_an_array_whose_check_is_not_there_may_cut_a_pointer(tmp_path, name):
+    unit = handed_over(tmp_path, alone(UNSEEN[name]))
+    assert not the_tables_refuse([unit.tree]) and may_cut_a_pointer([unit.tree], unit.tells.array_flows)
 
 
 @pytest.fixture(scope="module")

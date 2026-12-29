@@ -43,6 +43,10 @@ class _Use(NamedTuple):
     writes: Writes | None = None
 
 
+def _is_a_parameter(declaration: dict) -> bool:
+    return declaration["kind"] == PARAMETER_DECL
+
+
 def _is_as_long_as_a_pointer(place: str) -> bool:
     return element(place) == place and is_whole(place)
 
@@ -105,15 +109,16 @@ class _Program:
         if maker.form is Form.BLOCK:
             self.used_as[maker.place].add((element(use.wanted), maker.steps))
             return False
-        is_unchecked = use.writes is Writes.ONE_UNCHECKED_ELEMENT and maker.form is Form.ELEMENT and bool(maker.steps)
+        has_no_check = use.writes is Writes.ONE_UNCHECKED_ELEMENT or maker.was_a_number
+        is_unchecked = maker.form is Form.ELEMENT and maker.steps != frozenset() and has_no_check
         return is_unchecked or not self.is_made_for(maker, use.wanted)
 
     def _joins_memory(self) -> bool:
         used: defaultdict[str, set[str]] = defaultdict(set)
         for use, maker in self._makers_in_use():
             used[maker.place] |= {element(use.wanted), *(() if maker.form is Form.BLOCK else (element(maker.place),))}
-        whole = (list(filter(self.shapes.carries, places)) for places in used.values())
-        return any([self.graph.join(memory_of(places[0]), memory_of(place)) for places in whole for place in places[1:]])
+        whole = ({memory_of(place): place for place in places if self.shapes.carries(place)} for places in used.values())
+        return any([self.graph.join_all(places) for places in whole if len(places) > 1])
 
     def _makers_in_use(self) -> Iterator[tuple[_Use, Maker]]:
         return ((use, maker) for use in self.uses for flow in use.flows for maker in self.graph.of(flow))
@@ -171,7 +176,7 @@ class _Code:
             self.origins.function = self.origins.key_of(declaration[NAME_KEY]) if is_a_function else ""
             if is_a_function:
                 self.graph.owners[result_of(self.origins.function)] = {self.origins.function}
-                for at, parameter in enumerate(part for part in inner(declaration) if part["kind"] == PARAMETER_DECL):
+                for at, parameter in enumerate(filter(_is_a_parameter, inner(declaration))):
                     self.origins.variables[parameter["id"]] = parameter_of(self.origins.function, at)
             self._read_code(declaration)
 
@@ -253,7 +258,7 @@ class _Code:
             self.graph.add(result_of(ANY_FUNCTION), (NEW_BLOCK, *moved))
         elif function is not None:
             self.graph.join(result_of(key), result_of(ANY_FUNCTION))
-            for at in range(sum(part["kind"] == PARAMETER_DECL for part in inner(function))):
+            for at in range(sum(map(_is_a_parameter, inner(function)))):
                 self.graph.join(parameter_of(key, at), parameter_of(ANY_FUNCTION, at))
 
     def _call(self, call: dict) -> None:
@@ -299,7 +304,7 @@ class _Code:
         if self.shapes.holds_a_pointer(places[1]):
             self._write(source, Writes.BYTES, length)
         if all(map(self.shapes.carries, places)):
-            self.graph.join(self._object_of(target), self._object_of(source))
+            self.graph.join_all({self._object_of(argument): place for argument, place in zip((target, source), places)})
         elif self.shapes.holds_a_pointer(places[0]) and element(places[0]) != element(places[1]):
             self.program.found.add(Loose.COPIED_AS_ANOTHER_TYPE)
 
@@ -331,11 +336,10 @@ class _Code:
         for union in (node for node in self.unit.nodes() if node.get("tagUsed") == UNION and self.shapes.holds_a_pointer(self.origins.types.place_of(node))):
             members = {self.origins.members[field["id"]]: self.origins.type_of(field) for field in fields_of(union)}
             bits = {self.origins.members[field["id"]] for field in fields_of(union) if BIT_FIELD_MARK in field}
-            whole = [member for member, place in members.items() if self.shapes.carries(place) and member not in bits]
-            for member in whole:
-                self.graph.join(member, whole[0])
+            whole = {member: place for member, place in members.items() if self.shapes.carries(place) and member not in bits}
+            self.graph.join_all(whole)
             used = {member: place for member, place in members.items() if member in read}
-            if len(set(used.values())) > 1 and not used.keys() <= set(whole):
+            if len(set(used.values())) > 1 and not used.keys() <= whole.keys():
                 self.program.found.add(Loose.MEMBERS_OF_A_UNION)
 
 

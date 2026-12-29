@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from enum import Enum
 from itertools import chain
 from typing import NamedTuple
@@ -15,7 +15,7 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.known_forms import Result, library_function
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL
-from leanc.rules.place_types import UNKNOWN_TYPE, PlaceTypes, behind, element, is_whole
+from leanc.rules.place_types import UNKNOWN_TYPE, PlaceTypes, behind, element, is_a_pointer_type, is_whole
 from leanc.rules.pointer_bytes import fields_of
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER
 from leanc.rules.pointer_sources import ASSIGNMENT, CONDITIONAL_WITHOUT_A_MIDDLE, NULL_POINTER, ONLY_THE_LAST, OTHER_TYPE, STATEMENT_EXPRESSION, is_a_pointer
@@ -40,6 +40,7 @@ class Maker(NamedTuple):
     form: Form
     place: str
     steps: frozenset[str] = frozenset()
+    was_a_number: bool = False
 
     def moved(self, *steps: str) -> Maker:
         return self._replace(steps=self.steps.union(steps))
@@ -74,6 +75,7 @@ class Graph:
     def __init__(self) -> None:
         self.flows: defaultdict[str, set[Flow]] = defaultdict(set, {memory_of(UNKNOWN_TYPE): {UNKNOWN}})
         self.joined: dict[str, str] = {}
+        self.kept_as_numbers: set[str] = set()
         self.owners: dict[str, set[str]] = {}
         self.makers: dict[str, set[Maker]] = {}
         self.blocks: dict[str, str] = {}
@@ -93,7 +95,15 @@ class Graph:
             self.joined[first] = second
             self.flows[second] |= self.flows.pop(first, set())
             self.owners[second] = self._owners(first) | self._owners(second)
+            self.kept_as_numbers.update({second} if first in self.kept_as_numbers else ())
         return first != second
+
+    def join_all(self, carriers: Mapping[str, str]) -> bool:
+        first, *others = carriers or [memory_of(UNKNOWN_TYPE)]
+        is_new = any([self.join(first, other) for other in others])
+        if not all(map(is_a_pointer_type, carriers.values())):
+            self.kept_as_numbers.add(self.find(first))
+        return is_new
 
     def _owners(self, carrier: str) -> set[str]:
         return self.owners.get(carrier, {OWN})
@@ -103,9 +113,13 @@ class Graph:
         self.new_with_each_call.add(block)
 
     def of(self, flow: Flow) -> Iterator[Maker]:
-        for maker in {flow.origin} if isinstance(flow.origin, Maker) else self.makers.get(self.find(flow.origin), ()):
-            is_new = flow.call != "" and maker.place in self.new_with_each_call
-            yield (maker._replace(place=flow.call) if is_new else maker).moved(*flow.steps)
+        if isinstance(flow.origin, Maker):
+            yield flow.origin.moved(*flow.steps)
+            return
+        carrier = self.find(flow.origin)
+        for maker in self.makers.get(carrier, ()):
+            place = flow.call if flow.call and maker.place in self.new_with_each_call else maker.place
+            yield Maker(maker.form, place, maker.steps, maker.was_a_number or carrier in self.kept_as_numbers).moved(*flow.steps)
 
     def solve(self) -> None:
         self.makers = {carrier: set() for carrier in self.flows}
