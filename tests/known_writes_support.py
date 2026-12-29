@@ -139,6 +139,12 @@ CUT = {
     f" second.to[{FAR}] = 0; }}",
     "an array that a number keeps for memset()": "{ union { size *from; unsigned long number; } first = {one.words}; union { size *to; unsigned long number; } second; second.number = first.number;"
     " memset(second.to, 0, rare ? 16 : 8); }",
+    "an array that a number keeps for a variable": "{ union { size *from; unsigned long number; } first = {one.words}, second; second.number = first.number;"
+    f" size *at = second.from; at[{FAR}] = 0; }}",
+    "an array that a number keeps behind a pointer": "{ union { size *from; unsigned long number; } first = {one.words}, second; size **at = &second.from; second.number = first.number;"
+    f" (*at)[{FAR}] = 0; }}",
+    "an array that a number keeps for a union": "{ size *from = one.words; unsigned long number; union { size *to, *same; } kept; memcpy(&number, &from, 8); memcpy(&kept.to, &number, 8);"
+    f" kept.same[{FAR}] = 0; }}",
     "a member in a table": f"{{ size *table[1] = {{&one.level}}; table[0][{FAR}] = 0; }}",
     "a member that a variable keeps": f"{{ seen = &one.level; seen[{FAR}] = 0; }}",
     "a member through a pointer to void": f"{{ void *at; give(&at, &one.level); ((size *)at)[{FAR}] = 0; }}",
@@ -241,6 +247,9 @@ CALLS_SWAB = "void swab(const void *, void *, long); static void swapped(void) {
 FILES = {
     "a record of both files": ("struct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; static size read(struct item *item) { return item->next->level = *item->as.at; }", True),
     "one name for two records": ("static struct other kept; static void put(struct other *other) { other->low = 1; } static void start(void) { put(&kept); }", True),
+    "a record without a name beside two records of one name": (
+        "struct wrap { struct { struct other *at; size count; } in; size more; }; static struct wrap wrap; static void start(void) { __typeof__(wrap.in) *in = (void *)&wrap; in->count = 1; }", True,
+    ),
     "one name for two records behind void": ("void take(void *); static struct other kept; static void start(void) { take(&kept); }", False),
     "a private function of another file": (CALLS_SWAB, False),
     "a pointer kept by a file that does not know the record": (
@@ -250,6 +259,7 @@ FILES = {
 OTHER_FILES = {
     "a record of both files": ("\n\nstruct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; static void set(struct item *item) { item->level = 1; }",),
     "one name for two records": ("struct other { size low, high; struct cell *link; }; static void set(struct other *other) { other->low = 1; }",),
+    "a record without a name beside two records of one name": ("struct other { size low, high; struct cell *link; }; static void set(struct other *other) { other->low = 1; }",),
     "one name for two records behind void": ("struct other { size low, high; struct cell *link; }; void take(void *place) { struct other *other = place; other->low = 1; }",),
     "a private function of another file": ("static void swab(const void *from, void *to, long length) { (void)from; (void)to; (void)length; }",),
     "a pointer kept by a file that does not know the record": (
