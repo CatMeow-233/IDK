@@ -11,6 +11,7 @@ from leanc.backends.cbmc.assumptions import (
     editable_assumptions_statements,
     harness_assumptions_statement,
     own_models_statements,
+    WITHOUT_A_CLAIM,
 )
 from leanc.backends.cbmc.compile_flags import platform_architecture
 from leanc.backends.inductive.build_result import InductiveBuild
@@ -50,6 +51,7 @@ class ScopeInputs:
     version: str | None
     platform: str | None
     loops: Mapping[str, EvidencedLoop]
+    claims: int | None = None
 
 
 def _sha256(ctx: BackendContext, rel: str) -> str | None:
@@ -70,12 +72,10 @@ def _loops_statement(build: InductiveBuild, loops: Mapping[str, EvidencedLoop]) 
     return f"contracted loops proved by induction (invariant at entry and after one step, assigns, decreases): {shown}"
 
 
-def _checks_statement(ctx: BackendContext) -> str:
+def _checks_statement(ctx: BackendContext, claims: int | None) -> str:
     extra = [check for check in ctx.spec.effective_cbmc_checks() if check not in INDUCTIVE_CHECKS]
-    statement = (
-        f"checked property classes: the mandatory CBMC check classes only ({', '.join(INDUCTIVE_CHECKS)}), plus "
-        f"{HARNESS_ASSERTIONS_CLASS} and {LOOP_CONTRACT_CLASSES}"
-    )
+    claimed = LOOP_CONTRACT_CLASSES + WITHOUT_A_CLAIM if claims == 0 else f"{HARNESS_ASSERTIONS_CLASS} and {LOOP_CONTRACT_CLASSES}"
+    statement = f"checked property classes: the mandatory CBMC check classes only ({', '.join(INDUCTIVE_CHECKS)}), plus {claimed}"
     if extra:
         statement += f"; not checked by this gate (bounded CBMC result only): {', '.join(extra)}"
     return statement
@@ -108,7 +108,7 @@ def scope_statements(ctx: BackendContext, build: InductiveBuild, inputs: ScopeIn
         *editable_assumptions_statements(build.editable_assumptions),
         EDITABLE_FIRST_RULE,
         HARNESS_GAP,
-        _checks_statement(ctx),
+        _checks_statement(ctx, inputs.claims),
         (
             "memory model: " + ", ".join(MEMORY_MODELS) + " are replaced by models that check the source and "
             "destination ranges and make the destination contents arbitrary; non-const static objects start arbitrary; "

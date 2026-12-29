@@ -18,7 +18,7 @@ from leanc.backends.cbmc.known_objects import SecondRun
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
-from leanc.backends.cbmc.properties import tally_properties
+from leanc.backends.cbmc.properties import CLAIMS_DETAIL, tally_properties
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
 from leanc.backends.cbmc.symbol_names import misread_names
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, Proof, pointers_made_from_integers, unknown_pointer_diagnostic
@@ -28,6 +28,7 @@ from leanc.backends.inductive.bounded_look import LOOK_DETAIL, look_without_cont
 from leanc.backends.inductive.build import build_inductive
 from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.checks import (
+    claims_of_the_approved_files,
     harness_assertion_counts,
     harness_rule_problem,
     missing_assertions_problem,
@@ -122,6 +123,7 @@ class _Gate:
                 "functions": list(self.ctx.spec.inductive.functions) if self.ctx.spec.inductive else [],
                 "harness_assumptions": list(build.harness_assumptions),
                 "check_classes": list(INDUCTIVE_CHECKS),
+                CLAIMS_DETAIL: None,
                 "raw": {},
                 "cost": {},
                 "solver": {},
@@ -159,7 +161,7 @@ class _Gate:
         self.details[STAGE_REASON_CODES_DETAIL] = [] if outcome is Outcome.PASS else reason_codes(self.findings)
         self.details["cbmc_version"] = self.runs.version
         self.details["unwind"] = self.runs.unwind or None
-        inputs = ScopeInputs(self.runs.unwind, self.runs.version, self.runs.platform, self.runs.loops)
+        inputs = ScopeInputs(self.runs.unwind, self.runs.version, self.runs.platform, self.runs.loops, self.details[CLAIMS_DETAIL])
         if self.ctx.spec.inductive is not None:
             self.details["scope"] = scope_details(self.ctx, self.build, inputs, self.runs.property_classes)
         if outcome is Outcome.PASS:
@@ -222,6 +224,7 @@ class _Gate:
             "undecided": len(tally.undecided),
             "unwinding_assertions": tally.unwinding_total,
         }
+        self.details[CLAIMS_DETAIL] = claims_of_the_approved_files(results, self.ctx.spec.sources.editable)
         self.details["harness_assertions"] = {"in_source": in_source, "cbmc_properties": listed}
         for problem in (
             undecided_problem(tally),

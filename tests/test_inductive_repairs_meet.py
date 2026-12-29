@@ -117,3 +117,22 @@ def test_an_argument_that_no_list_of_objects_can_replace_is_named(tmp_path, argu
     text = PICKS + function(f"    struct two t = {{1, 2}};\n    int s = 0, p = pick(x, {argument});\n{_loop('s += t.a;')}    return s + p;")
     result = checked(tmp_path, text, [_turns(["s"], "s == i")], "n <= c && c <= n + 1")
     assert result.outcome is outcome and (outcome is Outcome.PASS or result.summary.startswith(MORE_ARGUMENTS)), result.summary
+
+
+PLAIN = function(f"    int s = 0;\n{_loop('s += 1;')}    return s;")
+ENDS = {
+    "an assertion": ("    assert(CLAIM);\n    return 0;", 1),
+    "the status of main": ("    return !(CLAIM);", 1),
+    "a printed text": ('    if (!(CLAIM)) printf("wrong\\n");\n    return 0;', 0),
+}
+
+
+@pytest.mark.parametrize("name", ENDS)
+def test_the_scope_says_whether_the_inductive_harness_claims_anything(tmp_path, name):
+    end, claims = ENDS[name]
+    harness = HARNESS.replace("    assert(CLAIM);\n    return 0;", end).replace("int main", "int printf(const char *, ...);\nint main")
+    right, wrong = (checked(tmp_path / str(at), PLAIN, [_turns(["s"], "s == i")], claim, harness=harness) for at, claim in enumerate(["c == n", "c != 4"]))
+    assert right.outcome is Outcome.PASS and right.details[CLAIMS_DETAIL] == claims, right.summary
+    [stated] = [text for text in right.details["assumptions"] if text.startswith("checked property classes")]
+    assert (WITHOUT_A_CLAIM in stated) == (claims == 0) != ("every assertion of the inductive harness" in stated)
+    assert only_codes(wrong) == {Reason.PROPERTY_UNPROVED} if claims else wrong.outcome is Outcome.PASS, wrong.summary
