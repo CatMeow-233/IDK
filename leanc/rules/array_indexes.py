@@ -24,6 +24,7 @@ from leanc.rules.inserted_checks import (
 from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_ENDS, TEXT_READERS, TEXT_WRITERS
 from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, Kept, around_a_call
+from leanc.rules.pointer_checks import VECTOR_LENGTH
 from leanc.rules.printf_formats import (
     NO_LIMIT, OMITTED, STAR, conversions, lengths_behind_the_format, most_read, parsed_format, read_arguments,
 )
@@ -49,7 +50,9 @@ DECLARED_TEXT_ENDS = f"_Bool {TEXT_ENDS}(const char *, long, long, unsigned long
 SHORT_CONDITIONAL, LAST_OF_A_LIST, ASSIGNMENT = "BinaryConditionalOperator", ",", "="
 CONDITIONALS = frozenset({"ConditionalOperator", SHORT_CONDITIONAL, "ChooseExpr"})
 GIVE_THEIR_LAST_PART = frozenset({PARENTHESES, "StmtExpr", FUNCTION_BODY_KIND, "LabelStmt", "AttributedStmt"})
+MOST_OF_AN_OPEN_ARRAY = 1
 _LENGTH_RE = re.compile(r"\[([^\]]*)\]")
+_LANES_RE = re.compile(r"vector_(?:size__|type)\((\d+)")
 
 
 class _Place(NamedTuple):
@@ -60,10 +63,17 @@ class _Place(NamedTuple):
 READ, ADDRESS, IN_USE = _Place(), _Place(is_address=True, may_be_the_end=True), _Place(is_address=True)
 
 
+def _is_a_vector(node: dict) -> bool:
+    spelled = spelled_type(node.get("type"))
+    return _LANES_RE.search(spelled) is not None and POINTER not in spelled.replace(VECTOR_LENGTH, "") and ARRAY not in spelled
+
+
 def _array_of(subscript: dict, *, is_a_row: bool = False) -> tuple[dict | None, dict]:
     [first, second] = children(subscript)
-    base, index = (first, second) if POINTER in spelled_type(first.get("type")) else (second, first)
+    base, index = (first, second) if POINTER in spelled_type(first.get("type")) or _is_a_vector(first) else (second, first)
     base = without_parentheses(base)
+    if _is_a_vector(base):
+        return base, index
     if base.get("castKind") == ARRAY_DECAY:
         return without_parentheses(*children(base)), index
     is_one_array = is_a_row and base.get("opcode") == ADDRESS_OF and without_parentheses(*children(base))["kind"] == MEMBER
@@ -114,7 +124,10 @@ class Arrays:
         lengths = _LENGTH_RE.findall(spelled_type(array.get("type")))
         if array["kind"] in OBJECTS or not lengths or not all(map(str.isdigit, lengths)):
             return False
-        return int(lengths[0]) > 1 or array["kind"] != MEMBER or not self.may_be_flexible(array)
+        return not self.may_be_longer(array, int(lengths[0]))
+
+    def may_be_longer(self, array: dict, length: int) -> bool:
+        return length <= MOST_OF_AN_OPEN_ARRAY and array["kind"] == MEMBER and self.may_be_flexible(array)
 
     @staticmethod
     def count(array: dict) -> str:
@@ -123,15 +136,15 @@ class Arrays:
     def length(self, array: dict) -> int | None:
         if array.get("opcode") == ADDRESS_OF:
             return 1
-        may_be_longer = array["kind"] == MEMBER and self.may_be_flexible(array)
-        found = _LENGTH_RE.search(spelled_type(array.get("type")))
-        return None if may_be_longer or found is None or not found[1].isdigit() else int(found[1])
+        found = (_LANES_RE if _is_a_vector(array) else _LENGTH_RE).search(spelled_type(array.get("type")))
+        length = int(found[1]) if found is not None and found[1].isdigit() else None
+        return None if length is None or (found.re is _LENGTH_RE and self.may_be_longer(array, length)) else length
 
     def check(self, subscript: dict, place: _Place, is_constant: bool) -> Wrap | None:
         array, index = _array_of(subscript, is_a_row=place is IN_USE)
         kind = self.code.integers.get(spelled_type(index.get("type")))
         is_narrow = kind is not None and kind.bits < LONG_BITS
-        if array is None or (array["kind"] in OBJECTS and not place.is_address and (is_narrow or is_constant)):
+        if array is None or (array["kind"] in OBJECTS and not (_is_a_vector(array) or place.is_address) and (is_narrow or is_constant)):
             return None
         length, value = self.length(array), self.code.value(index)
         if value is not None and 0 <= value < (UNSIGNED_INT.values.stop if length is None else length + place.may_be_the_end):

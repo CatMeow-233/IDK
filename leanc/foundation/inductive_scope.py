@@ -30,7 +30,7 @@ SUBOBJECT_GAP = (
     "strcat and strncat through a pointer kept in memory, if the program reads it as a pointer to a struct or also "
     "keeps a pointer into the same array that it made from something else (the bytes of the whole struct, another member of "
     "a union), or if the call starts at the end of the array, where another stored pointer points too, "
-    "a step from one row of a table into another, the end of the last array of a struct "
+    "a step from one row of a table into another, the end of the last array of a struct with the length [], [0] or [1] "
     "reached through a pointer, which may be a flexible one, or an access that leaves a member that is no array: CBMC "
     "checks these against the whole object only (an index of the array itself, s.a[i] or p->a[i], accesses through an "
     "expression, a local pointer, a parameter or the result of a function that was made from it, and library calls are "
