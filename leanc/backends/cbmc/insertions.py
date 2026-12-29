@@ -39,6 +39,11 @@ def _text_with(layers: Iterable[Layer], text: str, in_a_copy: Callable[[str], st
     return wrapped(text, wraps)
 
 
+def _ends_in_front_of(outer: Wrap, wrap: Wrap) -> bool:
+    is_written_into_the_comment = outer.opening == COMMENT_START and wrap.end == outer.end and wrap.closing
+    return outer.end <= wrap.begin and not is_written_into_the_comment
+
+
 def _is_lost_in(taken_out: Wrap, wrap: Wrap) -> bool:
     is_in_front_of_it = wrap.end == taken_out.begin and not wrap.opening
     return taken_out.opening == COMMENT_START and not is_in_front_of_it
@@ -50,7 +55,7 @@ def _refuse_crossings(layers: Iterable[Layer], text: str) -> None:
         inserted |= dict.fromkeys((wrap for wrap in layer.wraps if wrap not in inserted), layer.what)
     still_open: list[tuple[Wrap, str]] = []
     for wrap, what in sorted(inserted.items(), key=lambda found: (found[0].begin, -found[0].end)):
-        while still_open and still_open[-1][0].end <= wrap.begin:
+        while still_open and _ends_in_front_of(still_open[-1][0], wrap):
             still_open.pop()
         if still_open and (still_open[-1][0].end < wrap.end or _is_lost_in(still_open[-1][0], wrap)):
             outer, other = still_open[-1]

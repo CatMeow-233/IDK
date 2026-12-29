@@ -53,8 +53,8 @@ def test_two_insertions_that_end_inside_each_other_are_refused_with_both_names(i
 
 
 @pytest.mark.parametrize("beside, text", [
-    (Wrap(8, 8, "", "_own"), "int a = _own/* f(b) + c */one;\n"), (Wrap(16, 16, "+ 1", ""), "int a = /* f(b) + c */one+ 1;\n"), (Wrap(8, 8, "own_", ""), None),
-], ids=["a name in front", "code behind", "code that would stand inside"])
+    (Wrap(8, 8, "", "_own"), "int a = _own/* f(b) + c */one;\n"), (Wrap(16, 16, "+ 1", ""), "int a = /* f(b) + c */one+ 1;\n"), (Wrap(8, 8, "own_", ""), None), (Wrap(16, 16, "", "_own"), None),
+], ids=["a name in front", "code behind", "code that would stand inside", "a name that would stand inside"])
 def test_an_insertion_directly_beside_code_that_is_taken_out_stays_in_the_text(beside, text):
     inserted = Insertions(numbers=(instead_of(*SUM, "one"),), loop_names=(beside,))
     if text is None:
