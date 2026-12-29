@@ -137,6 +137,32 @@
     "answer": "leanc/backends/cbmc/shared_types.py"
   },
   {
+    "id": "float_of_an_old_style_definition",
+    "units": [
+      "joined_area.c",
+      "joined_area_main.c"
+    ],
+    "options": [],
+    "wrong": "an old-style definition receives the float that a prototype in another file passes, the machine code reads a double",
+    "shown_by": "value",
+    "upstream": "linking.cpp compares the types as they are written (read, not run)",
+    "fixed_upstream": false,
+    "answer": "leanc/backends/cbmc/shared_types.py"
+  },
+  {
+    "id": "calling_convention_of_one_file",
+    "units": [
+      "joined_call.c",
+      "joined_call_main.c"
+    ],
+    "options": [],
+    "wrong": "a call without the attribute ms_abi of the definition passes the arguments, the machine code reads other registers",
+    "shown_by": "value",
+    "upstream": "the attribute is read and dropped",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/symbol_names.py"
+  },
+  {
     "id": "const_object_of_another_file",
     "units": [
       "joined_limit.c",

@@ -112,9 +112,10 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   受保護標頭檔中由 harness 與可編輯程式碼（或兩個可編輯檔）共同編譯的外部定義，在各單元符號表中的型別與值（連同它用到的檔案內區域名稱與型別）必須相同，
   且它用到的非 `const` 檔案內區域物件（或它指向的非 `const` 複合字面值）不得被其他程式碼使用；否則原本會通過的關卡為 `TOOL_ERROR`（診斷 `shared-definition-differs`，`details["shared_definition_problem"]`），反例同樣照常回報。
   一個檔案私有的名稱（`static`、用到的 `typedef`、帶本體的 `extern inline`）與另外兩個檔案共用的外部名稱相同時，Lean C 讓該檔案在另一個檔案之後才連結，共用的物件便保持完整；
-  沒有這樣的順序時（私有名稱互相形成環，或名稱屬於歸納 harness），關卡在任何分析之前以 `TOOL_ERROR` 停止（診斷 `private-name-splits-shared-one`）：此時每個值都不可信，所以不回報反例。
-  各檔案對同一函式或物件的宣告型別不相容（診斷 `incompatible-declarations`，`details["declaration_problem"]`），或物件在定義處為 `const` 而另一個檔案的宣告不是（診斷 `const-object-declared-without-const`，`details["constant_object_problem"]`）時，
-  原本會通過的關卡為 `TOOL_ERROR`；反例照常回報，型別不相容時一併說明。未比較：`volatile` 與 `_Atomic`。
+  沒有這樣的順序時（私有名稱互相形成環，或名稱屬於歸納 harness），關卡在任何分析之前以 `TOOL_ERROR` 停止（`cbmc` 關卡附診斷 `private-name-splits-shared-one`；兩個檔案共用以 `leanc_` 開頭的名稱時為 `shared-name-of-lean-c`）：此時每個值都不可信，所以不回報反例。
+  各檔案對同一函式或物件的宣告型別不相容（包括以 `float` 呼叫參數為 `float` 的舊式定義，它收到的是 `double`；診斷 `incompatible-declarations`，`details["declaration_problem"]`），或物件在定義處為 `const` 而另一個檔案的宣告不是（診斷 `const-object-declared-without-const`，`details["constant_object_problem"]`）時，
+  原本會通過的關卡為 `TOOL_ERROR`；反例照常回報，型別不相容時一併說明。結構的對齊（超過 8 位元組）也要相同，以值傳遞時它決定引數的位置。未比較：`volatile`、`_Atomic`、`packed` 與物件本身的對齊。
+  歸納關卡以工具錯誤給出同樣的文字，不附這些診斷代號。呼叫方式屬性（`ms_abi` 等）只寫在部分宣告中時，兩個關卡都是 `UNKNOWN`（診斷 `symbol-name`）。
   關卡原本會通過時，最後還要核對專案文字（可編輯單元與 harness）中每個 `sizeof`、`_Alignof`、`__alignof__` 與 `offsetof` 的值：clang 與 CBMC 算出
   不同的常數（例如 `sizeof(va_list)` 為 24 與 8；`constant-agreement` 診斷）、clang 算不出常數（harness 中變長陣列的大小、或那裡下標為變數的 `offsetof`）或運算元範圍無法判讀時為
   `TOOL_ERROR`，工具逾時為 `TIMEOUT`；結果記在 `details["constants"]`，問題記在 `details["constant_problem"]`。
