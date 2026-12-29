@@ -23,6 +23,7 @@ __all__ = [
     "cpu_s_of_the_first_try",
     "found_sizes",
     "limits_of_the_first_try",
+    "may_list_sizes",
     "ran_out",
     "seconds_of_a_listed_try",
     "use_blocks_by_size",
@@ -46,10 +47,14 @@ def _for_at_most(limits: Limits, timeout_s: float) -> Limits:
     return replace(limits, timeout_s=min(limits.timeout_s, timeout_s))
 
 
+def may_list_sizes(models: LibraryModels | None) -> bool:
+    return models is not None and models.with_blocks_by_size is not None
+
+
 def limits_of_the_first_try(gate: CbmcGate) -> Limits:
-    if gate.models is None or gate.models.with_blocks_by_size is None or gate.models.typed_blocks_first:
-        return gate.limits
-    return _for_at_most(gate.limits, FIRST_TRY_S)
+    if may_list_sizes(gate.models) and not (gate.models.typed_blocks_first or gate.models.sizes_are_settled):
+        return _for_at_most(gate.limits, FIRST_TRY_S)
+    return gate.limits
 
 
 def seconds_of_a_listed_try(gate: CbmcGate) -> float:
@@ -89,6 +94,6 @@ def found_sizes(gate: CbmcGate, models: LibraryModels, *, quickly: bool = False)
 
 
 def use_blocks_by_size(gate: CbmcGate, models: LibraryModels, found: FoundSizes, note: str) -> None:
-    text, of_any_size = models.with_blocks_by_size(found.sizes), replace(models, with_blocks_by_size=None)
+    text, of_any_size = models.with_blocks_by_size(found.sizes), replace(models, sizes_are_settled=True)
     listed = replace(of_any_size, text=text, with_blocks_of_bytes=None, of_any_size=of_any_size)
     gate.replace_models(listed, note.format(sizes=found.describe()))

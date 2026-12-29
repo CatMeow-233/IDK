@@ -190,6 +190,7 @@ class LibraryModels:
     with_blocks_of_bytes: Callable[[], str] | None = None
     with_blocks_by_size: Callable[..., str] | None = None
     typed_blocks_first: bool = False
+    sizes_are_settled: bool = False
     of_any_size: LibraryModels | None = None
 
     @property

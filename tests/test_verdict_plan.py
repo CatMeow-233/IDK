@@ -297,6 +297,21 @@ def test_bounds_and_sizes_of_one_step_are_the_guess_of_the_next(program):
     assert (goes_on.end, goes_on.tried, goes_on.too_small) == (None, {LOOP: 6}, FOUND)
 
 
+@pytest.mark.parametrize("seconds, first, before", [
+    ((3, 1, 2, 1), A_BYTE, [(ANY_SIZE, APPROVED, SHORT), (LISTED, APPROVED, FULL)]),
+    ((50, 1, 2, 1), {"arrays_s": 0.5}, [(ANY_SIZE, APPROVED, SHORT), (ANY_SIZE, APPROVED, FULL)]),
+], ids=["behind an old list", "behind blocks of any size"])
+def test_a_later_text_that_reads_a_record_of_one_byte_gets_a_list_of_its_own(program, seconds, first, before):
+    simulated = program(_needs(*seconds), **first)
+    assert run_for_the_verdict(simulated.gate, "verify")[1] is None and simulated.ran == before
+    lists = simulated.lists
+    simulated.first_complete_list, simulated.has_a_record_of_a_byte = lists + 1, True
+    simulated.ran.clear()
+    run, problem = run_for_the_verdict(simulated.gate, "stores")
+    refuted = [(LISTED, APPROVED, FULL)] * bool(lists)
+    assert problem is None and run.argv == [LISTED] and simulated.ran == [*refuted, (ANY_SIZE, APPROVED, FULL), (LISTED, APPROVED, FULL)]
+
+
 def test_what_a_loop_needs_in_one_text_is_not_said_of_the_next_one(program):
     simulated = program(_needs(NEVER, 2, 9, 1), arrays_s=0.0, is_found_after_a_limit=True, needs_more_than_approved=True, needed_bound=2 * UNWIND, claim=FAILS)
     assert run_for_the_verdict(simulated.gate, "verify")[0].smaller == {LOOP: 8} and simulated.gate.search.needs_more == (LOOP,)

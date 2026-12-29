@@ -16,6 +16,7 @@ from leanc.backends.cbmc.block_size_search import (
     arrays_are_the_cost,
     found_sizes,
     limits_of_the_first_try,
+    may_list_sizes,
     ran_out,
     seconds_of_a_listed_try,
     use_blocks_by_size,
@@ -67,7 +68,7 @@ class _Plan:
 
     def result(self) -> TriedRun:
         models, limits = self.gate.models, limits_of_the_first_try(self.gate)
-        self.models = models if models is not None and models.with_blocks_by_size is not None else None
+        self.models = models if may_list_sizes(models) and not models.sizes_are_settled else None
         tried = given = self._try(limits.timeout_s, is_short=limits != self.gate.limits)
         while self._goes_on_after(tried):
             next_try = self._next_try(arrays_are_cheap=not self._are_listed and not arrays_are_the_cost(tried[0]))
@@ -78,7 +79,7 @@ class _Plan:
                 use_blocks_by_size(self.gate, self.models, self.sizes, LISTED_SIZES)
             tried = self._try(limit_s)
             given = given if are_listed and tried[1] is not None else tried
-        if self._reads_a_record_from_a_byte(tried) and self._found_sizes() is not None:
+        if self._reads_a_record_from_a_byte(tried) and self._sizes_for_the_records() is not None:
             use_blocks_by_size(self.gate, self.models, self.sizes, RECORDS_OF_A_BYTE)
             tried = self._try(self.gate.limits.timeout_s)
             given = tried if tried[1] is None else given
@@ -134,6 +135,10 @@ class _Plan:
         counts = tried[1] is None and not self._are_listed and self._longest_run_s() >= LEAST_RUN_S
         return counts and any(value.is_a_record_from_a_byte for value in arbitrary_values(tried[0].output.messages))
 
+    def _sizes_for_the_records(self) -> FoundSizes | None:
+        self.models = self.models or self.gate.models
+        return self._found_sizes() if may_list_sizes(self.models) else None
+
     def _next_try(self, *, arrays_are_cheap: bool) -> tuple[bool, float] | None:
         limit_s = self.gate.limits.timeout_s
         self.gate.ctx.pool.discard()
@@ -159,7 +164,7 @@ class _Plan:
 
     def _leave_the_short_try(self) -> None:
         if self.gate.models is not None:
-            self.gate.models = replace(self.gate.models, with_blocks_by_size=None)
+            self.gate.models = replace(self.gate.models, sizes_are_settled=True)
         self.gate.use_blocks_of_any_size()
 
 
