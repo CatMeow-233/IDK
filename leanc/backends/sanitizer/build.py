@@ -7,6 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.clang import DIAGNOSTIC_FLAGS, define_args
 from leanc.backends.sanitizer.plan import SanitizerPlan, sanitizer_plan
 from leanc.foundation.models import Diagnostic, Location, PathStep
@@ -15,6 +16,7 @@ from leanc.toolchain.cxx import compiler
 
 BASE_FLAGS: tuple[str, ...] = ("-g", "-O1", "-fno-omit-frame-pointer")
 BUILD_FIDELITY_FLAGS: tuple[str, ...] = ("-fno-builtin", "-fno-optimize-sibling-calls")
+KEEP_ASSERTIONS = "-UNDEBUG"
 SAVE_TEMPS_PREFIXES = ("-save-temps", "--save-temps")
 COMPILE_ONLY = "-c"
 LINK_MAP_SUFFIX = ".map"
@@ -64,11 +66,16 @@ def instrumented_compile_flags(ctx: BackendContext, plan: SanitizerPlan) -> list
     ]
 
 
+def assertions_kept(ctx: BackendContext) -> list[str]:
+    return [KEEP_ASSERTIONS] if compile_translation(ctx.spec).dropped_defines else []
+
+
 def driver_object_argv(compiler: str, ctx: BackendContext, rel: str, output: Path) -> list[str]:
     flags = instrumented_compile_flags(ctx, sanitizer_plan(ctx.spec.tests.sanitizers))
     return [
         compiler,
         *(flag for flag in flags if not flag.startswith(SAVE_TEMPS_PREFIXES)),
+        *assertions_kept(ctx),
         COMPILE_ONLY,
         rel,
         "-o",

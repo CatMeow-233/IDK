@@ -266,6 +266,9 @@ def _build_test_binary(run: _SanitizerRun, layout: _Layout) -> StageResult | Non
         "argv": program.argv, "driver_argv": program.driver.argv, "cwd": "snapshot", "binary": _run_relative(ctx, binary)
     }
     run.details["build"] = build_details
+    unchecked = program.assertion_problem(run.diagnostics)
+    if unchecked is not None:
+        return run.result(*unchecked)
     proc = program.build()
     build_raw = layout.raw_root / "build.stderr.txt"
     build_raw.write_text(redact(program.stderr), encoding="utf-8")
