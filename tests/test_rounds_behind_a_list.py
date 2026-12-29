@@ -29,7 +29,7 @@ static void set(size *at) {{ if (at) *at = 5; }}
 static struct leaf *put(struct leaf **root, struct leaf *leaf) {{ while (*root) {{ int o = strcmp(leaf->name, (*root)->name); if (o == 0) return *root; root = o < 0 ? &(*root)->left : &(*root)->right; }} *root = leaf; return leaf; }}
 """
 RECORDS = """struct two { size a, b; }; struct texts { struct two *first; }; struct flag { char flag, mark; struct node *next; }; static const struct two none;
-union kept { struct node *node; unsigned long number; }; union either { char *text; struct two *two; size *sizes; };
+union either { char *text; struct two *two; size *sizes; };
 """
 WRITERS = f"""{RECORDS}static void wipe(void *place, unsigned long length) {{ memset(place, 0, length); }}
 static void clear(void *place) {{ struct two *two = place; two->a = two->b = 0; }}
@@ -80,7 +80,6 @@ CUT = {
     "a cursor of another type": f"{CURSOR} {SOME} *(unsigned long *)c.at = 0;",
     "an array and a built-in": f"{NAMED} for (int i = 0; i < {ROOM}; i++) __builtin_add_overflow(0, 0, one.name + i);",
     "an array and an assumption": f"{NAMED} __CPROVER_assume(zeroed(one.name + (nondet_bool() ? 6 : 0)));",
-    "a cursor beside a kept number": f"{CURSOR} union kept k = {{&last}}; __CPROVER_assert(k.number != 0, CLAIM); for (int i = 0; i < {ROOM}; i++) c.at[i] = 0;",
     "a single member": f"{NAMED} size *at = &one.level; for (int i = 1; i < (nondet_bool() ? 3 : 1); i++) at[i] = 0;",
     "a single member under another name of its type": f"{NAMED} unsigned *at = &one.level; {SOME} *(at + 2) = 0;",
     "a single member seen as bytes": f"{NAMED} unsigned char *at = (unsigned char *)&one.level; for (int i = 4; i < (nondet_bool() ? 12 : 8); i++) at[i] = 0;",
@@ -132,6 +131,15 @@ KEEPS_ITS_PLACE = {
     "a checked function in an assumption": "size sizes[2]; filled(sizes); __CPROVER_assume(filled(sizes));",
 }
 ONE_PACK = "struct pack one = {0, \"a\", &end_of_packs}; unsigned long n = nondet_ulong(); __CPROVER_assume(n <= 3); memcpy(one.name, \"xyz\", n);"
+CUT_ALONE = {
+    "beside a kept number": (
+        "union kept { struct node *node; unsigned long number; }; ",
+        f"{CURSOR} union kept k = {{&last}}; __CPROVER_assert(k.number != 0, CLAIM); for (int i = 0; i < {ROOM}; i++) c.at[i] = 0; __CPROVER_assert({WALK}, CLAIM);",
+    ),
+    "in a packed struct": (
+        PACKED, f"{ONE_PACK} struct pack **at = &one.other; {SOME} at[1] = 0; __CPROVER_assert(packs(&one, \"b\") == 1, CLAIM);",
+    ),
+}
 PROOFS = {
     (CopiedPointers(), False, False): Proof.OF_EVERY_POINTER,
     (CopiedPointers(), True, False): Proof.OF_EVERY_POINTER,
@@ -159,9 +167,10 @@ def test_the_rest_of_a_link_written_beside_an_array_is_not_proved(tmp_path, name
     assert plain == checked == set() and unknown and unproved
 
 
-def test_a_link_at_an_address_that_no_pointer_divides_is_not_proved(tmp_path):
-    text = f"{ONE_PACK} struct pack **at = &one.other; {SOME} at[1] = 0; __CPROVER_assert(packs(&one, \"b\") == 1, CLAIM);"
-    plain, unknown, checked, unproved = both_runs(tmp_path, program(text, DECLARATIONS + PACKED), with_own_models=True)
+@pytest.mark.parametrize("name", CUT_ALONE)
+def test_a_part_of_a_link_is_not_proved_beside_whole_numbers_or_in_a_packed_struct(tmp_path, name):
+    more, statements = CUT_ALONE[name]
+    plain, unknown, checked, unproved = both_runs(tmp_path, program(statements, DECLARATIONS + more), with_own_models=True)
     assert plain == checked == set() and unknown and unproved
 
 
