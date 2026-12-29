@@ -142,6 +142,7 @@ def test_a_project_file_that_switches_the_assertions_off_is_refused(tmp_path, op
     before = DRIVER.replace("#include <assert.h>\n#include \"f.h\"\n", "#include \"f.h\"\n#include <assert.h>\n")
     header = SWITCHED_OFF_BY_THE_HEADER
     assert "#undef NDEBUG" in _refused(_tested(tmp_path / "header", WRONG, before, header, **options), f"{DRIVER_FILE}:5")
+    _refused(_tested(tmp_path / "itself", WRONG, f"#define NDEBUG\n{DRIVER}", **options), f"{DRIVER_FILE}:6")
     assert _tested(tmp_path / "later", WRONG, DRIVER, header, **options).outcome is Outcome.FAIL
     on_again = f"#undef NDEBUG\n{DRIVER}"
     assert _tested(tmp_path / "again", RIGHT, on_again, **options).outcome is Outcome.PASS

@@ -92,7 +92,7 @@ def _other_code(lines: list[Line], others: list[Line], own: str) -> Line | None:
     definitions = list(_definitions(lines))
     reached = _reached(definitions, identifiers("\n".join(line.text for line in lines if line.file == own)))
     used = [definition.lines for definition in definitions if definition.names & reached]
-    return next((lines[at] for at in differs if lines[at].file == own or any(at in inside for inside in used)), None)
+    return next((lines[at] for at in differs if any(at in inside for inside in used)), None)
 
 
 def switched_off(as_built: list[Line], without: list[Line], file: str, consequence: str) -> str | None:

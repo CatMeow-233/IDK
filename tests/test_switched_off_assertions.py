@@ -25,15 +25,16 @@ REACHED = {
     "an address": (HELPER, "void (*check)(int, int) = expect;"),
     "a table of the header": (f"{HELPER}\nstatic void (*const checks[])(int, int) = {{expect}};", "int main(void) { checks[0](half(8), 4); return 0; }"),
     "a brace in a text": (f'static const char open[] = "{{";\n{HELPER}\nstatic const char closed = \'}}\';', CALLS),
+    "an open brace in a text": (f'static const char open[] = "{{";\n{HELPER}', CALLS),
     "a class": (f"namespace tests {{ struct checks {{ static void all(int got, int want) {{ {OFF} }} }}; }}", "int main() { tests::checks::all(1, 1); }"),
     "a second function on the line": (f"static void note(void) {{ }} {HELPER}", CALLS),
-    "a name in parentheses": (f"static int (expect)(int got, int want) {{ {OFF} return got; }}", CALLS),
+    "a name in parentheses": (f"static long (expect)(int got, int want) {{ {OFF} return got; }}", CALLS),
 }
 NOT_REACHED = {
     "a function that nothing uses": (HELPER, RETURNS),
     "a function that only a function without a use calls": (f"{HELPER}\nstatic void all(void) {{ expect(1, 2); }}", RETURNS),
     "a function behind a text with a brace": (f'static const char open[] = "{{";\n{HELPER}', RETURNS.replace("half(8)", "open[0]")),
-    "a record that the file does not name": (f"struct item {{ int kind; int tag{OFF.removeprefix('((void)0)')} }};", RETURNS),
+    "a record that the file does not name": (f"struct item {{ int kind; {OFF} }};", RETURNS),
     "the same code": (HELPER.replace(OFF, ON), CALLS),
 }
 CONFIGURED = "#define NDEBUG\n"
