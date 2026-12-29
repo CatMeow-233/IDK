@@ -109,6 +109,7 @@ CUT = {
     "a number kept in a double": "{ union shared shared = {&end}; shared.share = shared.share * 0.5; one.next = shared.cell; }",
     "half of a pointer in a union": "{ union halves halves = {&end}; halves.half[0] *= !rare; one.next = halves.cell; }",
     "a pointer to two types in a union": "{ union shown shown = {&one}; shown.two->b = 0; }",
+    "a link and more as bytes": "{ struct front front = {&end, 1, 2}; struct cell *links[2] = {&end, &end}; memcpy(&front.first, links, sizeof links); front.low = 0; one.next = front.first; }",
     "a table that ends in a record": "{ struct table table = {1, 2, {{&end}, {0}}}; memset(&table, 0, rare ? 12 : 8); one.next = table.rows[0].link; }",
     "a copy that ends in a record": "{ struct table table = {1, 2, {{&end}, {0}}}, none = {0}; memcpy(&table, &none, rare ? 12 : 8); one.next = table.rows[0].link; }",
     "a record that ends in a union": "{ struct slot slot = {1, 2, {&end}}; memset(&slot, 0, rare ? 12 : 8); one.next = slot.as.link; }",
@@ -179,13 +180,14 @@ KNOWN = {
     "a pointer to a pointer": "{ struct cell **link = &one.next; while (*link) link = &(*link)->next; *link = &end; struct cell *links[2] = {0}; for (int i = 0; i < 2; i++) links[i] = &one; }",
     "a table on the heap": "{ struct cell **slots = calloc(2, sizeof *slots); struct cell **link = &one.next; if (slots) { slots[form & 1] = *link; *link = 0; memset(slots, 0, 2 * sizeof *slots); free(slots); } }",
     "a number that is only copied": "{ union kept kept = {&one}, other; other.number = kept.number; other.cell->level = 1; unsigned long number = other.number; kept.number = number; kept.cell->level = 2; }",
-    "a number that memcpy() copies": "{ struct cell *cell = &one; unsigned long number; memcpy(&number, &cell, 8); memcpy(&cell, &number, 8); cell->level = 1; }",
+    "a number that memcpy() copies": "{ struct cell *cell = &one; unsigned long number; memcpy(&number, &cell, sizeof number); memcpy(&cell, &number, 8); cell->level = 1; }",
     "allocators behind pointers": "{ void *(*get)(unsigned long) = malloc; void (*drop)(void *) = free; struct cell *cell = get(sizeof *cell); if (cell) { cell->next = &end; drop(cell); } }",
     "a pointer to void for one type": "{ void *at; give(&at, &one); ((struct cell *)at)->level = 1; }",
     "a buffer read as words": "{ static size buffer[4]; size *at = buffer; at += 3; *at = 1; memset(buffer, 0, sizeof buffer); }",
     "a member array behind void": "{ wipe(one.words, rare ? 8 : 4); size *at = one.words; at[1] = 0; }",
     "a text in a member": "{ char *text = one.name; while (*text) *text++ = 0; snprintf(one.name, sizeof one.name, \"%d\", form); strtol(one.name, &text, 10); }",
     "an end that a member keeps": "strtol(\"5\", &one.ends[0], 10);",
+    "one member as bytes": "{ struct cell *cell = &end; memset(&one.next, 0, sizeof one.next); memcpy(&one.last, &cell, sizeof cell); memcpy(&one.part, &end.part, sizeof one.part); }",
     "a sum in a member": "{ size sum; __builtin_add_overflow(one.level, 1u, &sum); one.level = sum; }",
     "the start of a pointer": "{ struct cell *cell = &one; cell[0].level = 1; *(cell + 0) = end; one.next = &end + 0; }",
 }
@@ -201,9 +203,26 @@ UNKNOWN_DECLARATIONS = {
 }
 
 
+CALLS_SWAB = "void swab(const void *, void *, long); static void swapped(void) { swab(&end, &one.level, 12); }"
+FILES = {
+    "a record of both files": ("struct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; static size read(struct item *item) { return item->next->level = *item->as.at; }", True),
+    "one name for two records": ("static struct other kept; static void put(struct other *other) { other->low = 1; } static void start(void) { put(&kept); }", False),
+    "a private function of another file": (CALLS_SWAB, False),
+}
+ANOTHER_FILE = {
+    "a record of both files": "\n\nstruct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; static void set(struct item *item) { item->level = 1; }",
+    "one name for two records": "struct other { size low, high; struct cell *link; }; static void set(struct other *other) { other->low = 1; }",
+    "a private function of another file": "static void swab(const void *from, void *to, long length) { (void)from; (void)to; (void)length; }",
+}
+
+
 def forms(statements: dict[str, str]) -> str:
     lines = "".join(f"    if (form == {number}) {statement}\n" for number, statement in enumerate(statements.values()))
     return f"{DECLARATIONS}{RECORDS}{HELPERS}int main(void) {{ int form = nondet_int(); _Bool rare = nondet_bool(); char zeros[8] = \"ab\"; (void)zeros;\n{lines}    return 0; }}\n"
+
+
+def file_of(declarations: str, *, with_records: bool = True) -> str:
+    return f"{DECLARATIONS}{RECORDS if with_records else 'struct cell;'}{declarations}\nint main(void) {{ return 0; }}\n"
 
 
 def functions(statements: dict[str, str], helpers: str = HELPERS) -> str:

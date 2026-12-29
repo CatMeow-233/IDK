@@ -49,6 +49,10 @@ class Library(NamedTuple):
     length: int | None = None
     keeps_a_place_of: int | None = None
 
+    @property
+    def parameters(self) -> int:
+        return 1 + max((at for at in (*self.writes, self.copied_from, self.length, self.keeps_a_place_of) if at is not None), default=-1)
+
 
 def _table(entries: Mapping[HeldBy, str]) -> dict[str, HeldBy]:
     return {name: held for held, names in entries.items() for name in names.split()}
@@ -148,21 +152,26 @@ LIBRARY: dict[str, Library] = {
 LEFT_OPEN_BY_THE_HARNESS = "nondet_"
 
 
-def library_function(called: str, pointers: Collection[dict]) -> Library | None:
-    reads_no_memory = called.startswith(LEFT_OPEN_BY_THE_HARNESS) or not pointers
-    return LIBRARY.get(called) or (Library() if reads_no_memory else None)
+def _function(name: str, *, gets_a_pointer: bool) -> Library | None:
+    reads_no_memory = name.startswith(LEFT_OPEN_BY_THE_HARNESS) or not gets_a_pointer
+    return LIBRARY.get(name) or (Library() if reads_no_memory else None)
+
+
+def library_function(call: dict) -> Library | None:
+    library = _function(called_function(call), gets_a_pointer=any(map(is_a_pointer, [call, *inner(call)[1:]])))
+    return None if library is None or len(inner(call)) <= library.parameters else library
 
 
 def _is_a_known_call(call: dict, project: Collection[str]) -> bool:
     called = called_function(call)
-    return called is None or called in project or library_function(called, list(filter(is_a_pointer, [call, *inner(call)[1:]]))) is not None
+    return called is None or called in project or library_function(call) is not None
 
 
 def _may_write_as_a_value(reference: dict, project: Collection[str]) -> bool:
     declared = reference["referencedDecl"]
     if declared["kind"] != FUNCTION_DECL or declared["name"] in project:
         return False
-    library = library_function(declared["name"], [reference] if POINTER in reference["type"]["qualType"] else [])
+    library = _function(declared["name"], gets_a_pointer=POINTER in reference["type"]["qualType"])
     return library is None or bool(library.writes) or library.result in (Result.ITS_ARGUMENT, Result.INSIDE_ITS_ARGUMENT)
 
 

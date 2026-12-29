@@ -116,9 +116,9 @@ class PlaceTypes:
         self.known: dict[str, str] = {}
         self.records: dict[str, str] = {}
         for name, record in ((name, record) for name, listed in records for record in listed):
-            shape = self._shape(record)
-            place = f"{shape.tag} {record[NAME_KEY]}" if NAME_KEY in record else name if _UNNAMED_RE.fullmatch(name) is None else str(shape)
-            is_the_second = place in self.records.values() and NAME_KEY in record
+            shape, has_no_name = self._shape(record), _UNNAMED_RE.fullmatch(name) is not None
+            place = f"{shape.tag} {record[NAME_KEY]}" if NAME_KEY in record else str(shape) if has_no_name else name
+            is_the_second = place in self.records.values() and not has_no_name
             self.records[record["id"]] = place
             shapes.known.setdefault(place, set()).update((shape, Shape("", ())) if is_the_second else (shape,))
 

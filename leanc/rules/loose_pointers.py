@@ -22,7 +22,7 @@ from leanc.rules.pointer_sources import ASSIGNMENT, OTHER_TYPE, is_a_pointer, st
 
 __all__ = ["Loose", "loose_pointers"]
 
-BYTE, RETURN, PRODUCT, INTEGER_LITERAL, BYTES_OF_A_POINTER = "char", "ReturnStmt", "*", "IntegerLiteral", 8
+BYTE, RETURN, PRODUCT, INTEGER_LITERAL, A_POINTER, BYTES_OF_A_POINTER = "char", "ReturnStmt", "*", "IntegerLiteral", "void*", 8
 NEW_BLOCK = Flow(Maker(Form.BLOCK, "a block of a function that is called through a pointer"))
 
 
@@ -40,6 +40,10 @@ class _Use(NamedTuple):
     flows: tuple[Flow, ...]
     wanted: str
     writes: Writes | None = None
+
+
+def _is_as_long_as_a_pointer(place: str) -> bool:
+    return element(place) == place and is_whole(place)
 
 
 def _start_of(argument: dict) -> dict:
@@ -190,7 +194,7 @@ class _Code:
 
     def _use(self, access: dict) -> None:
         pointers = list(filter(is_a_pointer, inner(access)))
-        flows = self.origins.element(access) if access["kind"] == SUBSCRIPT else self.origins.made(pointers[0]) if pointers else (UNKNOWN,)
+        flows = self.origins.behind_an_index(access) if access["kind"] == SUBSCRIPT else self.origins.made(pointers[0]) if pointers else (UNKNOWN,)
         self.program.uses.append(_Use(tuple(flows), behind(self.origins.type_of(pointers[0])) if pointers else UNKNOWN_TYPE))
 
     def _note_values(self, node: dict, *, is_called: bool) -> None:
@@ -258,7 +262,7 @@ class _Code:
                 if self.carries(argument):
                     self.graph.add(parameter_of(key, at), self.origins.made(argument))
             return
-        library = library_function(name, list(filter(is_a_pointer, [call, *arguments])))
+        library = library_function(call)
         if library is not None:
             self._run_library_code(library, arguments)
 
@@ -282,8 +286,10 @@ class _Code:
 
     def _write(self, argument: dict, writes: Writes, length: dict | None = None) -> None:
         wanted = self._pointee(argument)
-        self.program.uses.append(_Use(tuple(self.origins.made(_start_of(argument))), wanted, writes))
-        if writes is Writes.BYTES and self.shapes.holds_a_pointer(wanted) and not (self._counts(length, wanted) or self._is_checked(wanted)):
+        measured = "" if length is None else self._measured(length)
+        is_one = measured == wanted or (_is_as_long_as_a_pointer(measured) and _is_as_long_as_a_pointer(wanted))
+        self.program.uses.append(_Use(tuple(self.origins.made(_start_of(argument))), wanted, Writes.ONE_ELEMENT if is_one else writes))
+        if writes is Writes.BYTES and self.shapes.holds_a_pointer(wanted) and not (is_one or self._counts(length, wanted) or self._is_checked(wanted)):
             self.program.found.add(Loose.BYTES_OF_A_POINTER)
 
     def _copy(self, target: dict, source: dict, length: dict) -> None:
@@ -295,16 +301,20 @@ class _Code:
         elif self.shapes.holds_a_pointer(places[0]) and element(places[0]) != element(places[1]):
             self.program.found.add(Loose.COPIED_AS_ANOTHER_TYPE)
 
-    def _counts(self, length: dict, place: str) -> bool:
+    def _measured(self, length: dict) -> str:
         length = without_casts(length)
+        if length["kind"] == INTEGER_LITERAL:
+            pointers, rest = divmod(int(length["value"]), BYTES_OF_A_POINTER)
+            return "" if rest else f"{A_POINTER}[{pointers}]" if pointers > 1 else A_POINTER
+        if length["kind"] != UNEVALUATED or length[NAME_KEY] != "sizeof":
+            return ""
+        return self.origins.type_of({"type": length["argType"]} if "argType" in length else children(length)[0])
+
+    def _counts(self, length: dict, place: str) -> bool:
+        length, measured = without_casts(length), self._measured(length)
         if length["kind"] == BINARY_OPERATOR and length["opcode"] == PRODUCT:
             return any(self._counts(factor, place) for factor in inner(length))
-        if length["kind"] == INTEGER_LITERAL:
-            return int(length["value"]) % BYTES_OF_A_POINTER == 0
-        if length["kind"] != UNEVALUATED or length[NAME_KEY] != "sizeof":
-            return False
-        measured = {"type": length["argType"]} if "argType" in length else children(length)[0]
-        return element(self.origins.type_of(measured)) == element(place)
+        return element(measured) == element(place) or is_whole(measured)
 
     def _is_checked(self, place: str) -> bool:
         return is_a_pointer_type(place) or (has_a_name(place) and self._sees_every_pointer(place))

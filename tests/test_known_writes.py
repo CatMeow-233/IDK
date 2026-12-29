@@ -7,7 +7,7 @@ import known_object_support
 import pytest
 from known_object_support import both_runs, cbmc, failed, read_unit
 from known_writes_support import (
-    BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, HELD, HELPERS, KNOWN, READING, UNKNOWN_DECLARATIONS, alone, forms, functions,
+    ANOTHER_FILE, BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, FILES, HELD, HELPERS, KNOWN, READING, UNKNOWN_DECLARATIONS, alone, file_of, forms, functions,
 )
 
 from leanc.backends.cbmc.insertions import PointerChecks
@@ -119,3 +119,12 @@ def test_a_walk_through_an_object_made_arbitrary_is_refuted(tmp_path):
     statement = "one.next = &end; void __CPROVER_havoc_object(void *); __CPROVER_havoc_object(&one); __CPROVER_assert(cells(&one) > 0, \"walked\");"
     read = read_unit(tmp_path, alone(statement, helpers=HELPERS))
     assert not has_an_unknown_form([read.tree]) and failed(cbmc(tmp_path, read.text, known_object_support._own_models(tmp_path, read)))
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_the_files_of_a_program_are_read_together(tmp_path, name):
+    first, is_known = FILES[name]
+    second = file_of(ANOTHER_FILE[name], with_records=False)
+    units = [read_unit(tmp_path, text).tree for text in (file_of(first), second)]
+    assert (has_an_unknown_form(units) or loose_pointers(units) != set()) == (not is_known)
+    assert not has_an_unknown_form(units[1:]) and loose_pointers(units[1:]) == set()

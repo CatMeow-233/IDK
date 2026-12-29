@@ -196,9 +196,9 @@ class Origins:
             return (Flow(Maker(Form.PART if element(place) == place else Form.ELEMENT, place)),)
         if opcode == DEREFERENCE:
             return self.made(*inner(lvalue))
-        return self.element(lvalue) if kind == SUBSCRIPT else (UNKNOWN,)
+        return self.behind_an_index(lvalue) if kind == SUBSCRIPT else (UNKNOWN,)
 
-    def element(self, subscript: dict) -> Iterable[Flow]:
+    def behind_an_index(self, subscript: dict) -> Iterable[Flow]:
         [first, second] = inner(subscript)
         if is_a_pointer(first) == is_a_pointer(second):
             return (UNKNOWN,)
@@ -245,7 +245,7 @@ class Origins:
         return self.address(*inner(node))
 
     def of_a_sum(self, node: dict) -> Iterable[Flow]:
-        return self.element(node) if is_a_pointer(node) else (UNKNOWN,)
+        return self.behind_an_index(node) if is_a_pointer(node) else (UNKNOWN,)
 
     def of_a_number(self, node: dict) -> Iterable[Flow]:
         [number] = inner(node)
@@ -258,7 +258,7 @@ class Origins:
         self.graph.note_a_block(block, self.function)
         if name is None or name in self.functions:
             return (Flow(result_of(ANY_FUNCTION if name is None else self.key_of(name)), call=block),)
-        library, new = library_function(name, list(filter(is_a_pointer, [call, *arguments]))), Flow(Maker(Form.BLOCK, block))
+        library, new = library_function(call), Flow(Maker(Form.BLOCK, block))
         if library is None or not is_a_pointer(call):
             return (UNKNOWN,)
         first = () if library.result in (Result.NO_PLACE_OF_THE_PROGRAM, Result.A_NEW_BLOCK) else arguments[:1]
