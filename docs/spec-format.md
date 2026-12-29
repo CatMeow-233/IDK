@@ -283,7 +283,7 @@ CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py
 | 不屬於任何類別，每個規格都檢查 | 位元組既非 0 也非 1 的 `_Bool`：union 的成員，以及在轉換 `_Bool *` 的原始檔中的變數、陣列元素與 `*p`（`*(_Bool *)&byte`、`memcpy(&flag, &byte, 1)`）；宣告為 `inline` 而不帶 `static` 的函式，只要任一原始檔或 harness 轉換 `_Bool *` 就檢查；若其他型別的位元組可能進入 `_Bool`（`memcpy(&message, wire, sizeof message)`），則檢查程式中的每個 `_Bool`，包括結構成員。CBMC 把這樣的值當作真，編譯後的程式只看最低位元 | |
 | 不屬於任何類別，每個規格都檢查 | 寫入字串常值或具有靜態儲存期的 `const` 物件，不論經由哪個指標（`char *`、去掉 `const` 的型別轉換、`strchr` 或 `strtol` 給出的指標）或函式庫函式（`strcpy`、`memcpy`）。CBMC 丟棄前一種寫入、執行後一種，編譯後的程式則當掉 | |
 | 不屬於任何類別，每個規格都檢查 | 標頭檔或 harness 中的組合語言敘述不會被執行到（CBMC 略去它的作用）；不成立時是 `UNKNOWN`（`cbmc-limit`），不是反例。文字為空的屏障、`pause`、`nop` 與記憶體柵欄不加檢查 | |
-| 不屬於任何類別，每個規格都檢查 | 有傳回值的函式不會執行到右大括號而沒有 `return`（`main()` 除外）；不成立時是 `UNKNOWN`（`missing-return`），不是反例 | |
+| 不屬於任何類別，每個規格都檢查 | 有傳回值的函式不會執行到右大括號而沒有 `return`（`main()` 除外），也不會執行到沒有值的 `return;`；不成立時是 `UNKNOWN`（`missing-return`），不是反例 | |
 | `unsigned-overflow` | 無號數的 `-x`（CBMC 的檢查方向相反：`x` 不為 0 時通過）；`-1u` 也是迴繞 | `offsetof(struct s, m[i - 1])` 這類非常數索引；位元欄位的宣告型別比計算型別寬時的 `+=`、`-=`、`*=` |
 | `conversion` | 放不進位元欄位的值、由位元欄位讀入較小型別的值、轉換為列舉型別的值；沒有同時要求 `unsigned-overflow` 時 `unsigned char` 與 `unsigned short` 的 `++`、`--` | 位元欄位的 `++`、`--` 與結果可能放不下的複合指定（請寫 `s.n = s.n + 1`）；`__builtin_choose_expr` 或 `_Generic` 中的位元欄位 |
 | `nan` | 0 乘以無限大（0 在左邊） | 浮點數的 `x *= y`（`y` 是有限的常數或整數時除外） |
@@ -324,7 +324,10 @@ int main(void) {
   `if (rc != OK) { LEANC_REACH("error"); assert(out == NULL); }`；蘊含式 `assert(!p || q)` 也請這樣改寫，否則 `p` 從不成立時不會被發現。
 * 至少要有一次執行進入 `target.function`（直接呼叫，或經由另一個可編輯函式），否則 `cbmc` 關卡為 `UNKNOWN`：對它什麼都沒有驗證。
 * 以 `assert` 回報錯誤結果。`abort()`、`exit()` 或 `_Exit()` 的非 0 狀態，以及 `main()` 傳回的非 0 值也算不成立的主張（反例），在受保護標頭檔的 helper 或巨集中也一樣。
-  `exit(0)` 與 `return 0` 只是排除這個輸入（`malloc_may_fail: true` 時也用於配置失敗之後）。只會列印的 harness 沒有可檢查的內容，是 `UNKNOWN`。
+  `exit(0)` 與 `return 0` 只是排除這個輸入（`malloc_may_fail: true` 時也用於配置失敗之後）。列印不是主張：只會列印的 harness 只檢查它所執行的程式碼的記憶體與算術，
+  錯誤的結果不會被回報，報告的假設中會寫明（連這類檢查都沒有時是 `UNKNOWN`）。
+* 專案檔案的 `#define NDEBUG` 不可關掉 harness 或測試驅動程式的 `assert` 或其他檢查，也不可關掉它們會執行到的受保護標頭檔函式中的檢查，否則是 `UNKNOWN`；
+  請移除它，或在它之後、`#include <assert.h>` 之前寫 `#undef NDEBUG`。
 * `main(int argc, char **argv)` 可以使用；它讀取這兩個參數時不做原生重放（`(void)argc;` 不算讀取）。
 * 要證明某個界限真的被探索到，在該界限上放一個探針：`if (len == MAX_LEN) LEANC_REACH("len_max");`。harness 的假設比 `MAX_LEN` 更嚴時，
   這個探針不可達，結果是 `UNKNOWN`。`verification.input_bounds` 做不到這一點：它只是文字。

@@ -125,9 +125,12 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   診斷（`details.assigned_conditions`、原因代碼 `harness_condition_assigns`），關卡不會 PASS；找到的反例照常回報。inductive harness 中是 `ERROR`。
 * **harness 以結束回報失敗**：CBMC 在 `abort()`、`exit()`、`_Exit()` 處不出聲地結束路徑，也不理會 `main()` 的傳回值，所以 Lean C 在 harness 的文字（包括它使用的受保護標頭檔）中檢查它們：
   `abort()` 與非 0 狀態是反例（`reported-failure`），`exit(0)` 與 `return 0` 排除該輸入。在 `inductive` 關卡中，`main()` 最後的 `return` 的非 0 值是未證明的性質。
-* **沒有 `return` 就結束的函式**：有執行到達一個有傳回值的函式的右大括號時，關卡為 `INCONCLUSIVE`（診斷 `missing-return`），不是反例：C 只在呼叫者使用該值時才稱之為未定義行為。由 CBMC 判定，所以 harness 排除掉的輸入不算。
-* **`NDEBUG` 與測試驅動程式**：`compile.defines` 或 `compile.flags` 定義 `NDEBUG` 時，測試驅動程式與 Lean 向量驅動程式以 `-UNDEBUG` 編譯，可編輯原始檔不變。受保護標頭檔因此有不同的文字、或專案檔案自己關掉驅動程式的 `assert` 時，
+  `details.claims_of_the_approved_files` 是 CBMC 檢查的主張數（受保護檔案中的斷言與失敗的結束）；為 0 時驗證範圍寫明錯誤的結果不會被回報，狀態不變。
+* **沒有 `return` 就結束的函式**：有執行到達一個有傳回值的函式的右大括號，或其中沒有值的 `return;` 時，關卡為 `INCONCLUSIVE`（診斷 `missing-return`），不是反例：C 只在呼叫者使用該值時才稱之為未定義行為。由 CBMC 判定，所以 harness 排除掉的輸入不算。
+* **`NDEBUG` 與測試驅動程式**：`compile.defines` 或 `compile.flags` 定義 `NDEBUG` 時，測試驅動程式與 Lean 向量驅動程式以 `-UNDEBUG` 編譯，可編輯原始檔不變。受保護標頭檔因此有不同的程式碼、或驅動程式用到的巨集因此不同時，
   `sanitizer` 關卡為 `INCONCLUSIVE`（Lean 測試向量為 `TOOL_ERROR`），診斷 `driver-assertions`，並列在 `details.approved_file_problems`。
+  專案檔案自己定義 `NDEBUG` 時，再讀一次以另一個名稱代替它的副本：驅動程式或 harness 的某一行，或它們會執行到的專案標頭檔函式的某一行因此不同，就沒有成功；
+  `cbmc` 與 `inductive` 關卡的診斷是 `harness-assertions`（`details.switched_off_assertion`）。
 * **沒有任何執行到達的程式碼**：`cbmc` 關卡通過時另跑一次 `cbmc --cover location`，在驗證範圍（assumptions）中列出可編輯原始檔與 harness 檔中「至少」哪些函式從未進入、
   哪些行含有從未到達的程式碼。這只是揭露，只有一種情況改變狀態：它顯示沒有任何執行進入 `target.function` 時（`details.target_entered` 為 `false`，診斷 `target-never-entered`），或 `main()` 根本無法呼叫目標時（不需要這次執行），關卡為 `INCONCLUSIVE`（`UNKNOWN`）；沒有答案時範圍說明寫明不知道是否進入目標。harness 中到不了的斷言「成立」只是因為沒有執行去計算它，但關卡不拒絕它（正確的函式可能從不走錯誤路徑，而證明一行不可到達可能比整個驗證更久）。
   每一行只看其中最先的程式碼，所以寫在一行上的 `if (rc != OK) assert(..);` 不會列出。同樣不會列出：阻斷所有路徑的假設之後的程式碼、與函式右大括號同在一行的程式碼、沒有任何地方引用的 static 函式、帶有 `__CPROVER_HIDE` 標籤的函式、標頭檔中的斷言。執行失敗、逾時（時限為 verify 執行所用的 CPU 時間，至少 3 秒；verify 執行動用過第二個 SAT 求解器時為完整的 `timeout_s`）時寫明 not determined。
