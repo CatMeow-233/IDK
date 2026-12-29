@@ -3,14 +3,13 @@ from __future__ import annotations
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL
 from leanc.rules.clang_nodes import CALL, REFERENCE, called_function, inner, nodes
 from leanc.rules.clang_tree import MisreadCode, Wrap, source_offset, without_casts
-from leanc.rules.inserted_checks import CHECKED_VALUE, REPORTED_FAILURE, UNREACHABLE_CODE, asserted_before, checked_value
+from leanc.rules.inserted_checks import CHECKED_VALUE, REPORTED_FAILURE, asserted_before, checked_value
 from leanc.rules.library_models import ENDS_WITH_A_FAILURE, ENDS_WITH_A_STATUS
 
 __all__ = ["CALLED_THROUGH_A_POINTER", "failing_ends"]
 
 ENTRY_POINT, RETURN, NUMBER, SUCCESS = "main", "ReturnStmt", "IntegerLiteral", "0"
 STATUS, IS_A_SUCCESS = "int", f"{CHECKED_VALUE} == 0"
-UNREACHABLE = "__builtin_unreachable"
 CALLED_THROUGH_A_POINTER = (
     "`{name}` is used as a value: where the program calls it through a pointer, CBMC ends the path and reports nothing; use the address of a "
     "function of your own that calls {name}()"
@@ -38,8 +37,6 @@ def _checked_end(node: dict, ends: frozenset[str], *, ends_the_program: bool) ->
     if node["kind"] == RETURN and ends_the_program:
         return _checked_status(inner(node))
     function = called_function(node) if node["kind"] == CALL else None
-    if function == UNREACHABLE:
-        return [asserted_before(node, "0", UNREACHABLE_CODE)]
     if function in ends & ENDS_WITH_A_FAILURE:
         return [asserted_before(node, "0", REPORTED_FAILURE)]
     return _checked_status(inner(node)[1:2]) if function in ends & ENDS_WITH_A_STATUS else []

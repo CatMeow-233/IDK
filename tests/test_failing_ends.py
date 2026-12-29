@@ -19,7 +19,7 @@ from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
 from leanc.rules.failing_ends import CALLED_THROUGH_A_POINTER
-from leanc.rules.inserted_checks import REPORTED_FAILURE, UNREACHABLE_CODE
+from leanc.rules.inserted_checks import REPORTED_FAILURE
 from leanc.toolchain.tools import find_clang
 
 HARNESS = "harness/h.c"
@@ -65,7 +65,6 @@ SHAPES = {
     "a wide value": "long status = x; return status == 3 ? 1L << 32 | 1 : 0;",
 }
 OWN_FUNCTION = "static int stopped; static void exit(int status) { stopped = status; }\nint main(void) { exit(5); return stopped != 5; }\n"
-UNREACHABLE = "static int sign_of(int k) { switch (k) { case 1: return 1; case 2: return -1; } __builtin_unreachable(); return 0; }\n"
 WITH_A_RESULT = SIMPLE.replace("    assert(doubled == value + value);\n    return 0;", "    return doubled != value + value;")
 WRONG_SOURCE = '#include "p.h"\nint twice(int value)\n{\n    return value == 7 ? 13 : value * 2;\n}\n'
 SWITCHED_OFF = SIMPLE.replace("int main", "#undef assert\n#define assert(holds) ((void)0)\nint main").replace("return 0", "return doubled != value * 2")
@@ -127,13 +126,6 @@ def test_an_end_that_is_called_through_a_pointer_is_refused(tmp_path, use):
     name = "exit" if "= exit" in use else "_Exit"
     assert problem.outcome is Outcome.INCONCLUSIVE and CALLED_THROUGH_A_POINTER.format(name=name) in problem.summary
     assert [found.location for found in problem.diagnostics] == [Location(file=HARNESS, line=2)]
-
-
-@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
-@pytest.mark.parametrize("kind, failures", [(1, set()), (2, set()), (3, {("sign_of", UNREACHABLE_CODE)})])
-def test_code_that_promises_to_be_unreachable_is_reported_where_it_is_reached(tmp_path, kind, failures):
-    text = f'# 1 "{HARNESS}"\n{UNREACHABLE}int main(void) {{ return sign_of({kind}) == 5; }}\n'
-    assert failed_checks(tmp_path, whole_program(_read(tmp_path / "project", text))) == failures
 
 
 @pytest.mark.usefixtures("needs_toolchain")

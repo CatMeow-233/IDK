@@ -32,7 +32,6 @@ __all__ = [
     "RIGHT_VALUE",
     "TEXT_BEYOND_THE_ARRAY",
     "TEXT_WITHOUT_AN_END",
-    "UNREACHABLE_CODE",
     "WRITES_TO_A_LITERAL",
     "ZERO_DIVISOR",
     "asserted_before",
@@ -74,7 +73,6 @@ CUT_POINTER = "a memory function writes a part of a pointer: count the pointers,
 OPEN_ORDER = "one part of an expression changes what another part reads or changes, in an open order; compute one part in a statement of its own first"
 REPLACED_MEMBER = "a struct literal reads what an earlier member of it has replaced; store the literal in a second variable first"
 REPORTED_FAILURE = "the harness reports a failure here: abort(), or a status other than 0 from exit() or main()"
-UNREACHABLE_CODE = "the program reaches __builtin_unreachable(), which is undefined"
 MISSING_RETURN = "a function that returns a value ends here without a return"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
@@ -97,7 +95,6 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OPEN_ORDER: "evaluation-order",
     REPLACED_MEMBER: "evaluation-order",
     REPORTED_FAILURE: "reported-failure",
-    UNREACHABLE_CODE: "unreachable-code",
     MISSING_RETURN: "missing-return",
 }
 
