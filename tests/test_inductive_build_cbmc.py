@@ -22,7 +22,7 @@ from inductive_replay_support import load_recording, record_build
 from leanc.backends.cbmc.symbol_table import parse_symbol_table
 from leanc.backends.inductive import ASSUME_AFTER_CLAIMED_CALL_LABEL, BuildMode
 from leanc.backends.inductive.harness_calls import claimed_call_label
-from leanc.backends.inductive.loops import parse_loops
+from leanc.backends.inductive.loops import NO_CONTRACT_FOR_A_DO_LOOP, parse_loops
 from leanc.backends.inductive.program import TRUSTED_HARNESS_STEM, TRUSTED_LIBRARY_STEM, TRUSTED_MODELS_STEM
 from leanc.backends.inductive.symbols import capture_problems, trusted_definitions
 from leanc.foundation.reasons import Reason
@@ -207,7 +207,7 @@ def test_do_while_loop_stays_residual(tmp_path):
     contracts = json.dumps({"loops": json.loads((TALLY / "loops.json").read_text(encoding="utf-8"))["loops"][:2]})
     build = tally_build(tmp_path, source=TALLY / "src" / "do_while.c", contracts=contracts)
     assert build.problem.reason is Reason.LOOP_WITHOUT_CONTRACT
-    assert build.problem.details == ("src/tally.c:33 (CBMC loop tally_clear.0)",)
+    assert build.problem.details == (f"src/tally.c:33 (CBMC loop tally_clear.0){NO_CONTRACT_FOR_A_DO_LOOP}",)
 
 
 def test_a_goto_loop_stays_residual_and_is_named_at_its_goto(tmp_path):
