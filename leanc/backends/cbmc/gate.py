@@ -32,6 +32,7 @@ from leanc.backends.cbmc.flag_effects import unapplied_flags, unapplied_flags_pr
 from leanc.backends.cbmc.front_end_words import FrontEndWords, check_front_end_words
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
+from leanc.backends.cbmc.harness_assertions import switched_off_in_the_harness
 from leanc.backends.cbmc.harness_definitions import (
     detached_name_problem,
     misread_union_problem,
@@ -95,6 +96,9 @@ DETACHED_NAMES = HeldProblemKind(
     detail_key="detached_name_problem",
     consequence="CBMC does not join the files of the program as the linker does, so this gate cannot pass",
 )
+SWITCHED_OFF = HeldProblemKind(
+    detail_key="switched_off_assertion", consequence="an assertion of the approved files is no part of the program that CBMC checks, so this gate cannot pass"
+)
 APPROVED_MEANING = HeldProblemKind(
     detail_key="approved_harness_problem",
     consequence="the harness is not shown to mean the same without the editable files, so this gate cannot pass",
@@ -129,7 +133,7 @@ def _reject_neutralised_harness_assertions(gate: CbmcGate, results: list[dict], 
         Outcome.ERROR,
         "harness assertions missing from CBMC's property list (assert machinery overridden?): "
         f"{harness} main() contains {in_source} assertion(s), CBMC checked {listed}; "
-        "no verdict is possible",
+        "no verdict is possible" + _also([problem.summary for problem in gate.held_problems]),
     )
 
 
@@ -247,6 +251,7 @@ class _ChecksBesideTheVerifyRun:
     shadowed: ToolProblem | None
     dependent: ToolProblem | None = None
     implicit: ImplicitIntCheck | ToolProblem | None = None
+    switched_off: ToolProblem | None = None
 
 
 def _checks_beside_the_verify_run(
@@ -263,7 +268,8 @@ def _checks_beside_the_verify_run(
     if checks.shadowed is not None:
         return checks
     dependent = approved_harness_problem(ctx, limits, inputs, invocations)
-    return replace(checks, dependent=dependent, implicit=check_implicit_int(ctx, limits, inputs, invocations))
+    switched_off = switched_off_in_the_harness(ctx, limits, STAGE, ctx.spec.verification.harness, invocations)
+    return replace(checks, dependent=dependent, implicit=check_implicit_int(ctx, limits, inputs, invocations), switched_off=switched_off)
 
 
 def _start_solver_runs(gate: CbmcGate, harness_text: str, verify_limits: Limits) -> None:
@@ -348,6 +354,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.hold_problem(DETACHED_NAMES, detached)
     if beside.dependent is not None:
         gate.hold_problem(APPROVED_MEANING, beside.dependent)
+    if beside.switched_off is not None:
+        gate.hold_problem(SWITCHED_OFF, beside.switched_off)
     implicit = beside.implicit
     if isinstance(implicit, ToolProblem):
         return gate.stopped(implicit)

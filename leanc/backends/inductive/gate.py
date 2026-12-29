@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import chain
 from typing import Any
 
@@ -12,6 +12,7 @@ from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
+from leanc.backends.cbmc.harness_assertions import switched_off_in_the_harness
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.known_objects import SecondRun
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
@@ -46,7 +47,7 @@ from leanc.backends.inductive.library_calls import allocators_left
 from leanc.backends.inductive.lost_accesses import lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
-from leanc.backends.inductive.problems import STAGE, BuildProblem, inconclusive, tool_error
+from leanc.backends.inductive.problems import STAGE, BuildProblem, inconclusive, of_the_tool, tool_error
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.runs import (
     INDUCTIVE_CHECKS,
@@ -417,7 +418,11 @@ def run_inductive(ctx: BackendContext) -> StageResult:
         return gate.stop(build.problem)
     steps = ToolSteps.start(ctx, build.limits)
     problem = build.problem or gate.check(steps)
-    dependent = approved_harness_problem(steps, ctx.spec.inductive.harness, build.harness_unit)
+    harness = ctx.spec.inductive.harness
+    dependent = approved_harness_problem(steps, harness, build.harness_unit)
+    switched_off = switched_off_in_the_harness(ctx, steps.limits, STAGE, harness, steps.invocations)
+    if dependent is None and switched_off is not None:
+        dependent = replace(of_the_tool(switched_off), diagnostics=tuple(switched_off.diagnostics))
     gate.absorb_steps(steps)
     gate.record_approved_file_problems(dependent)
     if problem is None and not gate.findings:
