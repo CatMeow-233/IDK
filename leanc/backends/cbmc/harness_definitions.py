@@ -21,6 +21,7 @@ __all__ = [
     "DETACHED_NAME_RULE_ID",
     "HARNESS_DEFINITION_RULE_ID",
     "INCOMPATIBLE_RULE_ID",
+    "RESERVED_NAME_RULE_ID",
     "SHARED_DEFINITION_RULE_ID",
     "UNION_RULE_ID",
     "cbmc_symbol_table",
@@ -39,9 +40,11 @@ __all__ = [
 HARNESS_DEFINITION_RULE_ID = "harness-definition-shadowed"
 SHARED_DEFINITION_RULE_ID = "shared-definition-differs"
 DETACHED_NAME_RULE_ID = "private-name-splits-shared-one"
+RESERVED_NAME_RULE_ID = "shared-name-of-lean-c"
 INCOMPATIBLE_RULE_ID = "incompatible-declarations"
 CONSTANT_RULE_ID = "const-object-declared-without-const"
 DETACHED_NAME = "a name that several files share is private in another file"
+RESERVED_NAME = "several files share a name that begins with leanc_, as the names in the library text of Lean C do"
 INCOMPATIBLE_TYPES = "files of the program declare one function or object with different types"
 CONST_LEFT_OUT = "an object is const where it is defined and declared without const in another file"
 SEVERAL_SYMBOLS = "CBMC has linked one name of the program as several functions or objects"
@@ -65,9 +68,13 @@ DETACHED_CONSEQUENCE = (
     "body) gives every later file its own function or object of that name instead of one for all, so a value that one file stores never "
     "reaches the code of another; no order of these files avoids it, rename the private one"
 )
+RESERVED_CONSEQUENCE = (
+    "CBMC joins that text before the program, and a private name of the same spelling there would give every file its own function or object; "
+    "rename yours"
+)
 INCOMPATIBLE_CONSEQUENCE = (
-    "C leaves a call or an access through the other declaration undefined, and CBMC can convert the value where the machine code does not; "
-    "let all of these files include one header with the declaration"
+    "the machine code can then read another value than CBMC does, and C leaves most such calls and accesses undefined; let all of these "
+    "files include one header with the declaration, and write the definition with a prototype"
 )
 CONSTANT_CONSEQUENCE = (
     "a store through the other declaration ends the program with a memory fault, and CBMC performs it without a message; declare the object "
@@ -156,8 +163,10 @@ def misread_union_problem(ctx: BackendContext, tables: Iterable[SymbolTable]) ->
 
 
 def split_name_problem(ctx: BackendContext, units_as_linked: Sequence[UnitTable]) -> ToolProblem | None:
-    found = split_names(units_as_linked) + shared_names_of_library_helpers(units_as_linked)
-    return _definition_problem(ctx, DETACHED_NAME_RULE_ID, DETACHED_NAME, found, DETACHED_CONSEQUENCE)
+    reserved = shared_names_of_library_helpers(units_as_linked)
+    return _definition_problem(ctx, RESERVED_NAME_RULE_ID, RESERVED_NAME, reserved, RESERVED_CONSEQUENCE) or _definition_problem(
+        ctx, DETACHED_NAME_RULE_ID, DETACHED_NAME, split_names(units_as_linked), DETACHED_CONSEQUENCE
+    )
 
 
 def incompatible_declaration_problem(ctx: BackendContext, units: Sequence[UnitTable]) -> ToolProblem | None:

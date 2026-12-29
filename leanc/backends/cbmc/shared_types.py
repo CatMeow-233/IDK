@@ -13,15 +13,16 @@ from leanc.backends.cbmc.symbol_table import (
 
 __all__ = ["constants_declared_as_variables", "incompatible_declarations"]
 
-COMMENT_MARK, C_NAME_KEY, IMPLICIT_KEY = "#", "#c_type", "#incomplete"
+COMMENT_MARK, C_NAME_KEY, IMPLICIT_KEY, OLD_STYLE_KEY, ALIGNMENT_KEY = "#", "#c_type", "#incomplete", "#KnR", "#alignment"
 TAG_PREFIX, UNNAMED_TAG_PREFIX, UNNAMED = "tag-", "tag-#anon", "without a name"
 ENUM_TAG_ID, POINTER_TYPE_ID, CONSTANT_ID = "c_enum_tag", "pointer", "constant"
 RECORD_TAG_IDS = frozenset({"struct_tag", "union_tag"})
-INTEGER_IDS = frozenset({"signedbv", "unsignedbv"})
-BITS_OF_A_REGISTER = 32
+INTEGER_IDS, TRUTH_VALUE_ID = frozenset({"signedbv", "unsignedbv"}), "c_bool"
+FLOAT, PASSED_FOR_A_FLOAT, PASSED_FOR_A_NARROW_INTEGER = "float", "double", "int"
+BITS_OF_A_REGISTER, BYTES_OF_A_STACK_SLOT = 32, 8
 THE_DECLARED_NAME = "it"
 SPELLED_KINDS = {
-    "struct_tag": "struct", "union_tag": "union", ENUM_TAG_ID: "enum", "c_bool": "_Bool", "empty": "void", CODE_TYPE_ID: "a function",
+    "struct_tag": "struct", "union_tag": "union", ENUM_TAG_ID: "enum", TRUTH_VALUE_ID: "_Bool", "empty": "void", CODE_TYPE_ID: "a function",
 }
 _NEEDLESS_SIGNED_RE = re.compile(r"\bsigned (?!char)")
 
@@ -62,6 +63,15 @@ def _constant(node: Any) -> str | None:
 
 def _length(array: Any) -> str | None:
     return _constant(named_sub(array, "size"))
+
+
+def _asked_alignment(*types: Any) -> int:
+    asked, pending = 0, list(types)
+    while pending:
+        node = pending.pop()
+        asked = max(asked, int(_constant(named_sub(node, ALIGNMENT_KEY)) or "0", 16))
+        pending += node["sub"] if node_id(node) == ARRAY_TYPE_ID else []
+    return asked if asked > BYTES_OF_A_STACK_SLOT else 0
 
 
 def _parts(node: Any, key: str) -> list[Any]:
@@ -141,11 +151,30 @@ class _Comparison:
         ]
         names = [[name for name, _ in listed] for listed in members]
         is_one_text = records[0].where() == records[1].where()
+        places = " and ".join(record.where() for record in records)
         if names[0] != names[1] and not (is_one_text and len(names[0]) == len(names[1])):
-            places = " and ".join(record.where() for record in records)
             return f"the members of {_spelled(pair.here)} are not the same ({places})"
+        alignments = {_asked_alignment(record.type_node, *(node for _, node in listed)) for record, listed in zip(records, members)}
+        if len(alignments) > 1:
+            return f"the alignment of {_spelled(pair.here)} is not the same ({places})"
         record = _spelled(pair.here)
         return [_Pair(here, there, f"member {name} of {record}") for (name, here), (_, there) in zip(*members)]
+
+
+def _promoted(node: Any) -> str | None:
+    if _spelled(node) == FLOAT:
+        return PASSED_FOR_A_FLOAT
+    width = named_sub(node, "width") if node_id(node) in INTEGER_IDS | {TRUTH_VALUE_ID} else None
+    return PASSED_FOR_A_NARROW_INTEGER if width is not None and int(node_id(width)) < BITS_OF_A_REGISTER else None
+
+
+def _passed_to_an_old_style_definition(functions: _Pair, parameter: _Pair) -> str | None:
+    for function, written, other in zip(functions.nodes, parameter.nodes, parameter.nodes[::-1]):
+        passed = None if named_sub(function, OLD_STYLE_KEY) is None else _promoted(written)
+        if passed == PASSED_FOR_A_FLOAT or (passed is not None and _spelled(written) != _spelled(other)):
+            taken = f"{_spelled(written)} in an old-style definition, to which C passes {passed}"
+            return f"{parameter.part} is {taken}, and {_spelled(other)} in the other"
+    return None
 
 
 def _names_no_parameters(function: Any) -> bool:
@@ -161,7 +190,8 @@ def _following_in_functions(pair: _Pair) -> list[_Pair] | str:
     take_more = {named_sub(named_sub(node, "parameters"), "ellipsis") is not None for node in pair.nodes}
     if len(parameters[0]) != len(parameters[1]) or len(take_more) > 1:
         return f"{pair.its('parameters')} are not the same in number"
-    return [results, *(_Pair(*types, pair.its(f"parameter {position}")) for position, types in enumerate(zip(*parameters), 1))]
+    pairs = [_Pair(*types, pair.its(f"parameter {position}")) for position, types in enumerate(zip(*parameters), 1)]
+    return next(filter(None, (_passed_to_an_old_style_definition(pair, one) for one in pairs)), [results, *pairs])
 
 
 def incompatible_declarations(units: Sequence[UnitTable]) -> list[str]:

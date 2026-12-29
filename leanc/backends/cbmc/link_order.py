@@ -9,7 +9,6 @@ from leanc.backends.cbmc.symbol_table import SymbolTable, without_link_suffix
 __all__ = ["contested_names", "link_order", "names_of_several_symbols", "shared_names_of_library_helpers", "split_names"]
 
 PREFIX_OF_THE_LIBRARY_HELPERS = "leanc_"
-LIBRARY_LINKED_FIRST = "the library models of Lean C"
 
 
 def _external_names(unit: UnitTable) -> set[str]:
@@ -37,12 +36,8 @@ def link_order(units: Sequence[UnitTable], linked_before: Sequence[UnitTable] = 
     return order
 
 
-def _listed(name: str, units: Sequence[UnitTable]) -> list[str]:
-    return [f"{unit.label} {unit.symbols[name].where()}" for unit in units]
-
-
-def _described(name: str, private: Sequence[str], shared: Sequence[str]) -> str:
-    return f"{name} (private in {', '.join(private)}; shared by {', '.join(shared)})"
+def _listed(name: str, units: Sequence[UnitTable]) -> str:
+    return ", ".join(f"{unit.label} {unit.symbols[name].where()}" for unit in units)
 
 
 def split_names(units_as_linked: Sequence[UnitTable]) -> list[str]:
@@ -51,16 +46,14 @@ def split_names(units_as_linked: Sequence[UnitTable]) -> list[str]:
         holders = [unit for unit in units_as_linked if name in unit.symbols]
         private = [unit for unit in holders if _private_names(unit, [name])]
         if holders[0] in private:
-            found.append(_described(name, _listed(name, private), _listed(name, [unit for unit in holders if unit not in private])))
+            shared = [unit for unit in holders if unit not in private]
+            found.append(f"{name} (private in {_listed(name, private)}; shared by {_listed(name, shared)})")
     return found
 
 
 def shared_names_of_library_helpers(units: Sequence[UnitTable]) -> list[str]:
     shared = holders_of_shared_names(units).items()
-    return [
-        _described(name, [LIBRARY_LINKED_FIRST], _listed(name, holders))
-        for name, holders in shared if name.startswith(PREFIX_OF_THE_LIBRARY_HELPERS)
-    ]
+    return [f"{name} ({_listed(name, holders)})" for name, holders in shared if name.startswith(PREFIX_OF_THE_LIBRARY_HELPERS)]
 
 
 def names_of_several_symbols(linked: SymbolTable) -> list[str]:

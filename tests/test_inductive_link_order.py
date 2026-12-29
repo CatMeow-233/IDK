@@ -25,9 +25,11 @@ DEFINER = "int t_level;\nint t_second(void) { return t_level; }\n"
 SHARER = "extern int t_level;\nint t_third(void) { return t_level; }\n"
 TYPED_HARNESS = HARNESS.replace("int main(void)\n{\n", "typedef int t_level;\nstatic t_level t_seen;\n\nint main(void)\n{\n    (void)t_seen;\n")
 CONVERTED = ("unsigned char t_second(int v) { return (unsigned char)v; }\n", "_Bool t_second(int v);\nint t_third(void) { return t_second(2); }\n")
+OLD_STYLE = ("int t_second(v) float v; { return v > 1; }\n", "int t_second(float v);\nint t_third(void) { return t_second(2); }\n")
 MISJOINED = {
     "typedef_in_the_harness": (DEFINER, SHARER, TYPED_HARNESS, DETACHED_NAME),
     "result": (*CONVERTED, HARNESS, INCOMPATIBLE_TYPES),
+    "parameter": (*OLD_STYLE, HARNESS, INCOMPATIBLE_TYPES),
     "constant": (DEFINER.replace("int t_level;", "const int t_level = 1;"), SHARER, HARNESS, CONST_LEFT_OUT),
 }
 

@@ -31,6 +31,10 @@ KINDS = (
 AS_WIDE_AS_AN_ENUM = {"int", "const int", "unsigned", "uint32_t", "enum color", "shade", "enum side"}
 ENUMS = {"enum color", "shade", "enum side"}
 WITHOUT_CONST = {"const int": "int", "const int *": "int *"}
+PASSED_IN_THE_OLD_STYLE = {
+    "_Bool": "int", "char": "int", "signed char": "int", "unsigned char": "int", "short": "int", "unsigned short": "int", "float": "double",
+}
+OLD_STYLE_KINDS = (*PASSED_IN_THE_OLD_STYLE, "int", "unsigned", "long", "double", "int *")
 Declare = Callable[[str, str], str]
 
 
@@ -79,10 +83,22 @@ def test_the_types_that_clang_refuses_in_one_file_are_refused_in_two(tmp_path, p
     declared = [[declare(kind, name) for kind in kinds] for name, kinds in pairs.items()]
     refused, by_clang = _refused_by_lean_c(tmp_path, declared, list(pairs), use), _refused_by_clang(tmp_path, declared)
     assert len(refused) > len(pairs) / 2 and refused <= by_clang
-    assert [pairs[name] for name in by_clang - refused if not _are_alike_in_every_register(pairs[name])] == []
+    assert {name for name in by_clang if _are_alike_in_every_register(pairs[name])} == by_clang - refused
+
+
+def test_only_the_parameter_types_that_an_old_style_definition_writes_are_accepted(tmp_path):
+    pairs = {f"name_{number}": kinds for number, kinds in enumerate(product(OLD_STYLE_KINDS, repeat=2))}
+    declared = [[f"int {name}(given) {written} given; {{ return given != 0; }}", f"int {name}({other})"] for name, (written, other) in pairs.items()]
+    by_clang = {name for name, (written, other) in pairs.items() if other != PASSED_IN_THE_OLD_STYLE.get(written, written)}
+    assert _refused_by_clang(tmp_path, declared) == by_clang
+    refused = _refused_by_lean_c(tmp_path, declared, list(pairs), "{name}")
+    assert refused == {name for name, (written, other) in pairs.items() if written != other or written == "float"}
 
 
 NODE = "struct node { int v; struct node *next; };\nint f(struct node *n)"
+ALIGNED = "struct __attribute__((aligned(16))) p { long a[4]; };\nint f(struct p n)"
+NARROW_ENUM = "enum __attribute__((packed)) e { A, B };\n"
+RECORD_FILE, ONE_RECORD = "record.h", '#define KIND {}\n#define NAME {}\n#include "record.h"\nint f(struct p *n)'
 DIFFERING_RECORDS = {
     "same_again": (NODE, NODE, None),
     "only_declared": (NODE, "struct node;\nint f(struct node *n)", None),
@@ -103,6 +119,21 @@ DIFFERING_RECORDS = {
     "no_parameters": ("int f(int n)", "int f(void)", "its parameters are not the same in number"),
     "more_parameters": ("int f(int n)", "int f(int n, ...)", "its parameters are not the same in number"),
     "function_and_object": ("int f(int n)", "extern int f", "it is a function in the one and int in the other"),
+    "old_style_float": (
+        "int f(n) float n; { return n > 1; }", "int f(float n)",
+        "its parameter 1 is float in an old-style definition, to which C passes double, and float in the other",
+    ),
+    "old_style_narrow": ("int f(m, n) int m; short n; { return n + m; }", "int f(int, int)", "its parameter 2 is short int in an old-style definition"),
+    "old_style_without_a_type_list": ("int f(n) float n; { return n > 1; }", "int f()", None),
+    "narrow_enum": (f"{NARROW_ENUM}int f(enum e n)", "int f(unsigned char n)", None),
+    "narrow_enum_and_another_sign": (f"{NARROW_ENUM}int f(enum e n)", "int f(signed char n)", "its parameter 1 is enum e in the one and signed char in the other"),
+    "wide_enum_and_a_narrow_integer": ("enum e { A };\nint f(enum e n)", "int f(unsigned char n)", "its parameter 1 is enum e in the one"),
+    "member_named_by_a_macro": (ONE_RECORD.format("int", "x"), ONE_RECORD.format("int", "y"), None),
+    "member_typed_by_a_macro": (ONE_RECORD.format("int", "x"), ONE_RECORD.format("long", "x"), "member x of struct p is int in the one and long int in the other"),
+    "aligned_record": (ALIGNED, ALIGNED.replace("16", "8"), "the alignment of struct p is not the same (here.c:1 and there.c:1)"),
+    "aligned_member": (ALIGNED, "struct p { _Alignas(32) long a[4]; };\nint f(struct p n)", "the alignment of struct p is not the same"),
+    "the_same_alignment_of_a_member": (ALIGNED, "typedef long row[4] __attribute__((aligned(16)));\nstruct p { row a; };\nint f(struct p n)", None),
+    "aligned_object": ("extern int f[8] __attribute__((aligned(32)));\nint f[8] = {1}", "extern int f[8] __attribute__((aligned(32)))", None),
     "vector": ("typedef int v __attribute__((vector_size(8)));\nv f(v n)", "typedef int v __attribute__((vector_size(16)));\nv f(v n)", "its result is"),
 }
 
@@ -110,6 +141,7 @@ DIFFERING_RECORDS = {
 @pytest.mark.parametrize("case", DIFFERING_RECORDS)
 def test_types_are_compared_member_by_member(tmp_path, case):
     here, there, expected = DIFFERING_RECORDS[case]
+    (tmp_path / RECORD_FILE).write_text("struct p { KIND NAME; };\n", encoding="utf-8")
     units = [
         _table(tmp_path, file, f"{text};\nvoid *user_{side}(void) {{ return (void *)&f; }}\n")
         for side, (file, text) in enumerate(((HERE, here), (THERE, there)))
@@ -126,6 +158,13 @@ def test_the_definition_is_named_first(tmp_path):
         _table(tmp_path, "c.c", "double f(int n) { return n; }\n"),
     ]
     assert incompatible_declarations(units) == ["f (c.c c.c:1, a.c a.c:1): its result is double in the one and long int in the other"]
+
+
+def test_every_file_is_compared_with_every_other(tmp_path):
+    use = "void *user_{side}(void) {{ return (void *)&f; }}\n"
+    lengths = {"a.c": "", "b.c": "3", "c.c": "4"}
+    units = [_table(tmp_path, name, f"extern int f[{length}];\n{use.format(side=length)}") for name, length in lengths.items()]
+    assert incompatible_declarations(units) == ["f (b.c b.c:1, c.c c.c:1): it is an array of 3 int in the one and an array of 4 int in the other"]
 
 
 CONSTANTS = {
