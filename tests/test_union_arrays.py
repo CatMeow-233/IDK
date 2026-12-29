@@ -422,7 +422,7 @@ def test_a_member_that_no_semicolon_ends_is_refused(tmp_path):
 def test_a_loop_that_ends_at_a_length_beside_the_array_verifies_with_any_bound(tmp_path, members):
     union = f"union {{ unsigned kind; struct {{ {members} }} text; }} m;"
     body = f"{union} m.text.length = 5; byte sum = 0; for (byte i = 0; i < m.text.length; i++) {{ m.text.letters[i] = v; sum += m.text.letters[i] ? 1 : 2; }}"
-    (tmp_path / "loop.i").write_text(converted(tmp_path, f'{TYPES}{SOLVER}{body} __CPROVER_assert(sum == (v % 256 ? 5 : 10), "sum"); return sum; }}\n'))
+    (tmp_path / "loop.i").write_text(converted(tmp_path, f'{TYPES}{SOLVER}{body} __CPROVER_assert(sum == (v % 256 ? 5 : 10), "sum"); return 0; }}\n'))
     for unwind in ("6", "40"):
         assert "VERIFICATION SUCCESSFUL" in run_tool([str(find_cbmc()), "loop.i", "--unwind", unwind, "--unwinding-assertions"], tmp_path).stdout
 
