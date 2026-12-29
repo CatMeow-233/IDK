@@ -254,6 +254,16 @@ def test_without_both_comparisons_cbmc_passes_the_out_of_bounds_write(tmp_path, 
     assert res.outcome is Outcome.PASS, res.summary
 
 
+@pytest.mark.parametrize("declared, outcome, advice", [
+    (UNION_TAIL, Outcome.ERROR, "its longest member `name` ends after 14 bytes and the union after 16 bytes; give `name` 16 bytes"),
+    (UNION_TAIL.replace("name[14]", "name[16]"), Outcome.PASS, None), (BYTE_BIT_FIELDS, Outcome.ERROR, None),
+], ids=["shorter than its union", "as long as its union", "no union"])
+def test_a_union_with_padding_is_refused_with_the_size_that_helps(tmp_path, needs_layout_tools, declared, outcome, advice):
+    res = run_cbmc(Shape(declared, "0").project(tmp_path))
+    assert res.outcome is outcome and ("longest member" in res.summary) == (advice is not None), res.summary
+    assert advice is None or advice in res.summary, res.summary
+
+
 @pytest.mark.parametrize("name", REAL_BUGS_BOTH_TOOLS_SEE)
 def test_a_layout_both_tools_share_reaches_the_counterexample(tmp_path, needs_layout_tools, name):
     shape = REAL_BUGS_BOTH_TOOLS_SEE[name]

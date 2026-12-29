@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
@@ -24,6 +26,7 @@ from leanc.rules.record_layout import (
     RecordKind,
     RecordSet,
     compare_layouts,
+    longest_member_before_padding,
     same_records,
     show_bits,
 )
@@ -87,6 +90,10 @@ PRINTABLE_FROM = 0x20
 CONSEQUENCE = (
     "so CBMC would check the program against other object sizes, member offsets or alignments than the compiled "
     "code has; no verdict is possible"
+)
+PADDED_UNION = (
+    "CBMC gives the {union} declared at {place} another alignment, because its longest member `{member}` ends after {held} and the union after "
+    "{size}; give `{member}` {size}, for example with a longer array"
 )
 _PLAIN_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -458,7 +465,15 @@ class _Unit:
         summary = (
             f"clang and CBMC do not agree on the record layouts of the editable source {self.source}: {shown}{more}; {CONSEQUENCE}"
         )
-        return self.problem(summary, diagnostics)
+        return self.problem("; ".join([summary, *islice(self.advice(clang.records), 1)]), diagnostics)
+
+    def advice(self, records: Iterable[Record]) -> Iterator[str]:
+        for union in records:
+            longest = longest_member_before_padding(union) if self.in_project(union.file) else None
+            if longest is not None:
+                member, end = longest
+                sizes = {"held": show_bits(end), "size": show_bits(union.size_bits)}
+                yield PADDED_UNION.format(union=union.label, place=self.where(union), member=member, **sizes)
 
     def compared(self) -> _UnitCounts | ToolProblem:
         files = self.file_names(self.clang_text)
