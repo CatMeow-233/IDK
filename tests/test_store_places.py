@@ -11,6 +11,7 @@ from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput, interpret_output
 from leanc.backends.cbmc.unknown_pointers import unknown_pointers
 from leanc.rules.array_check_functions import ENDS_IF
+from leanc.rules.cut_pointers import may_cut_a_pointer
 from leanc.rules.inserted_checks import BEHIND_THE_OBJECT
 from leanc.rules.store_places import STORED_AT
 
@@ -134,6 +135,12 @@ def test_only_stores_that_can_run_behind_a_struct_get_the_check(tmp_path):
     stores = text[text.index("static void stores(struct node") :]
     assert [part.partition("; void ")[0] for part in stores.split(f"__auto_type {STORED_AT} = ")[1:]] == CHECKED
     assert text.count(f"{ENDS_IF}(lean_c") == text.count(BEHIND_THE_OBJECT)
+
+
+def test_a_store_into_a_text_of_the_program_has_no_pointer_to_check(tmp_path):
+    unit = checked_text(tmp_path, f'{DECLARATIONS}static void stores(int k, char *t) {{ "ab"[0] = 1; ("cd")[k & 1] += 1; t[k] = 1; }}\n', ())
+    assert unit.text[unit.text.index("static void stores(") :].count(f"__auto_type {STORED_AT} = ") == 1
+    assert not may_cut_a_pointer([unit.tree], ())
 
 
 def test_a_unit_without_an_array_in_a_struct_keeps_its_stores(tmp_path):

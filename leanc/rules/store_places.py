@@ -64,7 +64,8 @@ def moved_elements(code: Iterable[dict]) -> Iterator[str]:
 def _stored_places(code: EvaluatedCode, elements: ElementKinds) -> Iterator[StoredPlace]:
     moved = set(moved_elements(code.executed))
     for node in filter(is_an_assignment, code.executed):
-        for pointer, holder in pointers_with_their_holders(children(node)[0]):
+        written = ((pointer, holder) for pointer, holder in pointers_with_their_holders(children(node)[0]) if is_a_pointer(pointer))
+        for pointer, holder in written:
             element = pointee(pointer)
             is_a_record = elements.is_a_record(elements.written_out(element))
             yield StoredPlace(elements.of(element), is_a_record and element in moved, _checked(pointer, holder))

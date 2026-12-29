@@ -39,8 +39,7 @@ def _writes_a_single_member(call: dict) -> bool:
 
 def _written_elements(unit: Unit) -> Iterator[str]:
     for node in filter(is_an_assignment, unit.nodes()):
-        for pointer, _ in pointers_with_their_holders(inner(node)[0]):
-            yield pointee(pointer)
+        yield from (pointee(pointer) for pointer, _ in pointers_with_their_holders(inner(node)[0]) if is_a_pointer(pointer))
 
 
 def _moved_elements(unit: Unit) -> Iterator[str]:
