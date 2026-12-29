@@ -129,14 +129,16 @@ def layout_spec(
     more_sources: tuple[str, ...] = (),
     timeout_s: int = GATE_TIMEOUT_S,
     gates: tuple[str, ...] = ("compile", "cbmc"),
+    signature: str = SIGNATURE,
 ) -> Spec:
+    result, function = signature.partition("(")[0].rsplit(maxsplit=1)
     data = {
         "spec_id": "record-layout-unit",
         "version": 1,
         "title": "record layout unit test",
         "requirement": "test",
         "language": {"name": "c", "standard": standard},
-        "target": {"function": "w_tally", "signature": SIGNATURE, "returns": {"type": "unsigned"}},
+        "target": {"function": function, "signature": signature, "returns": {"type": result}},
         "sources": {"editable": [SOURCE_FILE, *more_sources], "headers": [HEADER_FILE], "include_dirs": ["include"]},
         "compile": {"defines": [], "flags": list(flags)},
         "verification": {"harness": HARNESS_FILE, "checks": ["unsigned-overflow"], "unwind": 6, "timeout_s": timeout_s},
@@ -155,13 +157,15 @@ def layout_project(
     standard: str = "c17",
     more_sources: tuple[tuple[str, str], ...] = (),
     timeout_s: int = GATE_TIMEOUT_S,
+    signature: str = SIGNATURE,
 ) -> BackendContext:
     root = tmp_path / "proj"
     for name, text in ((HEADER_FILE, header), (SOURCE_FILE, source), (HARNESS_FILE, harness), *more_sources):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    spec = layout_spec(flags=flags, standard=standard, more_sources=tuple(name for name, _ in more_sources), timeout_s=timeout_s)
+    names = tuple(name for name, _ in more_sources)
+    spec = layout_spec(flags=flags, standard=standard, more_sources=names, timeout_s=timeout_s, signature=signature)
     return make_context(spec, root, tmp_path / "run")
 
 

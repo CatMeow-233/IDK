@@ -53,6 +53,7 @@ class Program:
             harness=HARNESS_HEAD + self.checks + HARNESS_TAIL,
             flags=tuple(flags),
             more_sources=self.more_units,
+            signature=self.signature,
         )
         rewrite_protected(ctx, NESTED_HEADER, self.nested_header)
         return ctx
