@@ -29,14 +29,15 @@ static void set(size *at) {{ if (at) *at = 5; }}
 static struct leaf *put(struct leaf **root, struct leaf *leaf) {{ while (*root) {{ int o = strcmp(leaf->name, (*root)->name); if (o == 0) return *root; root = o < 0 ? &(*root)->left : &(*root)->right; }} *root = leaf; return leaf; }}
 """
 RECORDS = """struct two { size a, b; }; struct texts { struct two *first; }; struct flag { char flag, mark; struct node *next; }; static const struct two none;
-union either { char *text; struct two *two; size *sizes; };
+union either { char *text; struct two *two; size *sizes; }; struct octets { unsigned char a, b, c, d, e, f, g, h; }; union seen { struct node *node; struct two *two; };
+union counted { struct node *node; unsigned long number; }; union spread { unsigned long number; struct two *two; };
 """
 WRITERS = f"""{RECORDS}static void wipe(void *place, unsigned long length) {{ memset(place, 0, length); }}
 static void clear(void *place) {{ struct two *two = place; two->a = two->b = 0; }}
 static void give(void **to, void *from) {{ *to = from; }}
 static _Bool zeroed(char *at) {{ *at = 0; return 1; }}
 """
-KEEPERS = """union idle { char *text; size *sizes; }; static void forget(void **link) { *link = 0; }
+KEEPERS = """union counted { struct node *node; unsigned long number; }; union idle { char *text; size *sizes; }; static void forget(void **link) { *link = 0; }
 static _Bool filled(size *at) { *at = 1; return 1; }
 """
 PACKED = """struct __attribute__((packed)) pack { struct pack *other; char name[4]; struct pack *next; }; static struct pack end_of_packs = {0, "b", 0};
@@ -68,6 +69,11 @@ HELPERS = {
     "an open array in a member": "struct open { int size; char text[]; }; struct around { struct open open; struct node *next; }; ",
     "another array of a member": f"{TAGS} static void mark(struct tag *tag, int at) {{ tag->marks[at] = 0; }} ",
     "the last array of a struct": "struct alone { int size; char text[8]; }; static void mark(struct alone *alone, int at) { alone->text[at] = 0; } ",
+    "an element of a vector": "struct wave { int lanes __attribute__((vector_size(8))); struct node *next; }; ",
+    "a compound literal as an argument": "static struct node *picked(struct node *n, const struct pair *p) { return p->a ? n : 0; } ",
+    "a packed member": "struct tight { size level; struct node *next __attribute__((packed)); }; ",
+    "a pointer type of four bytes": "typedef struct node *loose __attribute__((aligned(4))); struct tight { size level; loose next; }; ",
+    "a record under a pragma": "\n#pragma pack(push, 4)\nstruct tight { size level; struct node *next; };\n#pragma pack(pop)\n",
     "one type behind void": "static void lend(void *place) { size *at = place; *at = 1; } ",
     "bytes behind void": "static void drop(void *block) { free(block); } ",
 }
@@ -122,10 +128,23 @@ LEAVES_ITS_PLACE = {
     "a memset behind void": "blank(&one.level);",
     "a variable argument": "blank(12, &one.level);",
     "a record with a link behind the list": "one.next = as_link(1, last).next;",
-    "the last array of a member": "struct item item = {0}; mark(&item.tag, 7);",
-    "the last array of a member behind a star": "struct item item = {0}; mark(&item.tag, 7);",
     "an open array in a member": "struct around around = {0}; around.open.text[4] = 0;",
     "a result": "__builtin_add_overflow(0, 0, one.name + 1);",
+    "a struct of bytes": "((struct octets *)one.name)->g = 0;",
+    "another member of a union that is only filled": "union either either = {.sizes = &one.level}; either.text[4] = 0;",
+    "a record and numbers in a union of pointers": "union seen seen = {&one}; seen.two->b = 0;",
+    "a record and numbers through a memcpy of the pointer": "struct node *at = &one; struct two *two; memcpy(&two, &at, sizeof two); two->b = 0;",
+    "a record and numbers through the address of the pointer": "struct node *at = &one; (*(struct two **)&at)->b = 0;",
+    "a record and numbers through a number": "union counted counted = {&one}; union spread spread = {counted.number}; spread.two->b = 0;",
+    "a record and numbers in two structs of pointers": "struct lent { struct node *at; int size; } lent = {&one, 1}; struct lost { struct two *at; long size; }; ((struct lost *)&lent)->at->b = 0;",
+    "a link and the record behind it": "union level { struct node **link; struct node *node; } level = {&one.next}; level.node->level = 0;",
+    "bit-fields and numbers": "struct { size low : 16, high : 16; } fields[1]; ((struct two *)fields)->b = 0;",
+    "the struct behind another one with the same members": "struct { size low, high; } halves[1]; ((struct two *)halves)[1].a = 0;",
+    "a step beside a compound literal": "char *at = one.name; *(at + (int[2]){0, 1}[1]) = 0;",
+    "an arm beside a compound literal": "(one.level ? one.name : (char[8]){0})[1] = 0;",
+    "a packed member": "",
+    "a pointer type of four bytes": "",
+    "a record under a pragma": "",
     "a string function": "struct flag flag = {0}; strcpy(&flag.flag, one.name);",
     "a memset in an assumption": "__CPROVER_assume(memset(one.name, 0, 8) != 0);",
 }
@@ -142,6 +161,12 @@ KEEPS_ITS_PLACE = {
     "a variable argument that is a number": "one.level = first(1, 2);",
     "a record of numbers behind the list": "struct pair both = {1, 2}; one.level = as_pair(1, both).a;",
     "another array of a member": "struct item item = {0}; mark(&item.tag, 1); item.tag.text[7] = 0; struct item items[2]; items[1].tag.text[7] = 0;",
+    "the last array of a member": "struct item item = {0}; mark(&item.tag, 7);",
+    "the last array of a member behind a star": "struct item item = {0}; mark(&item.tag, 7);",
+    "an element of a vector": "struct wave wave = {{1, 2}, 0}; wave.lanes[one.level] = 0;",
+    "a pointer that is kept as a number": "union counted counted = {&one}, other; other.number = counted.number; other.node->level = 1;",
+    "a compound literal as an argument": "picked(&one, &(struct pair){1, 2})->level = 1;",
+    "a member of a compound literal": "(&(struct pair){1, 2})->a = 3;",
     "the last array of a struct": "struct alone alone = {0}; mark(&alone, 7);",
     "a result in a variable": "size sum = 0; __builtin_add_overflow(one.level, 1u, &sum);",
     "an assumption that reads": "__CPROVER_assume(strcmp(one.name, last.name) == 0 && one.level == 1);",
@@ -167,6 +192,22 @@ CUT_ALONE = {
         PACKED, f"{ONE_PACK} struct pack **at = &one.other; {SOME} at[1] = 0; __CPROVER_assert(packs(&one, \"b\") == 1, CLAIM);",
     ),
 }
+LINKED = """struct cell { KIND union { struct cell *next; HALF half; } u; char name[4]; };
+static int cells(const struct cell *c) { int k = 0; for (; c; c = c->u.next) k += c->name[0] == 0; return k; }
+"""
+TWO_CELLS = (
+    "struct cell end = {0}, one = {0}; one.name[1] = 1; one.u.next = &end; unsigned long n = nondet_ulong(); __CPROVER_assume(n <= 3); memset(one.name, 0, n);"
+    f" {SOME} {{ WRITE; }} __CPROVER_assert(cells(&one) == 2, CLAIM);"
+)
+HALF_OF_A_LINK = {
+    "a float": ("", "float", "one.u.half = 0"),
+    "truth values": ("", "struct { _Bool all[4]; }", "one.u.half.all[0] = one.u.half.all[1] = one.u.half.all[2] = one.u.half.all[3] = 0"),
+    "an enumeration": ("", "enum { OFF, ON }", "one.u.half = OFF"),
+    "bit-fields": ("", "struct { size low : 16, high : 16; }", "one.u.half.low = 0; one.u.half.high = 0"),
+    "a number beside a truth value": ("_Bool kind;", "size", "one.u.half = 0"),
+    "a number beside a float": ("float kind;", "size", "one.u.half = 0"),
+    "bytes beside a truth value": ("_Bool kind;", "size", "for (int i = 0; i < 4; i++) ((char *)&one.u.next)[i] = 0"),
+}
 PROOFS = {
     (CopiedPointers(), False, False): Proof.OF_EVERY_POINTER,
     (CopiedPointers(), True, False): Proof.OF_EVERY_POINTER,
@@ -191,6 +232,14 @@ def test_a_walk_behind_the_last_record_is_proved_by_the_checks_alone(tmp_path, n
 @pytest.mark.parametrize("name", CUT)
 def test_the_rest_of_a_link_written_beside_an_array_is_not_proved(tmp_path, name):
     plain, unknown, checked, unproved = both_runs(tmp_path, program(f"{CUT[name]} __CPROVER_assert({WALK}, CLAIM);", DECLARATIONS + WRITERS), with_own_models=True)
+    assert plain == checked == set() and unknown and unproved
+
+
+@pytest.mark.parametrize("name", HALF_OF_A_LINK)
+def test_half_of_a_link_is_not_proved_whatever_type_writes_it_or_stands_beside_it(tmp_path, name):
+    kind, half, write = HALF_OF_A_LINK[name]
+    text = program(TWO_CELLS.replace("WRITE", write), DECLARATIONS + LINKED.replace("KIND", kind).replace("HALF", half))
+    plain, unknown, checked, unproved = both_runs(tmp_path, text, with_own_models=True)
     assert plain == checked == set() and unknown and unproved
 
 

@@ -14,7 +14,7 @@ from leanc.rules.array_check_functions import (
     TAKEN_PLACE, TAKEN_SIZE, TAKEN_START, TEXT_FITS, CHOSEN_TEXT_FITS, prototypes,
 )
 from leanc.rules.array_flows import (
-    ADDED_TO, ARRAY as FROM_AN_ARRAY, CHECKED_CALL, CHECKED_PLACE, NOT_A_STRUCT, OF_ANY_KIND, Origins, flow, is_from_memory, lengths_of_arrays,
+    ADDED_TO, ARRAY as FROM_AN_ARRAY, BESIDE_A_LITERAL, CHECKED_CALL, CHECKED_PLACE, NOT_A_STRUCT, OF_ANY_KIND, Origins, flow, is_from_memory, lengths_of_arrays,
     longest_array, number_of, slot,
 )
 from leanc.rules.array_indexes import Arrays, TextArrays
@@ -514,17 +514,6 @@ def _only_variable(pointer: dict) -> str | None:
     return None if others or may_be_out_of_scope else first.variable
 
 
-def _is_the_start_of_an_array(source: Source) -> bool:
-    return source.array is not None and not source.is_a_row and not source.is_moved and not source.casts
-
-
-def _needs_a_check(element: Element) -> bool:
-    is_the_array_itself = without_parentheses(element.pointer).get("castKind") == ARRAY_DECAY
-    if is_the_array_itself or (element.index is None and all(map(_is_the_start_of_an_array, sources(element.pointer)))):
-        return False
-    return all(node["kind"] != COMPOUND_LITERAL for node in nodes(element.pointer))
-
-
 def variables_set_inside(code: str) -> list[str]:
     return sorted(set(_SET_RE.findall(code)) - set(_DECLARED_RE.findall(code)))
 
@@ -581,11 +570,10 @@ def library_access_checks(code: EvaluatedCode, elements: ElementKinds, followed:
             elif node["kind"] == CALL:
                 function.hand_over(node, arguments)
         for element in pointed_elements(declaration, assumed, rows_in_use):
-            if not _needs_a_check(element):
-                continue
-            read = function.origins.handed_on(element.pointer)
-            flows.update(function.origins.flows(read, CHECKED_PLACE))
-            function.check_element(element)
+            holds_a_literal = any(node["kind"] == COMPOUND_LITERAL for node in nodes(element.pointer))
+            flows.update(function.origins.flows(function.origins.handed_on(element.pointer), BESIDE_A_LITERAL if holds_a_literal else CHECKED_PLACE))
+            if not holds_a_literal:
+                function.check_element(element)
         function.stored.check()
         flows |= function.stored.flows
         calls += function.calls
