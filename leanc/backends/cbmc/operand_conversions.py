@@ -33,6 +33,7 @@ from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import IntegerType, MisreadCode, RefusedCode, Wrap, integer_types, parsed_tree, wrapped
 from leanc.rules.constant_objects import constant_objects
 from leanc.rules.constant_values import EvaluatedCode
+from leanc.rules.decayed_arrays import decayed_arrays
 from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
 from leanc.rules.float_conversions import float_to_integer_checks
@@ -50,7 +51,6 @@ from leanc.rules.missing_checks import (
 )
 from leanc.rules.named_arrays import library_access_checks
 from leanc.rules.narrow_steps import narrow_steps
-from leanc.rules.null_arms import null_arms
 from leanc.rules.number_macros import number_macros
 from leanc.rules.object_lifetimes import block_ends, refuse_outliving_temporaries
 from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
@@ -289,7 +289,7 @@ class _Unit:
         refuse_hidden_quotients(root, view)
         code = EvaluatedCode.of(root, view, elements.integers)
         written = (
-            *static_values(code), *lengths_of_constants(root, view), *static_literals(root, view), *unnamed_bit_fields(root, view), *null_arms(root),
+            *static_values(code), *lengths_of_constants(root, view), *static_literals(root, view), *unnamed_bit_fields(root, view),
         )
         arguments = arguments_of_any_type(code)
         rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root), *written))
@@ -353,6 +353,14 @@ class _Unit:
             array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code), arguments=arguments.passed, numbers=numbers,
         )
 
+    def with_decayed_arrays(self, text: str, root: dict, tree: Unit) -> tuple[str, dict, Unit] | ToolProblem:
+        arrays = decayed_arrays(root)
+        if not arrays:
+            return text, root, tree
+        problem = self.changed_meaning(clang_view(text), EnumRewrite(arrays, ()))
+        syntax = problem or self.syntax(wrapped(text, arrays))
+        return syntax if isinstance(syntax, ToolProblem) else (wrapped(text, arrays), *syntax)
+
     def read(self, text: str, root: dict, tree: Unit, lengths: frozenset[str]) -> ReadUnit:
         whole = self.read_every_function(text, root, tree, lengths)
         if isinstance(whole.checked, str):
@@ -361,8 +369,13 @@ class _Unit:
         return whole if used == text else self.read_every_function(used, root, tree, lengths)
 
     def read_every_function(self, text: str, root: dict, tree: Unit, lengths: frozenset[str], followed: Collection[str] = ()) -> ReadUnit:
-        view, elements = clang_view(text), ElementKinds(names_of_types(root), self.integers)
+        view = clang_view(text)
         try:
+            decayed = self.with_decayed_arrays(text, root, tree)
+            if isinstance(decayed, ToolProblem):
+                return ReadUnit(decayed, tree)
+            text, root, tree = decayed
+            view, elements = clang_view(text), ElementKinds(names_of_types(root), self.integers)
             inserted = self.insertions(root, view, elements, followed)
         except RefusedCode as refused:
             return ReadUnit(self.refused(refused, view, text), tree)

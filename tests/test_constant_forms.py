@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import pytest
-from call_shapes_support import HEAD, compared_for_any_argument, converted, failed_checks, named, results_of_the_build
+from call_shapes_support import CHOICE, HEAD, compared_for_any_argument, converted, failed_checks, named, results_of_the_build
 from check_agreement_support import checked_text
 from front_end_words_support import run_in
 from inductive_build_support import RETURN_ONLY, SCANNED, scanned_inductively
 from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.operand_conversions import MEANING_CHANGED
 from leanc.foundation.status import Outcome
+from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY
 from leanc.toolchain.tools import find_cbmc
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
@@ -57,6 +59,47 @@ LITERALS = {
     ),
     "a_pointer": "static int *F_p = (int[]){1, 2, 3, 4}; int F(int n) { struct point p = (struct point){n, 2}; return F_p[n] + p.x; }",
 }
+WIDE = """typedef unsigned long size_t; char *strcpy(char *, const char *); struct point { int x, y; }; struct row { char kind; int at[3]; };
+static int spare[4] = {5, 6, 7, 8}; static struct point corners[3] = {{1, 2}, {3, 4}, {5, 6}}; static int used;
+static int take(const int *p, int at) { return p ? p[at] : -1; } static int next(int n) { used++; return n; }
+"""
+LOCALS = (
+    "int a[4] = {1, 2 + n, 7, 9}, m[2][3] = {{1, 2, 3}, {4, 5, n}}, (*w)[3] = m, (*open)[] = (int (*)[])m, *q = a; struct row r = {1, {2, 3, n}}, *s = &r; "
+    "unsigned u[4] = {9, 8}, *v = u; char c[8] = \"abcdefg\", *t = c; short h[4] = {1, 2, 3}; void *any = c; (void)q; (void)w; (void)open; (void)s; (void)v; (void)t; (void)any; "
+)
+ZEROS = {"number": "0", "null": "(void *)0"}
+ARRAYS = {
+    "variable": "a", "file_scope": "spare", "member": "r.at", "pointed_member": "s->at", "row_of_a_table": "m[1]", "pointed_row": "*w", "in_parentheses": "(a)",
+    "behind_a_comma": "(next(n), a)", "extension": "__extension__ (a)", "literal": "(int[]){n, 2, 3}", "selected": "__builtin_choose_expr(1, a, q)", "one_of_two": "(n > 1 ? a : spare)",
+    "or_nothing": "(n > 0 ? a : 0)", "without_a_middle": "(q ?: a)",
+}
+STEPPED = {
+    **{f"{zero}_{name}": (
+        f"int F(int n) {{ {LOCALS}return n ? *((n > 0 ? {array} : {ZEROS[zero]}) + 1) * 100 + (n < 1 ? {ZEROS[zero]} : {array})[2] * 10 + take((n > 0 ? {array} : {ZEROS[zero]}) + n - 1, 0) "
+        f"+ (int)sizeof *(n ? {array} : {ZEROS[zero]}) : 7; }}"
+    ) for zero in ZEROS for name, array in ARRAYS.items()},
+    **{f"{zero}_{name}": f"int F(int n) {{ {LOCALS}return n ? {code.replace('NONE', ZEROS[zero])} : 7; }}" for zero in ZEROS for name, code in {
+        "structs": "((n > 0 ? corners : NONE) + 1)->x * 10 + (n > 0 ? corners : NONE)[2].y",
+        "rows": "(*((n > 0 ? m : NONE) + 1))[2] * 10 + (int)sizeof *(n ? m : NONE)",
+        "without_a_middle": "*((a ?: NONE) + 1) + ((n > 1 ? spare : NONE) ?: a)[2] * 100",
+        "kept_in_a_variable": "({ const int *end = (n > 0 ? spare : NONE) + 3; end[-1] + (int)(end - spare); })",
+    }.items()},
+    "in_static_objects": (
+        "enum { NO, YES }; static const int *const F_p = YES ? spare : (void *)0, *F_t[2] = {NO ? spare : 0, 1 ? (int[]){4, 5} : 0};\n"
+        "int F(int n) { static const int *k = 1 ? spare : 0; static const char *s = 1 ? \"abcde\" : (void *)0; return F_p[n] + (F_t[n & 1] ? F_t[n & 1][1] : 1) * 10 + *(k + 1) + s[n]; }"
+    ),
+}
+MIXED = {
+    f"arms_{at}": f"int F(int n) {{ {LOCALS}return n ? (int)((char *)((n > 0 ? {one} : {other}) + 1) - (char *)(n > 0 ? {one} : {other})) * 100 + (int)sizeof *(n ? {one} : {other}) : 7; }}"
+    for at, (one, other) in enumerate((
+        ("c", "q"), ("a", "c"), ("a", "u"), ("a", "v"), ("u", "q"), ("a", "t"), ("a", "any"), ("q", "t"), ("h", "a"), ("m", "a"), ("w", "open"), ("open", "m"), ('"abcd"', "a"),
+        ("q", "(void *)(char *)0"), ("a", "(void *)(char *)0"), ("q", "(const void *)0"), ("m[0]", "(char *)0"),
+    ))
+}
+SELECTED = {
+    "a_size_behind_a_comma": f"int F(int n) {{ {LOCALS}return (int)sizeof(n, a) + (int)sizeof(next(n), r.at) * 100; }}",
+    "a_step_from_a_selected_array": f"int F(int n) {{ {LOCALS}const char *x = __builtin_choose_expr(1, \"abc\", 0); return *(__builtin_choose_expr(0, q, spare) + 1) + x[n]; }}",
+}
 FIELDS = ["int : 0", "signed char : 0", "char : 0", "short : 0", "const int : 0", "signed : 0", "enum kind : 0", "enum kind : 3", "unsigned : 0", "int : 3", "short : 2"]
 
 
@@ -80,13 +123,48 @@ def test_cbmc_itself_stops_at_every_form(tmp_path, shapes, why):
         _values(tmp_path, shapes, as_written=True)
 
 
+@pytest.mark.parametrize("shapes", [STEPPED, MIXED, SELECTED], ids=["beside a null pointer", "two types", "a comma or a selection"])
+def test_an_array_that_becomes_a_pointer_keeps_the_size_of_its_elements(tmp_path, shapes):
+    values = results_of_the_build(tmp_path, WIDE, shapes, range(4))
+    program = f"{WIDE}{named(shapes)}{compared_for_any_argument(values, 1)}"
+    assert {found for found in failed_checks(tmp_path, converted(tmp_path, program)) if found[0] == "main"} == {("main", f"{name} is reached") for name in shapes}
+
+
 @pytest.mark.parametrize("code", [
-    "const char *f(int n, const char *p) { return n ? p : 0; }", "const char *f(int n) { return n ? name : (void *)0; }", "const char *f(int n) { return n ? \"a\" : \"bc\"; }",
+    "take((n ? a : (void *)0) + 1, 0)", "(int)sizeof *(n ? a : (void *)0)", "*(int *)((a ?: (void *)0) + 1)", "take(__builtin_choose_expr(1, a, q) + 1, 0)", "(int)sizeof(n, a)",
+    *(f"(int)((char *)((n ? {one} : {other}) + 1) - (char *){one})" for one, other in (("c", "q"), ("a", "v"), ("w", "open"), ("q", "(void *)(char *)0"), ("q", "(const void *)0"))),
+])
+def test_cbmc_itself_counts_in_elements_of_another_size(tmp_path, code):
+    shapes = {"shape": f"int F(int n) {{ {LOCALS}return n ? {code} : 7; }}"}
+    values = results_of_the_build(tmp_path, WIDE, shapes, range(4))
+    program = f"{WIDE}{named(shapes)}{compared_for_any_argument(values, 1)}"
+    assert ("main", "shape") in failed_checks(tmp_path, HEAD + program)
+    assert ("main", "shape") not in failed_checks(tmp_path, converted(tmp_path, program))
+
+
+@pytest.mark.parametrize("arm", ["s->text", "(n++, s->text)", "__builtin_choose_expr(1, s->text, 0)"])
+@pytest.mark.parametrize("zero", ZEROS.values())
+def test_the_other_checks_still_see_the_array(tmp_path, arm, zero):
+    program = (
+        f"{WIDE}struct names {{ char text[4], other[8]; }};\nstatic int f(struct names *s, int n) {{ strcpy(n > 0 ? {arm} : {zero}, \"abcdef\"); return s->other[0]; }}\n"
+        f"{CHOICE}int main(void) {{ struct names s = {{0}}; int n = nondet_int(); return n > 0 && n < 4 ? f(&s, n) : 0; }}\n"
+    )
+    assert OUTSIDE_THE_NAMED_ARRAY in {why for _, why in failed_checks(tmp_path, converted(tmp_path, program))}
+
+
+@pytest.mark.parametrize("code", [
+    "const char *f(int n, const char *p) { return n ? p : 0; }", "const char *f(int n, const char *p) { return n ? p : (void *)0; }", "const char *f(int n) { return n ? \"a\" : \"bc\"; }",
+    "const char *f(int n, const char *p) { return n ? p : name; }", "int f(int n) { return n ? name[1] : 0; }",
     "struct point p = (struct point){1, 2}, *q = &(struct point){3, 4}; int *r = (int[]){5};",
 ])
 def test_what_cbmc_reads_right_stays_as_it_is(tmp_path, code):
     text = checked_text(tmp_path, f"{HEAD}{TYPES}{code}\n", ()).text
-    assert ("((void *)(" in text, "/* " in text) == (False, code.startswith("struct point p"))
+    assert ("&*" in text, "((void *)(" in text, "/* " in text) == (False, False, code.startswith("struct point p"))
+
+
+def test_the_size_of_a_selected_array_is_refused(tmp_path):
+    problem = checked_text(tmp_path, f"{HEAD}int f(int *q) {{ int a[4]; return sizeof(__builtin_choose_expr(1, a, q)); }}\n", ()).text
+    assert problem.outcome is Outcome.ERROR and MEANING_CHANGED in problem.summary
 
 
 @pytest.mark.parametrize("field", FIELDS)
