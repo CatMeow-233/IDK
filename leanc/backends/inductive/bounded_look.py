@@ -16,7 +16,7 @@ from leanc.rules.inserted_checks import KNOWN_OBJECT
 from leanc.rules.library_models import LOST_STORE
 from leanc.toolchain.cprover import CproverTool
 
-__all__ = ["LOOK_DETAIL", "LOOK_LABEL", "REFUTED", "BoundedLook", "look_without_contracts", "shown_refutations", "start_bounded_look"]
+__all__ = ["LOOK_DETAIL", "LOOK_LABEL", "REFUTED", "BoundedLook", "look_without_contracts", "shown_refutations"]
 
 LOOK_LABEL = "cbmc without the loop contracts"
 LOOK_S = 10.0
@@ -37,10 +37,6 @@ def _limits(steps: ToolSteps) -> Limits:
 def _argv(steps: ToolSteps, linked: Path, unwind: int) -> list[str]:
     left_out = (NO_LIBRARY_FLAG, UNWINDING_ASSERTIONS_FLAG)
     return [argument for argument in cbmc_argv(steps, BuildMode.VERIFY, linked, unwind) if argument not in left_out]
-
-
-def start_bounded_look(steps: ToolSteps, linked: Path, unwind: int) -> None:
-    steps.ctx.ahead(_argv(steps, linked, unwind), **{**steps.options, "limits": _limits(steps)})
 
 
 @dataclass(frozen=True)

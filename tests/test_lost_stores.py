@@ -477,7 +477,6 @@ def test_the_inductive_gate_builds_again_until_no_store_is_lost(monkeypatch, nam
     )
     made, absorbed = [], []
     monkeypatch.setattr(inductive_gate, "start_vacuity", lambda *_: None)
-    monkeypatch.setattr(inductive_gate, "start_bounded_look", lambda *_: None)
     monkeypatch.setattr(inductive_gate, "start_replay_build", lambda *_: None)
     monkeypatch.setattr(inductive_gate, "copied_pointers", lambda _: CopiedPointers(("double",) if name in BUILDS_OF_COPIES else ()))
     monkeypatch.setattr(

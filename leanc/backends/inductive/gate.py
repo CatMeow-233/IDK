@@ -24,7 +24,7 @@ from leanc.backends.cbmc.symbol_names import misread_names
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, Proof, pointers_made_from_integers, unknown_pointer_diagnostic
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.trace import steps_of
-from leanc.backends.inductive.bounded_look import LOOK_DETAIL, look_without_contracts, shown_refutations, start_bounded_look
+from leanc.backends.inductive.bounded_look import LOOK_DETAIL, look_without_contracts, shown_refutations
 from leanc.backends.inductive.build import build_inductive
 from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.checks import (
@@ -313,7 +313,6 @@ class _Gate:
     def check_programs(self, steps: ToolSteps) -> BuildProblem | None:
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
         if not self.findings:
-            start_bounded_look(steps, self.build.verify.linked, self.ctx.spec.verification.unwind)
             start_replay_build(
                 self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.reach_sites, self.build.limits
             )
