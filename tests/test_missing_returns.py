@@ -93,8 +93,13 @@ def test_the_end_without_a_return_is_reported_exactly_where_the_compiled_program
 
 
 @pytest.mark.usefixtures("needs_clang")
-def test_a_function_that_ends_with_a_return_or_returns_nothing_gets_no_check(tmp_path):
-    assert MISSING_RETURN not in converted(tmp_path, TYPES + "int f(int x) { if (x) return 1; return 0; }\nint main(void) { note(f(1)); }\n")
+def test_a_function_whose_last_statement_returns_or_that_returns_nothing_gets_no_check(tmp_path):
+    endings = ("return x;", "if (x == 1) goto end; x++; end: return x;", "if (x) return 1; else { note(x); return 2; }", "{ x++; { return x; } }")
+    functions = "".join(f"int f_{at}(int x) {{ {ending} }}\n" for at, ending in enumerate(endings))
+    assert MISSING_RETURN not in converted(tmp_path / "none", f"{TYPES}{functions}{EMPTY_MAIN}")
+    others = ("if (x) return 1;", "if (x) return 1; else note(x);", "for (;;) return x;", "end: note(x); if (x < 0) goto end;")
+    functions = "".join(f"int f_{at}(int x) {{ {ending} }}\n" for at, ending in enumerate(others))
+    assert converted(tmp_path / "all", f"{TYPES}{functions}{EMPTY_MAIN}").count(MISSING_RETURN) == len(others)
 
 
 @pytest.mark.usefixtures("needs_toolchain")
