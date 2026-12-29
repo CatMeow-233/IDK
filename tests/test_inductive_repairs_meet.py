@@ -80,6 +80,39 @@ def test_code_that_is_written_again_has_the_new_name_of_a_private_object(tmp_pat
     assert result.outcome is Outcome.PASS, result.summary
 
 
+FIELDS = "struct f { unsigned a : 5, b : 6, c : 9; };\nstatic struct f kept;\n"
+COPIED = """union word { int *p; double d; };
+static int marks[4];
+static int *copied(int *from, int *other) { union word a, b; a.p = from; b.p = other; b.d = a.d; return b.p; }
+"""
+TOGETHER = {
+    "a private record with a field in two bytes": (
+        FIELDS + function(f"    kept = (struct f){{1, 2, 3}};\n{_loop('kept.b = (unsigned)a[i] & 63; kept.b /= 2.0f;')}    int more = other(a, n);\n    return more + (kept.c == 3);"),
+        _turns(["kept"], "kept.c == 3"), "struct g { int v; };\nstatic struct g kept;\nint other(const int *a, int n) { kept.v = n; return kept.v; }\n", "c == n + 1", "c == n",
+    ),
+    "a copied pointer into a private array": (
+        COPIED + function(
+            "    int *at = x == 7 ? copied(&marks[2], &marks[1]) : &marks[1];\n    marks[0] = marks[1] = marks[2] = marks[3] = 0;\n"
+            f"{_loop('marks[i & 1] = 2;')}    *at = 5;\n    int more = other(a, n);\n    return more + (marks[x == 7 ? 2 : 1] == 5);"
+        ),
+        _turns(["marks"]), "static int marks[4];\nint other(const int *a, int n) { marks[n & 3] = a[0] * 0; return marks[n & 3] + n; }\n", "c == n + 1", "c == n",
+    ),
+    "a private name that two other files share": (
+        "typedef unsigned level;\n" + function(f"    level s = 0;\n{_loop('s += (x ? a : 0) == 0 ? 1 : 1;')}    int seen = other(a, n);\n    return (int)s + seen;"),
+        _turns(["s"], "s == (unsigned)i"), "int level;\nint third(void);\nint other(const int *a, int n) { level = a[0] & 1; return third() - level + (n > 9); }\n", "c == n", "c != 4",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", TOGETHER)
+def test_names_of_their_own_stand_beside_the_other_insertions(tmp_path, name):
+    text, turns, second, *claims = TOGETHER[name]
+    shares = {"src/z.c": "extern int level;\nint third(void);\nint third(void) { return level; }\n"} if "level" in second else {}
+    right, wrong = (checked(tmp_path / str(at), text, [turns], claim, header=OTHER, second=(second, []), more=shares) for at, claim in enumerate(claims))
+    assert right.outcome is Outcome.PASS, right.summary
+    assert only_codes(wrong) == {Reason.PROPERTY_UNPROVED}, wrong.summary
+
+
 def test_a_name_that_would_land_in_code_that_another_rule_takes_out_is_refused():
     text = "int a(void) { return walk(3); }\n"
     taken_out = Insertions(statements=(Wrap(14, 29, COMMENT_START, " */ return 3;"),))
