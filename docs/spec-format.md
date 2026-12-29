@@ -283,6 +283,7 @@ CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py
 | 不屬於任何類別，每個規格都檢查 | 位元組既非 0 也非 1 的 `_Bool`：union 的成員，以及在轉換 `_Bool *` 的原始檔中的變數、陣列元素與 `*p`（`*(_Bool *)&byte`、`memcpy(&flag, &byte, 1)`）；宣告為 `inline` 而不帶 `static` 的函式，只要任一原始檔或 harness 轉換 `_Bool *` 就檢查；若其他型別的位元組可能進入 `_Bool`（`memcpy(&message, wire, sizeof message)`），則檢查程式中的每個 `_Bool`，包括結構成員。CBMC 把這樣的值當作真，編譯後的程式只看最低位元 | |
 | 不屬於任何類別，每個規格都檢查 | 寫入字串常值或具有靜態儲存期的 `const` 物件，不論經由哪個指標（`char *`、去掉 `const` 的型別轉換、`strchr` 或 `strtol` 給出的指標）或函式庫函式（`strcpy`、`memcpy`）。CBMC 丟棄前一種寫入、執行後一種，編譯後的程式則當掉 | |
 | 不屬於任何類別，每個規格都檢查 | 標頭檔或 harness 中的組合語言敘述不會被執行到（CBMC 略去它的作用）；不成立時是 `UNKNOWN`（`cbmc-limit`），不是反例。文字為空的屏障、`pause`、`nop` 與記憶體柵欄不加檢查 | |
+| 不屬於任何類別，每個規格都檢查 | 有傳回值的函式不會執行到右大括號而沒有 `return`（`main()` 除外）；不成立時是 `UNKNOWN`（`missing-return`），不是反例 | |
 | `unsigned-overflow` | 無號數的 `-x`（CBMC 的檢查方向相反：`x` 不為 0 時通過）；`-1u` 也是迴繞 | `offsetof(struct s, m[i - 1])` 這類非常數索引；位元欄位的宣告型別比計算型別寬時的 `+=`、`-=`、`*=` |
 | `conversion` | 放不進位元欄位的值、由位元欄位讀入較小型別的值、轉換為列舉型別的值；沒有同時要求 `unsigned-overflow` 時 `unsigned char` 與 `unsigned short` 的 `++`、`--` | 位元欄位的 `++`、`--` 與結果可能放不下的複合指定（請寫 `s.n = s.n + 1`）；`__builtin_choose_expr` 或 `_Generic` 中的位元欄位 |
 | `nan` | 0 乘以無限大（0 在左邊） | 浮點數的 `x *= y`（`y` 是有限的常數或整數時除外） |
@@ -321,6 +322,10 @@ int main(void) {
 * 每個分支至少一個 `LEANC_REACH`，呼叫之後至少一個。任何探針不可達 → `UNKNOWN`（vacuous）。
 * 沒有任何執行到達的斷言不檢查任何事，而關卡仍會通過；通過時報告列出 harness 檔中從未到達的行（見 status-semantics.md）。必須到達的分支請在斷言之前放一個探針：
   `if (rc != OK) { LEANC_REACH("error"); assert(out == NULL); }`；蘊含式 `assert(!p || q)` 也請這樣改寫，否則 `p` 從不成立時不會被發現。
+* 至少要有一次執行進入 `target.function`（直接呼叫，或經由另一個可編輯函式），否則 `cbmc` 關卡為 `UNKNOWN`：對它什麼都沒有驗證。
+* 以 `assert` 回報錯誤結果。`abort()`、`exit()` 或 `_Exit()` 的非 0 狀態，以及 `main()` 傳回的非 0 值也算不成立的主張（反例），在受保護標頭檔的 helper 或巨集中也一樣。
+  `exit(0)` 與 `return 0` 只是排除這個輸入（`malloc_may_fail: true` 時也用於配置失敗之後）。只會列印的 harness 沒有可檢查的內容，是 `UNKNOWN`。
+* `main(int argc, char **argv)` 可以使用；它讀取這兩個參數時不做原生重放（`(void)argc;` 不算讀取）。
 * 要證明某個界限真的被探索到，在該界限上放一個探針：`if (len == MAX_LEN) LEANC_REACH("len_max");`。harness 的假設比 `MAX_LEN` 更嚴時，
   這個探針不可達，結果是 `UNKNOWN`。`verification.input_bounds` 做不到這一點：它只是文字。
 * 每個 `nondet_*` 都要有宣告：`leanc.h` 宣告了 `nondet_int`、`nondet_uint`、`nondet_long`、`nondet_ulong`、`nondet_llong`、`nondet_size_t`、`nondet_char`、`nondet_uchar`、`nondet_short`、`nondet_bool`、`nondet_int32_t`、`nondet_uint32_t`、`nondet_int64_t`、`nondet_uint64_t`，其他的在 harness 中以明確的回傳型別宣告（如 `unsigned long long nondet_ulonglong(void);`）。CBMC 把未宣告的函式當成回傳 `int`，輸入只涵蓋 `int` 的值；CBMC 的 `function 'f' is not declared` 警告會使 `cbmc` 關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。沒有型別說明符的宣告（如 `extern nondet_wide();`，或沒有型別的 K&R 參數）會被 CBMC 默默當成 `int`；`cbmc` 關卡以 gcc `-Wimplicit-int -Wmissing-parameter-type` 檢查每個前處理後的單元，任何帶這兩個標記的診斷都列為 `implicit-int`，關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。gcc 遇到語法錯誤會略過其後的內容，因此 gcc 回報的任何帶原始碼位置的 `error:`（例如 CBMC 專用語法 `__CPROVER_bool`、契約、迴圈不變式，或 `-std=gnu89` 下的 C99 `for` 宣告）也會使關卡不會 PASS（無違規時為 `INCONCLUSIVE`；違規仍是反例），列於 `details.implicit_int_check.gcc_errors`。這三處的「違規仍是反例」仍受無函式本體規則限制：函式沒有函式本體、且不是 `nondet_*`、`__CPROVER*`、`__builtin_prefetch`、`__builtin_expect` 時，路徑中對名為 `return_value_<f>` 的變數（CBMC 存放呼叫回傳值的暫存變數，程式中同名的變數也算）有賦值的違規，以及 CBMC 自己針對它回報的 `<caller>.no-body.<f>` 屬性違規，都是 `unmodelled-callee` 診斷，不是反例，不論失敗的檢查是否依賴該值（未宣告或沒有型別說明符的函式若沒有函式本體也一樣；CBMC 何時寫入該暫存變數，見 README.zh-Hant.md「關卡規則」表的「無函式本體的函式（CBMC）」列）。明確寫成 `int nondet_x(void);` 仍只涵蓋 `int` 的值（harness 即規格，屬設計行為）。

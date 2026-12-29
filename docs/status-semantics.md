@@ -123,12 +123,17 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   無法讀取連結對映時也是。integrity 關卡編譯驅動程式的時限為 `compile.timeout_s`；各關卡的連結與上述檢查另外共用一個 `compile.timeout_s`，逾時為 `TIMEOUT`。
 * **harness 的條件會指定**：`assert(rc = E)`、`LEANC_ASSUME(n = 8)` 改寫物件而不是比較它。harness 或不可編輯的標頭檔中的這種條件是 `harness-condition-assigns`
   診斷（`details.assigned_conditions`、原因代碼 `harness_condition_assigns`），關卡不會 PASS；找到的反例照常回報。inductive harness 中是 `ERROR`。
+* **harness 以結束回報失敗**：CBMC 在 `abort()`、`exit()`、`_Exit()` 處不出聲地結束路徑，也不理會 `main()` 的傳回值，所以 Lean C 在 harness 的文字（包括它使用的受保護標頭檔）中檢查它們：
+  `abort()` 與非 0 狀態是反例（`reported-failure`），`exit(0)` 與 `return 0` 排除該輸入。在 `inductive` 關卡中，`main()` 最後的 `return` 的非 0 值是未證明的性質。
+* **沒有 `return` 就結束的函式**：有執行到達一個有傳回值的函式的右大括號時，關卡為 `INCONCLUSIVE`（診斷 `missing-return`），不是反例：C 只在呼叫者使用該值時才稱之為未定義行為。由 CBMC 判定，所以 harness 排除掉的輸入不算。
+* **`NDEBUG` 與測試驅動程式**：`compile.defines` 或 `compile.flags` 定義 `NDEBUG` 時，測試驅動程式與 Lean 向量驅動程式以 `-UNDEBUG` 編譯，可編輯原始檔不變。受保護標頭檔因此有不同的文字、或專案檔案自己關掉驅動程式的 `assert` 時，
+  `sanitizer` 關卡為 `INCONCLUSIVE`（Lean 測試向量為 `TOOL_ERROR`），診斷 `driver-assertions`，並列在 `details.approved_file_problems`。
 * **沒有任何執行到達的程式碼**：`cbmc` 關卡通過時另跑一次 `cbmc --cover location`，在驗證範圍（assumptions）中列出可編輯原始檔與 harness 檔中「至少」哪些函式從未進入、
-  哪些行含有從未到達的程式碼。這只是揭露，不改變狀態：harness 中到不了的斷言「成立」只是因為沒有執行去計算它，但關卡不拒絕它（正確的函式可能從不走錯誤路徑，而證明一行不可到達可能比整個驗證更久）。
+  哪些行含有從未到達的程式碼。這只是揭露，只有一種情況改變狀態：它顯示沒有任何執行進入 `target.function` 時（`details.target_entered` 為 `false`，診斷 `target-never-entered`），或 `main()` 根本無法呼叫目標時（不需要這次執行），關卡為 `INCONCLUSIVE`（`UNKNOWN`）；沒有答案時範圍說明寫明不知道是否進入目標。harness 中到不了的斷言「成立」只是因為沒有執行去計算它，但關卡不拒絕它（正確的函式可能從不走錯誤路徑，而證明一行不可到達可能比整個驗證更久）。
   每一行只看其中最先的程式碼，所以寫在一行上的 `if (rc != OK) assert(..);` 不會列出。同樣不會列出：阻斷所有路徑的假設之後的程式碼、與函式右大括號同在一行的程式碼、沒有任何地方引用的 static 函式、帶有 `__CPROVER_HIDE` 標籤的函式、標頭檔中的斷言。執行失敗、逾時（時限為 verify 執行所用的 CPU 時間，至少 3 秒；verify 執行動用過第二個 SAT 求解器時為完整的 `timeout_s`）時寫明 not determined。
 * **原生重放**：`cbmc` 關卡將要通過時，最後把 CBMC 自己選出的輸入（涵蓋各程式碼區塊的路徑與到達探針的路徑），以及它們的 512 個改動過的副本，放到編譯後的程式（已批准的 harness，
   ASan；加上可編輯原始檔，ASan 與 UBSan）中執行；CBMC 所選的輸入另在不內嵌函式的第二個程式中執行。前 256 個副本隨機改動，其餘由程式所做的整數比較選出（使兩側相等或相差一的輸入值）；隨機數由 harness 檔的雜湊值開始，所以相同的執行嘗試相同的副本；被假設拒絕的副本丟棄並計數，其餘每一個都在 CBMC 的結果涵蓋之內
-  （關卡只在 unwinding assertions 都成立時通過，所以沒有任何被接受的輸入會超出展開上限）。斷言失敗或 ASan 回報錯誤表示 CBMC 與編譯後的程式不一致，UBSan 回報錯誤表示可編輯程式碼有 CBMC 沒有回報的未定義行為；兩者都使關卡改為 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-replay` 寫明輸入值與位置；
+  （關卡只在 unwinding assertions 都成立時通過，所以沒有任何被接受的輸入會超出展開上限）。斷言失敗、ASan 回報錯誤、以 SIGABRT 之類的訊號或非 0 結束狀態結束，表示 CBMC 與編譯後的程式不一致，UBSan 回報錯誤表示可編輯程式碼有 CBMC 沒有回報的未定義行為；兩者都使關卡改為 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-replay` 寫明輸入值與位置；
   CBMC 只用編譯後的程式不會有的值才到達的 `LEANC_REACH`（它自己的路徑在編譯後的程式中停在某個假設，也沒有其他執行到得了）同樣使關卡成為 `INCONCLUSIVE`；harness 假設了某個位址的值，或 inductive harness 用到非 `const` 的靜態物件（那裡從任何值開始，重放從初始值開始）時不作此判斷。
   其他結局（逾時、超過記憶體上限、假設不成立、配置失敗、無法照 CBMC 的選擇提供的值）只計入「not completed」，不改變狀態。重放只會讓結果變差，而且只是證據：驗證範圍（assumptions）寫明有多少輸入與副本執行到底、有多少副本由比較選出，一個都沒有時也明說。`inductive` 關卡通過之前也對 inductive harness 做同樣的重放：
   它的結論涵蓋該 harness 的 `main()` 的每一次執行，所以在編譯後的程式中失敗的輸入同樣使關卡成為 `INCONCLUSIVE`（沒有失敗報告，不是反例；`details.native_contradiction`）。修復不能只靠修改迴圈契約越過它：開始時已有這種失敗就不請求提供者，
@@ -164,6 +169,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   只有 UBSan 會回報，而且只在測試或原生重放執行到的輸入上。需要對齊的向量載入目前會被拒絕，但只是記錄佈局比對的副作用。
 * **讀取未初始化的記憶體（未偵測）**：CBMC 給這種值一個任意值，讀取本身不回報（只有依賴該值的檢查會失敗）；ASan、UBSan、LSan 不偵測它
   （沒有使用 MemorySanitizer）；`wp` 也不檢查。靜態分析器只找得到其中一部分。
+* **其他未偵測的未定義行為**：在比較中使用已釋放指標的值；傳入的元素少於 `int a[static 4]` 所要求的數量；所有編譯器都同樣摺疊的常數溢位（`case` 標籤、陣列大小）；沒有 `va_end` 的 `va_start`。
 
 ## `VERIFIED_INDUCTIVE` 的範圍
 
