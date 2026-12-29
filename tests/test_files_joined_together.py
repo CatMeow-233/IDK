@@ -131,7 +131,7 @@ def test_the_arguments_of_a_unit_beside_a_refused_one_have_no_marks(tmp_path):
 @pytest.mark.parametrize("claim, outcome", [("0", Outcome.ERROR), ("5000", Outcome.FAIL)])
 def test_a_refused_unit_reads_and_passes_arguments_as_the_others_do(tmp_path, claim, outcome):
     result = _gate(tmp_path, MEAN.replace("CLAIM", claim), SUM, "double sum_of(int n, ...);\n")
-    assert result.outcome is outcome and "union word" in result.summary, result.summary
+    assert result.outcome is outcome and "CBMC cannot convert `(union word)n`" in result.summary, result.summary
     assert OTHER_ARGUMENT not in {failure.description for failure in result.failures}
 
 

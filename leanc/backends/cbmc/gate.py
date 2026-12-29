@@ -425,12 +425,12 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.hold_problem(CONSTANT_AGREEMENT, constants)
     else:
         gate.details["constants"] = constants
+    if gate.held_problems:
+        return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
     if verify_run.mode == "verify" and len(editable_tables) > 1:
         apart = linked_program_problem(ctx, gate.limits, gate.inputs.verify, LINKED_PROGRAM, gate.invocations)
         if apart is not None:
             return gate.stopped(apart)
-    if gate.held_problems:
-        return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
     judged, gate.inputs = gate.inputs, as_written
     gate.use_bounds(shown_bounds(first_run))
     _record_unreached_code(gate, first_run)
