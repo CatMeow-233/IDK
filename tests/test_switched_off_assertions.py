@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from inductive_build_support import RETURN_ONLY, SCANNED, TALLY, TALLY_HEADER, scanned_inductively
 from native_replay_support import HEADER, SIMPLE, replay_project
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.harness_assertions import HARNESS_ASSERTIONS_RULE_ID
+from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.harness_assertions import HARNESS_ASSERTIONS_RULE_ID, switched_off_in_the_harness
 from leanc.backends.switched_assertions import Line, switched_off, without_the_switch
 from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
@@ -83,7 +86,19 @@ def test_the_copy_defines_another_name(tmp_path, line):
     copy = without_the_switch(ctx, "harness/h.c", tmp_path / "copy")
     text = (copy / "include/p.h").read_text(encoding="utf-8")
     assert "lean_c_ndebug" in text and text.count("NDEBUG") == 1 and (copy / "src/p.c").is_file()
+    many = replay_project(tmp_path / "many", SIMPLE, header=f"{HEADER}#define {'/* */ ' * 5000}OTHER\n")
+    assert without_the_switch(many, "harness/h.c", tmp_path / "copy") is None
     assert without_the_switch(replay_project(tmp_path / "none", SIMPLE), "harness/h.c", tmp_path / "copy") is None
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_both_texts_of_the_harness_have_the_time_of_the_build(tmp_path):
+    built = 'static const char *const built = __DATE__;\n'
+    ctx = replace(replay_project(tmp_path, SIMPLE, header=f"{HEADER}{CONFIGURED}{built}"), build_epoch_s=0)
+    invocations: list = []
+    assert switched_off_in_the_harness(ctx, cbmc_limits(ctx), "cbmc", "harness/h.c", invocations) is None
+    texts = [(ctx.run_dir / run.stdout_path).read_text(encoding="utf-8") for run in invocations]
+    assert [text.count('"Jan  1 1970"') for text in texts] == [1, 1]
 
 
 @pytest.mark.usefixtures("needs_toolchain")

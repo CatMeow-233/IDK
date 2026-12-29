@@ -20,7 +20,7 @@ SWITCHED_OFF = (
     "a project file defines NDEBUG, which changes the code at {place} (an assert() there checks nothing), so {consequence}; remove that "
     "#define, or write #undef NDEBUG behind it and in front of what depends on it (for assert(), the #include of <assert.h>)"
 )
-_SWITCH_RE = re.compile(rb"(?P<define>\bdefine(?:\s|\\\r?\n|/\*.*?\*/)+)NDEBUG\b", re.DOTALL)
+_SWITCH_RE = re.compile(rb"(?P<define>\bdefine(?>\s|\\\r?\n|/\*.*?\*/)++)NDEBUG\b", re.DOTALL)
 _END_OF_A_DEFINITION_RE = re.compile(r"[{};]")
 _NAME_BEFORE_A_LIST_RE = re.compile(r"([A-Za-z_]\w*)\s*\(")
 
