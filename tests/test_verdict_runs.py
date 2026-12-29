@@ -150,7 +150,7 @@ def test_a_record_that_cbmc_cannot_read_is_read_in_blocks_of_the_listed_sizes(ga
     run, problem = verdict_runs.run_for_the_verdict(gate, mode)
     assert problem is None and run.output.results == [CLAIM] and asked == [(mode, WITH_ANY_SIZE), (mode, BY_LISTED_SIZE)]
     assert gate.runs[mode] is run and gate.models.text == (BY_LISTED_SIZE if counts else WITH_ANY_SIZE)
-    assert gate.details["notes"][1:] == [] if counts else [NO_LISTED_SIZES]
+    assert gate.details["notes"][1:] == ([] if counts else [NO_LISTED_SIZES])
 
 
 def _sources(directory: str) -> list[str]:

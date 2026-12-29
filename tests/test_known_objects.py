@@ -9,7 +9,7 @@ from known_object_support import DECLARATIONS, both_runs, program, read_unit
 from loop_bounds_support import search_at_once, used_bounds
 from record_layout_support import HARNESS, layout_project
 
-from leanc.backends.cbmc import exact_stores, run_cbmc
+from leanc.backends.cbmc import exact_stores, gate as cbmc_gate, run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.insertions import PointerChecks
@@ -329,6 +329,15 @@ def test_the_bounded_gate_accepts_a_field_behind_a_null_check(tmp_path):
     result = run_cbmc(layout_project(tmp_path, source=COMPARED_BOX))
     assert result.outcome is Outcome.PASS and result.details["unknown_pointers"] == [], result.summary
     assert result.details["raw"]["pointers"] != result.details["raw"]["verify"]
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_the_second_run_takes_the_place_of_the_verify_run(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(cbmc_gate, "native_disagreement", lambda gate: seen.append(gate.runs))
+    assert run_cbmc(layout_project(tmp_path, source=COMPARED_BOX)).outcome is Outcome.PASS
+    [runs] = seen
+    assert runs["verify"] is runs["pointers"]
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

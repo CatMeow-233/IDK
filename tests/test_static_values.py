@@ -151,7 +151,7 @@ def test_a_text_that_cbmc_misreads_ends_the_gate_beside_another_refusal(tmp_path
 )
 def test_the_gate_judges_the_values_of_the_build(tmp_path, length, first, index, outcome):
     result = run_cbmc(layout_project(tmp_path, source=tally_source(TABLE.format(length=length, first=first), index)))
-    assert result.outcome is outcome and result.failures == [] if outcome is not Outcome.FAIL else result.failures, result.summary
+    assert result.outcome is outcome and bool(result.failures) == (outcome is Outcome.FAIL), result.summary
 
 
 COUNTED = """#include "tally.h"

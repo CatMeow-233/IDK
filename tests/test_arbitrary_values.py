@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -10,10 +11,10 @@ from front_end_words_support import run_in
 from inductive_build_support import INDUCTIVE_HARNESS, tally_context
 from inductive_gate_support import VACUITY_LABEL, VERIFY_LABEL, codes, load_gate_recording, messages_edit, replay_gate
 from inductive_replay_support import mutated
-from record_layout_support import HARNESS_FILE, PLAIN_HEADER, SIGNATURE, SOURCE_FILE, layout_project
+from record_layout_support import HARNESS_FILE, PLAIN_HEADER, SIGNATURE, SOURCE_FILE, layout_project, tally_source
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
-from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc import gate as cbmc_gate, run_cbmc
 from leanc.backends.cbmc.arbitrary_values import (
     ANOTHER_WAY, ARBITRARY_VALUE_RULE_ID, ARBITRARY_VALUES, AS_AN_INTEGER, BLOCK_OF_CONSTANT_SIZE, IGNORED, NOTES_OF_THE_LINKER, UNREAD,
     arbitrary_values, no_certain_answer,
@@ -167,6 +168,22 @@ def test_a_probe_that_only_an_arbitrary_value_reaches_is_no_proof_of_a_run(tmp_p
     assert result.outcome is Outcome.INCONCLUSIVE and BLOCK_OF_CONSTANT_SIZE in result.summary, result.summary
     assert result.details[ARBITRARY_VALUES] and result.failures == []
     assert ARBITRARY_VALUE_RULE_ID not in {item.rule_id for item in result.diagnostics}, "the run that gives the verdict holds the value too"
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("last_run_holds_it", [True, False])
+def test_the_values_of_the_run_that_gives_the_verdict_count(tmp_path, monkeypatch, last_run_holds_it):
+    [value] = _messages("warning: ignoring forall\n  * type: bool")
+
+    def last_run(gate, run):
+        messages = list(run.output.messages)
+        run.output.messages += [value] * (not last_run_holds_it)
+        return replace(run, output=replace(run.output, messages=[*messages, *[value] * last_run_holds_it]))
+
+    monkeypatch.setattr(cbmc_gate, "run_with_known_objects", last_run)
+    result = run_cbmc(layout_project(tmp_path, source=tally_source("")))
+    assert result.outcome is (Outcome.INCONCLUSIVE if last_run_holds_it else Outcome.PASS), result.summary
+    assert bool(result.details[ARBITRARY_VALUES]) == last_run_holds_it
 
 
 @pytest.mark.parametrize("labels", [(VERIFY_LABEL,), (VACUITY_LABEL,), (VERIFY_LABEL, VACUITY_LABEL)], ids=["verify", "vacuity", "both"])
