@@ -38,6 +38,7 @@ from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.array_lengths import Lengths, lengths_by_name, uses_of_unknown_objects
 from leanc.rules.clang_nodes import Unit as SyntaxTree
+from leanc.rules.clang_tree import Wrap
 from leanc.rules.named_arrays import has_array_checks
 from leanc.rules.pointer_stores import LostStore
 from leanc.rules.preprocessor import has_linemarker_for
@@ -63,6 +64,7 @@ __all__ = [
     "with_address_reads",
     "with_exact_stores",
     "with_library_models",
+    "with_looks_in_the_harness",
     "with_pointer_checks",
 ]
 
@@ -90,6 +92,7 @@ OF_THE_PROBES_SUFFIX, KNOWN_ZEROS_DIR = "_of_the_probes", "known_zeros"
 LIBRARY_THAT_NOTES_SIZES_UNIT = "+library_models_that_note_sizes.i"
 HIDDEN_PLACE_UNIT = "+hidden_place.i"
 ARRAY_CHECKS_UNIT = "+array_checks.i"
+NATIVE_PATHS_DIR, NATIVE_RUNS_UNIT = "native_paths", "+native_runs.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -523,6 +526,16 @@ def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -
         with_known_zeros=dict(zip(models, with_known_zeros)),
         zeros_are_known=None,
     )
+
+
+def with_looks_in_the_harness(
+    ctx: BackendContext, inputs: ProgramInputs, looks: tuple[Wrap, ...], before: str, behind: str, native_runs: str
+) -> tuple[str, ...]:
+    root, last = _build_root(ctx) / NATIVE_PATHS_DIR, len(inputs.read) - 1
+    unit, read = inputs.read[last]
+    harness = _write(root, unit.target, before + read.with_looks(looks, inputs.program) + behind)
+    texts = inputs.for_mode("vacuity")
+    return (*texts[:last], harness, *texts[last + 1 :], _write(root, NATIVE_RUNS_UNIT, native_runs))
 
 
 def texts_that_note_sizes(ctx: BackendContext, inputs: ProgramInputs, text: str) -> tuple[str, ...]:

@@ -3,6 +3,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
+from leanc.backends.cbmc import native_paths
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_LABEL
 from leanc.backends.cbmc.native_replay import DETAIL_KEY
 from leanc.foundation.models import StageResult
@@ -60,6 +63,19 @@ def replay_project(
         }
     )
     return make_context(spec, root, tmp_path / "run", VerifyOptions())
+
+
+def change_the_text_of_cbmc(monkeypatch: pytest.MonkeyPatch, old: str, new: str) -> None:
+    written = native_paths.with_looks_in_the_harness
+
+    def with_another_text(*arguments) -> tuple[str, ...]:
+        units = written(*arguments)
+        (at,) = [at for at, unit in enumerate(units[:2]) if old in Path(unit).read_text(encoding="utf-8")]
+        other = Path(units[at]).with_name("other.i")
+        other.write_text(Path(units[at]).read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+        return (*units[:at], str(other), *units[at + 1 :])
+
+    monkeypatch.setattr(native_paths, "with_looks_in_the_harness", with_another_text)
 
 
 def replayed(result: StageResult) -> dict:

@@ -136,6 +136,8 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "static_state": [],
         "unreached_code": None,
         "native_replay": None,
+        "native_paths": None,
+        "counterexamples_natively": {},
         "assigned_conditions": [],
         "cbmc_warnings": [],
         "notes": [],
@@ -222,6 +224,7 @@ class CbmcGate:
             native_replay=self.details["native_replay"],
             address_reads=sorted(self.inputs.program.address_reads) if self.inputs else [],
             smaller_bounds=self.runs["verify"].smaller if "verify" in self.runs else {},
+            native_paths=self.details["native_paths"],
         )
         self.details["assumptions"] = scope + solver_statements(self.details["solver"])
         return StageResult(

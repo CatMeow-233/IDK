@@ -133,9 +133,15 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 * **原生重放**：`cbmc` 關卡將要通過時，最後把 CBMC 自己選出的輸入（涵蓋各程式碼區塊的路徑與到達探針的路徑），以及它們的 512 個改動過的副本，放到編譯後的程式（已批准的 harness，
   ASan；加上可編輯原始檔，ASan 與 UBSan）中執行；CBMC 所選的輸入另在不內嵌函式的第二個程式中執行。前 256 個副本隨機改動，其餘由程式所做的整數比較選出（使兩側相等或相差一的輸入值）；隨機數由 harness 檔的雜湊值開始，所以相同的執行嘗試相同的副本；被假設拒絕的副本丟棄並計數，其餘每一個都在 CBMC 的結果涵蓋之內
   （關卡只在 unwinding assertions 都成立時通過，所以沒有任何被接受的輸入會超出展開上限）。斷言失敗或 ASan 回報錯誤表示 CBMC 與編譯後的程式不一致，UBSan 回報錯誤表示可編輯程式碼有 CBMC 沒有回報的未定義行為；兩者都使關卡改為 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-replay` 寫明輸入值與位置；
+  CBMC 只用編譯後的程式不會有的值才到達的 `LEANC_REACH`（它自己的路徑在編譯後的程式中停在某個假設，也沒有其他執行到得了）同樣使關卡成為 `INCONCLUSIVE`；harness 假設了某個位址的值，或 inductive harness 用到非 `const` 的靜態物件（那裡從任何值開始，重放從初始值開始）時不作此判斷。
   其他結局（逾時、超過記憶體上限、假設不成立、配置失敗、無法照 CBMC 的選擇提供的值）只計入「not completed」，不改變狀態。重放只會讓結果變差，而且只是證據：驗證範圍（assumptions）寫明有多少輸入與副本執行到底、有多少副本由比較選出，一個都沒有時也明說。`inductive` 關卡通過之前也對 inductive harness 做同樣的重放：
   它的結論涵蓋該 harness 的 `main()` 的每一次執行，所以在編譯後的程式中失敗的輸入同樣使關卡成為 `INCONCLUSIVE`（沒有失敗報告，不是反例；`details.native_contradiction`）。修復不能只靠修改迴圈契約越過它：開始時已有這種失敗就不請求提供者，
   回合中出現時結束只能修改契約的回合，同一份 C 程式碼也不會換一份契約再驗證。
+* **CBMC 也必須有的執行**：重放之後，`cbmc` 關卡在 CBMC 的公式中尋找其中最多 16 次執行到底的執行：同樣的 `nondet_*` 值，而且直到 `main()` 結束，harness 斷言中與它的變數在探針處同樣的數值、同樣多個。少了一次就是 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-path` 寫明輸入，以及 CBMC 沒有算出的第一個數值與它的位置，
+  因為 CBMC 的結論涵蓋每一次執行。`details.native_paths` 為 `compared` / `missing`，或以 `not_compared` 寫明為什麼沒有比較（沒有數值可比、編譯後的程式沒有規定任何一個數值、太耗時、探針的執行達到上限、沒有重放），這不改變狀態。
+  專案把結構或指標的位元組當作數值檢視時（`memcpy`、型別轉換、union），少了的執行先以同樣的輸入在第三個程式中重複 16 次（未設定的記憶體為零，堆疊、堆積與靜態物件位於其他位址）：會改變的數值（初始化之後結構的填充位元組與未命名的位元、複製到位元組中的位址、由位址算出的數值）列在 `details.native_paths.not_fixed`，不比較；其餘的再找一次，仍然少了才成為 `INCONCLUSIVE`。
+  不比較的數值：指標、`long double`；探針處變數中的列舉、位元欄位、union 成員、`register` 變數、標籤有兩個定義的 struct、型別以 `typeof` 寫出的元素、陣列第 8 個之後的元素與第 32 個之後的數值；一次執行中第 128 個之後的數值；harness 看不到的數值。
+* **反例的輸入也重放**：`details.counterexamples_natively` 與每個反例的說明寫明編譯後的程式用同樣的輸入是否也失敗；重放檢查不到的性質（記憶體洩漏、無號溢位、轉換、同一物件內越過成員陣列、浮點溢位、NaN、指標運算、列舉範圍，以及 harness 自己程式碼中的溢位、除法、移位與索引）不寫「不失敗」。狀態仍是 `COUNTEREXAMPLE_FOUND`：從未設定的記憶體、sanitizer 不回報的未定義行為，或 CBMC 算錯的值，都可能使編譯後的程式不失敗。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
 * **inductive 關卡**：只有在每個契約都對應恰好一個 CBMC 迴圈且五個迴圈性質類別（`loop_invariant_base`、`loop_invariant_step`、
   `loop_decreases`、`loop_assigns`、`loop_step_unwinding`）都成立、所有性質都成立、而且 vacuity 執行到達每個 `LEANC_REACH`、

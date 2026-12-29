@@ -13,9 +13,10 @@ from leanc.backends.cbmc.native_replay import (
     RUNTIME_FLAGS,
     RUNTIME_SOURCE,
     WRAP_FLAGS,
+    options_at_a_place,
 )
 from leanc.backends.cbmc.replay_inputs import HEADER, InputKind, ReplayInputs
-from leanc.backends.cbmc.replay_request import ReplayLimits, RunEndings, replay_request, run_endings
+from leanc.backends.cbmc.replay_request import ReplayLimits, ReplayOption, RunEndings, replay_request, run_endings
 from leanc.backends.sanitizer.plan import SanitizerPlan, sanitizer_env
 from leanc.toolchain.context import leanc_runtime_dir
 
@@ -27,6 +28,11 @@ DECLARATIONS = """#include <assert.h>
 #include <string.h>
 #include <unistd.h>
 void leanc_replay_input(unsigned, void *, unsigned long);
+void leanc_replay_reached(unsigned);
+long long lean_c_looked_at(unsigned, long long);
+double lean_c_looked_at_float(unsigned, double);
+void lean_c_input(unsigned, long long);
+void lean_c_float_input(unsigned, double);
 void __asan_on_error(void);
 void __CPROVER_assume(_Bool);
 """
@@ -61,6 +67,8 @@ def run_compiled(
     total_s: float = PROGRAM_TIMEOUT_S,
     constants: tuple[int, ...] = (),
     cut: int | None = None,
+    options: ReplayOption = ReplayOption.NONE,
+    place: int = 0,
 ) -> tuple[int, RunEndings, str]:
     request = replay_request(
         [ReplayInputs(path, exact=True) for path in paths],
@@ -68,8 +76,12 @@ def run_compiled(
         constants=constants,
         harness_text=body,
         limits=ReplayLimits(memory_mb=512, run_s=run_s, total_s=total_s),
+        options=options,
+        place=place,
     )
     env = sanitizer_env(HARNESS_PLAN, LIMITED_BY_THE_RUNTIME, None)
+    if place:
+        env["ASAN_OPTIONS"] = ":".join((env["ASAN_OPTIONS"], *options_at_a_place(place)))
     proc = subprocess.run([str(program)], input=request[:cut], env=env, capture_output=True, timeout=PROGRAM_TIMEOUT_S, check=False)
     return proc.returncode, run_endings(proc.stdout.decode("ascii")), proc.stderr.decode("utf-8")
 

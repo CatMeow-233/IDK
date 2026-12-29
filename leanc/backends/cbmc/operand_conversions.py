@@ -157,6 +157,11 @@ class ReadUnit:
     def with_unions_as_written(self) -> ReadUnit:
         return replace(self, inserted=replace(self.inserted, unions=UnionTexts()))
 
+    def with_looks(self, looks: tuple[Wrap, ...], program: WholeProgram) -> str:
+        looked_at = replace(self.inserted, looks=looks)
+        looked_at.refuse_crossings(self.checked, program)
+        return looked_at.every_check(self.checked, program)
+
     def with_exact_stores(self, lost: Collection[LostStore], records: Collection[str] = ()) -> ReadUnit:
         hidden = tuple(hidden_places(self.checked, self.inserted.stores, lost, records))
         return replace(self, inserted=replace(self.inserted, hidden_places=hidden))

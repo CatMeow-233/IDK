@@ -6,8 +6,8 @@ import pytest
 from front_end_words_support import run_in
 
 from leanc.backends.cbmc.insertions import WholeProgram
-from leanc.backends.syntax_trees import AST_DUMP_FLAGS
-from leanc.rules.byte_flows import byte_flows, bytes_reach_a_truth_value
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS, project_unit
+from leanc.rules.byte_flows import byte_flows, bytes_reach_a_truth_value, numbers_show_other_bytes
 from leanc.rules.clang_tree import parsed_tree
 from leanc.toolchain.tools import find_clang
 
@@ -138,3 +138,43 @@ def test_bytes_reach_a_type_over_other_types_and_not_from_void_alone():
     holders = frozenset({"_Bool", "struct msg"})
     assert bytes_reach_a_truth_value({"unsigned char > void", "void > struct word", "struct word > struct msg"}, holders)
     assert not bytes_reach_a_truth_value({"struct msg > void", "void > struct msg", "struct msg > unsigned char", "int > struct word"}, holders)
+
+
+NODE = "struct node { struct node *next; unsigned long value; }; typedef struct { byte kind; unsigned id; } pair_t;"
+SHOW_OTHER_BYTES = {
+    "record_copied_out": (NODE, "pair_t p = {1, 2}; byte raw[sizeof p]; memcpy(raw, &p, sizeof p); return raw[0];"),
+    "record_summed_in_a_function": (f"{NODE} {SUM}", "pair_t p = {1, 2}; return (int)sum(&p, sizeof p);"),
+    "pointer_copied_out": ("", "const byte *at = wire; size_t n; memcpy(&n, &at, sizeof n); return n % 8;"),
+    "pointer_read_as_a_number": ("", "const byte *at = wire; return *(size_t *)&at % 8;"),
+    "links_written_into_bytes": (NODE, "_Alignas(8) byte raw[32]; struct node *first = (struct node *)(void *)raw; first->next = (struct node *)(void *)(raw + 16); return raw[0];"),
+    "links_behind_an_untyped_pointer": (f"{NODE} void init(void *raw) {{ struct node *first = raw; first->next = 0; }}", "_Alignas(8) byte raw[32]; init(raw); return raw[0];"),
+    "union": ("union either { struct { unsigned on : 1; } bits; unsigned all; };", "union either e = {{1}}; return (int)e.all;"),
+}
+SHOW_NO_OTHER_BYTES = {
+    "blocks_of_records": (NODE, "struct node *n = malloc(sizeof *n); if (n == 0) return 0; memset(n, 0, sizeof *n); n->next = realloc(n->next, 8); int r = (int)n->value; free(n); return r;"),
+    "numbers_as_bytes": (SUM, "unsigned n = 3; byte raw[4]; memcpy(raw, &n, sizeof n); memset(raw, 7, 2); return (int)sum(&n, sizeof n) + raw[0] + (int)sum(raw, 4);"),
+    "records_as_records": (NODE, "struct node a = {0}, b = a, *at = &b; memcpy(&a, at, sizeof a); return (int)a.value;"),
+    "arguments_behind_the_list": ("int all(int n, ...) { __builtin_va_list l; __builtin_va_start(l, n); int r = __builtin_va_arg(l, int); __builtin_va_end(l); return r; }", "return all(1, 2);"),
+}
+
+
+def _shown(directory: Path, *texts: str) -> bool:
+    directory.mkdir()
+    units = []
+    for name, text in ((f"{at}.c", DECLARED + text) for at, text in enumerate(texts)):
+        (directory / name).write_text(text, encoding="utf-8")
+        tree = run_in(directory, [str(find_clang()), "-w", "-std=gnu17", *AST_DUMP_FLAGS, name])
+        assert tree.returncode == 0, tree.stderr
+        units.append(project_unit(name, parsed_tree(tree.stdout), text, directory))
+    return numbers_show_other_bytes(units)
+
+
+@pytest.mark.parametrize(("cases", "is_shown"), [(SHOW_OTHER_BYTES, True), (SHOW_NO_OTHER_BYTES, False)], ids=["shown", "not_shown"])
+def test_where_the_bytes_of_pointers_and_records_reach_a_number(cases, is_shown, tmp_path):
+    found = {case: _shown(tmp_path / case, f"{helpers}\nint f(const byte *wire) {{ {body} }}\n") for case, (helpers, body) in cases.items()}
+    assert found == dict.fromkeys(cases, is_shown)
+
+
+def test_the_bytes_of_a_record_reach_a_number_over_two_files(tmp_path):
+    caller = "int main(void) { struct word w = {1}; return (int)sum(&w, sizeof w); }\n"
+    assert _shown(tmp_path / "both", SUM, caller) and not _shown(tmp_path / "caller", caller) and not _shown(tmp_path / "callee", SUM)
