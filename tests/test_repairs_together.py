@@ -10,7 +10,9 @@ from enum_operand_support import SOURCE
 
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.library_models import hidden_place_model, known_object_model
-from leanc.rules.inserted_checks import NO_TRUTH_VALUE, OTHER_ARGUMENT, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, WRITES_TO_A_LITERAL
+from leanc.rules.inserted_checks import (
+    BEHIND_THE_OBJECT, NO_TRUTH_VALUE, OTHER_ARGUMENT, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, WRITES_TO_A_LITERAL,
+)
 from leanc.rules.pointer_stores import LostStore
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
@@ -281,8 +283,53 @@ SHAPES = {
         "int F(int n) { struct message m[5] = {messages[0], messages[1], messages[2]}; struct names p = {\"abc\", \"def\"}; union { int v[2]; long id; } u = {{3, 4}}; "
         "F_w(m, p.first, u.v, n); return (int)(u.id >> 32) * 100 + m[n].kind + p.first[n] * 10 + m[1].as.parts[1] + p.last[0]; }"
     ),
+    "stores_into_two_tables": (
+        "struct F_p { struct message two[2]; int used; }; static void F_w(struct message *t, int m, __builtin_va_list ap) { for (int i = 0; i < m; i++) { "
+        "t[i].kind = __builtin_va_arg(ap, int); t[i].as.parts[i & 1] -= t[i].kind; t[i].as.bits.small++; (*(t + i)).as.text[7] += 1.5f; } }\n"
+        "static void F_v(struct message *t, int m, ...) { __builtin_va_list ap; __builtin_va_start(ap, m); F_w(t, m, ap); __builtin_va_end(ap); }\n"
+        "int F(int n) { struct F_p p = {{messages[n], messages[1]}, 7}; struct message four[4] = {messages[2]}; signed char low = 127; "
+        "F_v(n > 1 ? four : p.two, n > 1 ? 4 : 2, low++, n, (four + n) - four > 1, F_v ? 5 : 6); "
+        "return four[2].kind * 100 + four[n].as.parts[1] + p.two[1].as.text[7] * 10 + p.two[0].kind + p.used + low; }"
+    ),
+    "a_store_through_an_array_or_nothing": (
+        "struct F_c { signed char cells[3]; float level; }; static int F_s(signed char *at, int m) { int *none = 0, r = 0; for (int i = 0; i < m; at[i++]++) "
+        "*(m ? at : (signed char *)none) += 1.5f; signed char *to = at; do *to++ -= 1; while (to - at < m); return r + at[0] * 10 + at[m - 1]; }\n"
+        "int F(int n) { struct F_c c = {{120, 1, 2}, (__builtin_inff ())}; signed char line[5] = {1, 2, 3, 4, 5}; int row[3] = {2, 0, 1}; "
+        "(n < 9 ? c.cells : 0)[(n < 9 ? row : 0)[n % 3]]--; *(n < 9 ? line : 0) = 5; line[(n < 9 ? row : 0) + 2 - row] = (signed char)(n / 2.0f); "
+        "int r = F_s(n > 1 ? line : c.cells, n > 1 ? 5 : 3) * 100; return r + c.cells[1] * 10 + line[2] + __builtin_isinf_sign(c.level); }"
+    ),
+    "stores_of_a_moved_pointer": (
+        "struct F_r { struct bits bits[2]; float share; }; static int F_m(struct F_r own, struct bits *kept, int n) { int r = 0; if (n < 1) goto end; "
+        "struct bits *at = n & 1 ? own.bits : kept; int last = n > 1; r = F_m(own, at, n - 1); r += F_m(own, 0, 0); at[last].low += (float)n / 1.5f; (at + last)->small++; "
+        "own.share /= r + 3.0f; at[last - 1 + 1].high = (__builtin_inff ()) > own.share; r += at[last].low * 10 + own.bits[1].small; end: return r + own.bits[0].small; }\n"
+        "int F(int n) { struct F_r r = {{{1, 2, 127}, {2, 1, 3}}, 9.0f}; struct bits four[4] = {{3, 1, -128}}; int all = F_m(r, four, n) * 10; return all + r.bits[1].small + four[0].small; }"
+    ),
+    "infinite_levels_in_unions": (
+        "static union { float level; unsigned char raw[4]; } F_u = {(__builtin_inff ())}; struct F_l { int kind; union { double wide; unsigned half[2]; struct bits bits; } as; };\n"
+        "static struct F_l F_t[3] = {{1, {-(__builtin_huge_val ())}}, {2, {.half = {1, 2}}}, (struct F_l){3, {(__builtin_nanf (\"\"))}}};\n"
+        "int F(int n) { struct F_l *at = (n < 9 ? F_t : 0) + n % 3; at->as.half[1] ^= 0x80000000u; F_u.raw[n]++; at->as.bits.small = 5; return __builtin_isgreater(at->as.wide, 1.0) * 100 + "
+        "__builtin_isfinite(at->as.wide) * 10 + (F_u.level != F_u.level) + (int)(at->as.half[1] >> 28); }"
+    ),
+    "a_list_of_named_messages": (
+        "struct F_i { struct names names; struct message what; struct F_i *next; }; static int F_all(const struct F_i *at, const char *name) { "
+        "return at ? (strlen(at->names.last) > 1 ? at->what.as.parts[1] : (int)(at->names.last - at->names.first)) + F_all(at->next, name) + F_all(0, 0) : name ? name[0] : 0; }\n"
+        "int F(int n) { struct F_i last = {{\"ab\", \"\"}, messages[n]}, first = {{\"a\", \"bc\"}, {1, {{2, 3}}}, &last}, *at = n ? &first : &last; "
+        "strcpy(at->names.first, n > 2 ? \"\" : at->names.last); first.what.as.bits.small++; return F_all(&first, n & 1 ? last.names.first : 0) + (int)strlen(at->names.first); }"
+    ),
 }
 WRONG = {
+    "a_table_too_short": (
+        "struct F_p { struct bits two[2]; }; static void F_v(struct bits *t, int m, ...) { __builtin_va_list ap; __builtin_va_start(ap, m); "
+        "while (m-- > 0) t[m].low = 1 + (__builtin_va_arg(ap, double) > (__builtin_inff ())); __builtin_va_end(ap); }\n"
+        "int F(int n) { struct F_p p = {{{1}}}; struct bits four[4] = {{1}}; F_v(n & 1 ? p.two : four, n, 1.0f, shares[n], 2.0f); return p.two[0].low; }",
+        BEHIND_THE_OBJECT,
+    ),
+    "a_moved_pointer_too_far": (
+        "struct F_r { signed char low[3]; int used; }; static int F_m(struct F_r own, int n) { int r = 0; if (n < 1) goto end; signed char *at = own.low + 1; "
+        "r = F_m(own, n - 1); r += F_m(own, 0); (n < 9 ? at : 0)[n * 3]++; end: return r + own.used; }\n"
+        "int F(int n) { struct F_r r = {{1}, 2}; return F_m(r, n); }",
+        BEHIND_THE_OBJECT,
+    ),
     "typeof_table_missing": (
         "static __typeof__(steps[0]) F_t[2] = {two, 0};\n"
         "int F(int n) { return F_t[n & 1](n); }",
