@@ -299,7 +299,7 @@ def test_a_unit_that_cannot_take_the_checks_keeps_its_refusal(tmp_path, declarat
 @pytest.mark.usefixtures("needs_clang")
 def test_the_inductive_gate_builds_no_second_program_around_such_a_unit(tmp_path, monkeypatch):
     read = read_unit(tmp_path, program("", f"{DECLARATIONS}{HIDDEN_ACCESSES[0]}\n"))
-    ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True, verification=SimpleNamespace(harness=SOURCE)))
+    ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True, sources=SimpleNamespace(editable=[]), verification=SimpleNamespace(harness=SOURCE)))
     assert list(_inductive_texts(ctx, read)) == [PointerChecks.NONE]
     monkeypatch.setattr(harness_operands, "operands_converted", lambda *_: read)
     monkeypatch.setattr(harness_operands, "checked_program", lambda _: read.tells)
@@ -312,7 +312,7 @@ def test_the_inductive_gate_builds_no_second_program_around_such_a_unit(tmp_path
 @pytest.mark.usefixtures("needs_clang")
 def test_the_inductive_gate_gets_a_text_of_its_own_for_copied_pointers(tmp_path, monkeypatch):
     read = read_unit(tmp_path, program("int *p = first; return p < second && *p == 0;"))
-    ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True, verification=SimpleNamespace(harness=SOURCE)))
+    ctx = SimpleNamespace(spec=SimpleNamespace(inductive=True, sources=SimpleNamespace(editable=[]), verification=SimpleNamespace(harness=SOURCE)))
     texts = {checks: converted.text for checks, converted in _inductive_texts(ctx, read).items()}
     assert [text.count(MOVED_POINTER) for text in texts.values()] == [0, 0, COMPARED.count(MOVED_POINTER)]
     monkeypatch.setattr(harness_operands, "operands_converted", lambda *_: read)
