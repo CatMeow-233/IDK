@@ -14,6 +14,7 @@ from leanc.backends.cbmc import exact_stores, gate as cbmc_gate, run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.insertions import PointerChecks
+from leanc.backends.cbmc.native_replay import Replayed
 from leanc.backends.cbmc.program_inputs import _inductive_texts
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_OBJECT, Proof, unproved_pointers
 from leanc.backends.inductive import harness_operands
@@ -355,7 +356,7 @@ def test_the_bounded_gate_accepts_a_field_behind_a_null_check(tmp_path):
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 def test_the_second_run_takes_the_place_of_the_verify_run(tmp_path, monkeypatch):
     seen = []
-    monkeypatch.setattr(cbmc_gate, "native_disagreement", lambda gate: seen.append(gate.runs))
+    monkeypatch.setattr(cbmc_gate, "replay_natively", lambda gate: seen.append(gate.runs) or Replayed({}))
     assert run_cbmc(layout_project(tmp_path, source=COMPARED_BOX)).outcome is Outcome.PASS
     [runs] = seen
     assert runs["verify"] is runs["pointers"]
