@@ -336,8 +336,8 @@ int main(void) {
 * 以 `assert` 回報錯誤結果。`abort()`、`exit()` 或 `_Exit()` 的非 0 狀態，以及 `main()` 傳回的非 0 值也算不成立的主張（反例），在受保護標頭檔的 helper 或巨集中也一樣。
   `exit(0)` 與 `return 0` 只是排除這個輸入（`malloc_may_fail: true` 時也用於配置失敗之後）。列印不是主張：只會列印的 harness 只檢查它所執行的程式碼的記憶體與算術，
   錯誤的結果不會被回報，報告的假設中會寫明（連這類檢查都沒有時是 `UNKNOWN`）。
-* 專案檔案的 `#define NDEBUG` 不可關掉 harness 或測試驅動程式的 `assert` 或其他檢查，也不可關掉它們會執行到的受保護標頭檔函式中的檢查，否則是 `UNKNOWN`；
-  請移除它，或在它之後、`#include <assert.h>` 之前寫 `#undef NDEBUG`。
+* 專案檔案的 `#define NDEBUG` 不可關掉 harness 或測試驅動程式的 `assert` 或其他檢查，也不可關掉它們會執行到的受保護標頭檔函式中的檢查，否則是 `UNKNOWN`
+  （少的是直接寫在 harness 的 `main()` 裡的 `assert()` 時是 `TOOL_ERROR`）；請移除它，或在它之後、`#include <assert.h>` 之前寫 `#undef NDEBUG`。
 * `main(int argc, char **argv)` 可以使用；它讀取這兩個參數時不做原生重放（`(void)argc;` 不算讀取）。
 * 要證明某個界限真的被探索到，在該界限上放一個探針：`if (len == MAX_LEN) LEANC_REACH("len_max");`。harness 的假設比 `MAX_LEN` 更嚴時，
   這個探針不可達，結果是 `UNKNOWN`。`verification.input_bounds` 做不到這一點：它只是文字。
