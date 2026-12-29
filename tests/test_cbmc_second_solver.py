@@ -11,8 +11,9 @@ import pytest
 from cbmc_support import _executable, make_cbmc_project
 from inductive_build_support import tally_context, tally_spec_data
 from inductive_replay_support import cbmc_checked
+from native_replay_support import SIMPLE, replay_project
 
-from leanc.backends.cbmc import run_cbmc, second_solver
+from leanc.backends.cbmc import native_paths, run_cbmc, second_solver
 from leanc.backends.cbmc.argv import COVER_MODES, Mode, build_cbmc_argv
 from leanc.backends.cbmc.execution import analysis_options, cbmc_limits
 from leanc.backends.cbmc.second_solver import OWN_SOLVER, StuckSolver, answers
@@ -192,6 +193,16 @@ def test_cadical_answers_what_the_solver_in_cbmc_answers(tmp_path, needs_toolcha
     statement = f"SAT solver: {CADICAL} answered for the CBMC run(s) {', '.join(modes)}, where"
     assert sum(line.startswith(statement) for line in result.details["assumptions"]) == 1
     assert not any("--cover" in argv for argv in solver_runs(result))
+
+
+def test_native_runs_are_looked_for_without_cadical_and_end_at_their_share(tmp_path, needs_toolchain, cadical, impatient, monkeypatch):
+    monkeypatch.setattr(native_paths, "COST_BESIDE_THE_VACUITY_RUN", 0.0)
+    monkeypatch.setattr(native_paths, "_share_s", lambda gate: 1.0)
+    monkeypatch.setattr(native_paths, "LEAST_TIMEOUT_S", 0.5)
+    result = run_cbmc(stuck(replay_project(tmp_path, SIMPLE, timeout_s=20), cadical))
+    assert result.outcome is Outcome.PASS and set(result.details["solver"].values()) == {CADICAL, OWN_SOLVER}, result.summary
+    assert "timed out after 1 s of CPU time" in result.details[native_paths.DETAIL_KEY][native_paths.NOT_COMPARED]
+    assert not any(native_paths.RUNS_THE_HARNESS in argv for argv in solver_runs(result))
 
 
 def test_the_gate_asks_cadical_to_check_its_solutions(tmp_path, needs_toolchain, cadical, impatient):
