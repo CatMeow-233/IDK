@@ -82,11 +82,10 @@ class LoopNames:
         self.types.update({source: own} if own else {})
 
     def with_own_types(self, source: str, text: str) -> str:
-        own = self.types.get(source)
-        if own is None:
-            return text
-        found = ((name, _name_of_a_type(name)) for name in _SPELLED_NAME_RE.finditer(CSource(text).code))
-        return annotate(text, [Insertion(name.end(), own[key].removeprefix(name["name"])) for name, key in found if key in own])
+        return _with_own_names(text, self.types.get(source, {}))
+
+    def in_a_copy(self, source: str, copied: str) -> str:
+        return _with_own_names(copied, self.renamed.get(source, {}))
 
     def as_written(self, text: str) -> str:
         if not self.written:
@@ -96,6 +95,13 @@ class LoopNames:
 
     def as_checked(self, names: Collection[str]) -> frozenset[str]:
         return frozenset({new for renamed in self.renamed.values() for old, new in renamed.items() if old in names}.union(names))
+
+
+def _with_own_names(text: str, own: Mapping[str, str]) -> str:
+    if not own:
+        return text
+    found = ((name, _name_of_a_type(name)) for name in _SPELLED_NAME_RE.finditer(CSource(text).code))
+    return annotate(text, [Insertion(name.end(), own[key].removeprefix(name["name"])) for name, key in found if key in own])
 
 
 def _name_of_a_type(name: re.Match[str]) -> str | None:

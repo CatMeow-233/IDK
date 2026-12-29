@@ -23,6 +23,7 @@ from leanc.rules.array_flows import CHECKED_CALL, COPIED, flow, followed_slots, 
 from leanc.rules.inserted_checks import OPEN_ORDER, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY
 from leanc.rules.library_models import HIDDEN_PLACE
 from leanc.rules.named_arrays import ARRAY_GIVEN, ARRAY_TAKEN, ELEMENT_FITS
+from leanc.rules.loop_names import LoopNames
 from leanc.rules.pointer_stores import LostStore
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
@@ -199,7 +200,7 @@ def test_the_text_with_every_array_holds_the_checks_of_the_usual_text(tmp_path):
     ctx = tally_context(tmp_path, data=tally_spec_data(("tally_below",)), source=source)
     prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
     kinds = (PointerChecks.NONE, PointerChecks.EVERY_ACCESS)
-    texts = [converted_text(ctx, TALLY_SOURCE, checks=checks, every_array=every_array) for checks in kinds for every_array in (False, True)]
+    texts = [converted_text(ctx, TALLY_SOURCE, LoopNames(), checks=checks, every_array=every_array) for checks in kinds for every_array in (False, True)]
     assert [text.count(OPEN_ORDER) for text in texts] == [1] * 4
     assert [f"{ARRAY_TAKEN}(0x" in text for text in texts] == [False, True] * 2
 
@@ -213,5 +214,5 @@ def test_a_store_that_loses_bytes_is_exact_in_the_text_with_every_array_too(tmp_
     prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
     lost = {LostStore(TALLY_SOURCE, 6, "tally_below")}
     kinds = (PointerChecks.NONE, PointerChecks.EVERY_ACCESS)
-    texts = [converted_text(ctx, TALLY_SOURCE, checks=checks, lost=lost, every_array=every_array) for checks in kinds for every_array in (False, True)]
+    texts = [converted_text(ctx, TALLY_SOURCE, LoopNames(), checks=checks, lost=lost, every_array=every_array) for checks in kinds for every_array in (False, True)]
     assert [(HIDDEN_PLACE in text, f"{ARRAY_TAKEN}(0x" in text) for text in texts] == [(True, False), (True, True)] * 2

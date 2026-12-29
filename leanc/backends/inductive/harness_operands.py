@@ -19,6 +19,7 @@ from leanc.rules.array_flows import concerns, followed_slots
 from leanc.rules.array_lengths import lengths_by_name, listed_for
 from leanc.rules.bit_field_writes import written_with_their_structs
 from leanc.rules.clang_nodes import Unit
+from leanc.rules.clang_tree import RefusedCode
 from leanc.rules.constant_objects import name_in_the_source, without_objects_of
 from leanc.rules.loop_callees import functions_loops_may_run
 from leanc.rules.pointer_stores import LostStore
@@ -89,10 +90,12 @@ def converted_harness(
     program = replace(elsewhere | read.tells, unions_that_start_open=elsewhere.unions_that_start_open)
     only_here = followed_slots(program.array_flows) - followed_slots(elsewhere.array_flows)
     order = OpenOrder(()) if read.tree is None else open_order([*editable, read.tree]).without_a_check(elsewhere.order_checks, harness)
-    if read.tree is not None:
-        read = read.with_loop_names(
-            written_with_their_structs(read.tree, functions_loops_may_run([*editable, read.tree], steps.ctx.spec.sources.editable))
-        )
+    if read.tree is not None and isinstance(read.checked, str):
+        whole_structs = written_with_their_structs(read.tree, functions_loops_may_run([*editable, read.tree], steps.ctx.spec.sources.editable))
+        try:
+            read = read.with_loop_names(whole_structs, program)
+        except RefusedCode as crossing:
+            return tool_error(f"{harness}: {crossing}")
     read = read.with_order_checks(order.checks_in(harness))
     checked = read.with_pointer_checks(checks)
     if checked is None:

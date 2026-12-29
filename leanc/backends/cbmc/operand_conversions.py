@@ -169,8 +169,10 @@ class ReadUnit:
         hidden = tuple(hidden_places(self.checked, self.inserted.stores, lost, records))
         return replace(self, inserted=replace(self.inserted, hidden_places=hidden))
 
-    def with_loop_names(self, names: Iterable[Wrap]) -> ReadUnit:
-        return replace(self, inserted=replace(self.inserted, loop_names=tuple(names)))
+    def with_loop_names(self, names: Iterable[Wrap], program: WholeProgram, in_a_copy: Callable[[str], str] | None = None) -> ReadUnit:
+        named = replace(self.inserted, loop_names=tuple(names), in_a_copy=in_a_copy)
+        named.refuse_crossings(self.checked, program)
+        return replace(self, inserted=named)
 
     def with_pointer_checks(self, asked: PointerChecks) -> ReadUnit | None:
         inserted = self.inserted.with_pointer_checks(asked)

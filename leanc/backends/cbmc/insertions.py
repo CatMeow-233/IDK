@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, fields, replace
 from enum import Enum
 from itertools import chain
@@ -32,8 +32,11 @@ class Layer(NamedTuple):
     wraps: tuple[Wrap, ...]
 
 
-def _text_with(layers: Iterable[Layer], text: str) -> str:
-    return wrapped(text, chain.from_iterable(layer.wraps for layer in layers))
+def _text_with(layers: Iterable[Layer], text: str, in_a_copy: Callable[[str], str] | None = None) -> str:
+    wraps = chain.from_iterable(layer.wraps for layer in layers)
+    if in_a_copy is not None:
+        wraps = (Wrap(wrap.begin, wrap.end, in_a_copy(wrap.opening), in_a_copy(wrap.closing)) for wrap in wraps)
+    return wrapped(text, wraps)
 
 
 def _refuse_crossings(layers: Iterable[Layer], text: str) -> None:
@@ -156,6 +159,7 @@ class Insertions:
     looks: tuple[Wrap, ...] = ()
     stored_places: StoredPlaces = StoredPlaces()
     loop_names: tuple[Wrap, ...] = ()
+    in_a_copy: Callable[[str], str] | None = None
     ends: tuple[Wrap, ...] = ()
 
     def beside_a_refused_unit(self) -> Insertions:
@@ -212,7 +216,7 @@ class Insertions:
         return _text_with(self.layers(program), text)
 
     def mandatory_checks(self, text: str, program: WholeProgram) -> str:
-        return _text_with(self.layers(program, with_optional_checks=False), text)
+        return _text_with(self.layers(program, with_optional_checks=False), text, self.in_a_copy)
 
     def _truth_values(self, program: WholeProgram) -> tuple[Wrap, ...]:
         checks = self.truth_values

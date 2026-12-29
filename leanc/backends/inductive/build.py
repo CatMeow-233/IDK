@@ -26,7 +26,9 @@ from leanc.backends.inductive.harness_text import ComparedHarness, harness_const
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.linking import ProgramLinker
 from leanc.backends.inductive.loop_state import unchecked_loop_state
-from leanc.backends.inductive.preprocess import UnitRole, checked_text_problem, converted_text, inductive_models_path, preprocess_unit
+from leanc.backends.inductive.preprocess import (
+    UnitRole, checked_text_problem, converted_text, inductive_models_path, preprocess_unit, text_as_read,
+)
 from leanc.backends.inductive.problems import BuildProblem, assigned_conditions_problem, contract_rejected, tool_error
 from leanc.backends.inductive.program import BuildMode, LinkedProgram
 from leanc.backends.inductive.steps import ToolSteps
@@ -188,7 +190,7 @@ class _Builder(ProgramLinker):
 
     def convert_operands(self) -> BuildProblem | None:
         for unit in self.editable:
-            tree = editable_tree(self.steps, self.root, unit.rel, unit.pp)
+            tree = editable_tree(self.steps, self.root, unit.rel, text_as_read(self.ctx, unit.rel) or unit.pp)
             if isinstance(tree, BuildProblem):
                 return tree
             self.result.trees += (tree,)
@@ -201,9 +203,7 @@ class _Builder(ProgramLinker):
         every_array = harness.hands_more_arrays_over
         names = self.names_for_loops(harness.tree, every_array)
         for position, unit in enumerate(self.editable):
-            text = converted_text(
-                self.ctx, unit.rel, checks=self.pointer_checks, lost=self.lost_stores, every_array=every_array, names=names.wraps[unit.rel]
-            )
+            text = converted_text(self.ctx, unit.rel, names, checks=self.pointer_checks, lost=self.lost_stores, every_array=every_array)
             if isinstance(text, BuildProblem):
                 return text
             self.editable[position] = replace(unit, pp=with_loops_that_run_once_as_blocks(text))
