@@ -76,7 +76,7 @@ COPIED_POINTER = (
 class Proof(Enum):
     OF_EVERY_POINTER = "the check at each access"
     OF_WHOLE_NUMBERS = "the check at each access, where the set still names an object"
-    BESIDE_A_CUT_POINTER = "the check at each access of project code, where the set may still name any object"
+    BESIDE_A_CUT_POINTER = "the check at each access of project code, where the set may name any object and names none"
 
     @property
     def checked_calls(self) -> Collection[str]:
@@ -86,7 +86,7 @@ class Proof(Enum):
 
     def accepts(self, targets: Sequence[str]) -> bool:
         if self is Proof.BESIDE_A_CUT_POINTER:
-            return any(target == ANY_OBJECT or _is_null(target) for target in targets)
+            return any(target == ANY_OBJECT or _is_null(target) for target in targets) and not any(map(_is_an_object, targets))
         may_be_a_number = self is Proof.OF_EVERY_POINTER
         return any(target == ANY_OBJECT or not _is_unknown(target) or (may_be_a_number and _is_a_number(target)) for target in targets)
 
@@ -136,6 +136,10 @@ def _is_unknown(target: str) -> bool:
 
 def _is_null(target: str) -> bool:
     return target.startswith(NULL_TARGET)
+
+
+def _is_an_object(target: str) -> bool:
+    return not (_is_unknown(target) or _is_null(target))
 
 
 def _is_a_number(target: str) -> bool:

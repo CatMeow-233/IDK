@@ -22,7 +22,7 @@ from leanc.rules.named_arrays import has_array_checks
 from leanc.rules.pointer_bytes import copied_pointers
 from leanc.rules.writable_literals import literal_test
 
-DECLARATIONS = f"""# 1 "{SOURCE}"
+WITHOUT_A_COPY_BY_BYTES = f"""# 1 "{SOURCE}"
 void *malloc(unsigned long); void free(void *); int memcmp(const void *, const void *, unsigned long); void __CPROVER_assume(_Bool);
 void *memcpy(void *, const void *, unsigned long); void *memmove(void *, const void *, unsigned long); void *memset(void *, int, unsigned long);
 int nondet_int(void); _Bool nondet_bool(void); int *nondet_pointer(void);
@@ -43,8 +43,8 @@ static struct node *inserted(struct node *root, struct node *n) {{
 }}
 static _Bool starts_at(const struct list *l, int key) {{ return l && l->first && l->first->key == key; }}
 static _Bool written(int *at, int i) {{ at[i] = 9; return 1; }}
-static int *rebuilt(int *from) {{ int *to = 0; for (int i = 0; i < 8; i++) ((char *)&to)[i] = ((char *)&from)[i]; return to; }}
 """
+DECLARATIONS = f"{WITHOUT_A_COPY_BY_BYTES}static int *rebuilt(int *from) {{ int *to = 0; for (int i = 0; i < 8; i++) ((char *)&to)[i] = ((char *)&from)[i]; return to; }}\n"
 
 
 def read_unit(tmp_path: Path, text: str) -> ReadUnit:

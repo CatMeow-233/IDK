@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from enum_operand_support import SOURCE
-from known_object_support import DECLARATIONS, both_runs, program, read_unit
+from known_object_support import DECLARATIONS, WITHOUT_A_COPY_BY_BYTES, both_runs, program, read_unit
 from loop_bounds_support import search_at_once, used_bounds
 from record_layout_support import HARNESS, layout_project
 
@@ -50,6 +50,7 @@ BEHIND_A_NULL_POINTER = {
     "quotient in place": f"float by = 2; struct part last = {{8, 0}}, own = {{0, &last}}; struct part *to = {MAYBE.format('own', 'struct part')};"
     " int e = scaled(to, &by); __CPROVER_assert(last.share == (e ? 8 : 4), CLAIM);",
 }
+ENTERED_WITHOUT_A_KNOWN_LINK = {"insertion"}
 WRONG = {
     "list": ("l->last = n; return 0;", "return 0;", "l.last == (to ? &two : &one)"),
     "field of a field": ("*d->ops->cell = 9;", "if (d->level) *d->ops->cell = 8;", None),
@@ -134,8 +135,13 @@ TARGETS = {
     (f"{CHECKED}..next", "unknown"): False,
 }
 BESIDE_AN_OPEN_POINTER = {
-    (CHECKED, "unknown", A_NUMBER, INSIDE_AN_OBJECT): True,
-    (CHECKED, "object_descriptor(NULL-object, 0)", A_NUMBER, INSIDE_AN_OBJECT): True,
+    (CHECKED, "unknown"): True,
+    (CHECKED, "unknown", A_NUMBER, "object_descriptor(NULL-object, 0)"): True,
+    (CHECKED, "object_descriptor(NULL-object, 0)", A_NUMBER): True,
+    (CHECKED, A_NUMBER): False,
+    (CHECKED, "unknown", A_NUMBER, INSIDE_AN_OBJECT): False,
+    (CHECKED, "object_descriptor(NULL-object, 0)", A_NUMBER, INSIDE_AN_OBJECT): False,
+    (CHECKED, "unknown", INSIDE_AN_OBJECT): False,
     (CHECKED, A_NUMBER, INSIDE_AN_OBJECT): False,
     (CHECKED, "object_descriptor(f::1::p$object, 0)", INSIDE_AN_OBJECT): False,
     ("strlen::s!0@1", "unknown", AN_OBJECT): False,
@@ -237,10 +243,14 @@ def with_a_chosen_table(call: str) -> str:
     return declared.replace(CALL_WITH_THE_TABLE.format("table"), f"    {CHOSEN_TABLE}\n{call}")
 
 
+def _declarations(name: str) -> str:
+    return WITHOUT_A_COPY_BY_BYTES if name in ENTERED_WITHOUT_A_KNOWN_LINK else DECLARATIONS
+
+
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("name", BEHIND_A_NULL_POINTER)
 def test_a_pointer_read_behind_a_null_pointer_is_proved_to_have_a_known_object(tmp_path, name):
-    plain, unknown, checked, unproved = both_runs(tmp_path, program(BEHIND_A_NULL_POINTER[name]))
+    plain, unknown, checked, unproved = both_runs(tmp_path, program(BEHIND_A_NULL_POINTER[name], _declarations(name)))
     assert plain == checked == set() and unknown and unproved == []
 
 
@@ -249,7 +259,7 @@ def test_a_pointer_read_behind_a_null_pointer_is_proved_to_have_a_known_object(t
 def test_the_run_with_the_checks_still_finds_the_wrong_neighbour(tmp_path, name):
     correct, wrong, claim = WRONG[name]
     statements = BEHIND_A_NULL_POINTER[name] + (f' __CPROVER_assert({claim}, "claim");' if claim else "")
-    text = program(statements)
+    text = program(statements, _declarations(name))
     assert text.count(correct) == 1
     _, _, checked, _ = both_runs(tmp_path, text.replace(correct, wrong))
     assert checked == {"claim"}
