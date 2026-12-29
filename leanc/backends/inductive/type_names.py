@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from leanc.backends.cbmc.symbol_table import IDENTIFIER_KEY, SymbolTable, named_sub, node_id
 from leanc.backends.inductive.annotation import EditableUnit
@@ -12,12 +12,18 @@ from leanc.backends.inductive.steps import StepRun, ToolSteps
 from leanc.foundation.reasons import Reason
 from leanc.rules.loop_names import LoopNames
 
-__all__ = ["compile_with_own_types", "types_of_two_meanings"]
+__all__ = ["CompiledUnits", "compile_with_own_types", "types_of_two_meanings"]
 
 COMMENT, INCOMPLETE, NAMED, TYPE_NAME = "#", "incomplete", "namedSub", "#typedef"
 USES_OF_TAGS = frozenset({"struct_tag", "union_tag", "c_enum_tag"})
 
 Types = Mapping[str, Any]
+
+
+class CompiledUnits(NamedTuple):
+    paths: list[Path]
+    tables: list[SymbolTable]
+    with_written_types: list[SymbolTable] | None
 
 
 def _types(table: SymbolTable) -> Types:
@@ -63,7 +69,7 @@ def types_of_two_meanings(table: SymbolTable, others: Sequence[SymbolTable]) -> 
 def compile_with_own_types(
     steps: ToolSteps, mode: BuildMode, directory: Path, units: Sequence[tuple[EditableUnit, str]], names: LoopNames, harness: SymbolTable,
     with_loops: Collection[str], compiles: list[StepRun],
-) -> tuple[list[Path], list[SymbolTable]] | BuildProblem:
+) -> CompiledUnits | BuildProblem:
     editable = [write_unit(directory, editable_stem(unit.index), names.with_own_types(unit.rel, text)) for unit, text in units]
     problem = compile_editable(steps, mode, editable, bool(with_loops), compiles)
     if problem is not None:
@@ -73,9 +79,11 @@ def compile_with_own_types(
     tables = editable_tables(steps, mode, editable, compiles)
     if isinstance(tables, BuildProblem):
         return tables
+    if names.types:
+        return CompiledUnits(editable, tables, None)
+    for (unit, _), table in zip(units, tables):
+        names.give_own_types(unit.rel, types_of_two_meanings(table, [harness, *tables]) if unit.rel in with_loops else ())
     if not names.types:
-        for (unit, _), table in zip(units, tables):
-            names.give_own_types(unit.rel, types_of_two_meanings(table, [harness, *tables]) if unit.rel in with_loops else ())
-        if names.types:
-            return compile_with_own_types(steps, mode, directory, units, names, harness, with_loops, compiles)
-    return editable, tables
+        return CompiledUnits(editable, tables, tables)
+    renamed = compile_with_own_types(steps, mode, directory, units, names, harness, with_loops, compiles)
+    return renamed if isinstance(renamed, BuildProblem) else renamed._replace(with_written_types=tables)

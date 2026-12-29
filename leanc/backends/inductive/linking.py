@@ -69,6 +69,7 @@ class ProgramLinker(ABC):
     literals: frozenset[str] | None = None
     blocks_of_bytes: bool = False
     run_by_loops: frozenset[str] = frozenset()
+    written_types: list[SymbolTable] = field(default_factory=list)
 
     @property
     def claimed(self) -> list[str]:
@@ -149,14 +150,16 @@ class ProgramLinker(ABC):
         )
         if isinstance(compiled, BuildProblem):
             return compiled
-        editable, tables = compiled
+        editable, tables = compiled.paths, compiled.tables
+        self.written_types = compiled.with_written_types or self.written_types
         redefined = redefinition_problem(tables, mode, trusted)
         if redefined is not None:
             return redefined
         before = [UnitTable(unit.stem, unit.table) for unit in trusted]
         named = [UnitTable(unit.rel, table) for unit, table in zip(self.editable, tables)]
         order = link_order(named, before)
-        misjoined = shared_name_problem([*before, *(named[position] for position in order)])
+        written = [UnitTable(unit.rel, table) for unit, table in zip(self.editable, self.written_types)]
+        misjoined = shared_name_problem([*before, *(named[position] for position in order)], [*before, *written])
         if misjoined is not None:
             return misjoined
         library = self.library(mode, trusted, tables, [trusted[-1].path, *editable], compiles)

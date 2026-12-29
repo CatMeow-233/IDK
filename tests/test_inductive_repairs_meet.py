@@ -83,3 +83,24 @@ def test_a_name_that_would_land_in_code_that_another_rule_takes_out_is_refused()
     taken_out = Insertions(statements=(Wrap(14, 29, COMMENT_START, " */ return 3;"),))
     with pytest.raises(RefusedCode, match="a name for a loop contract"):
         ReadUnit(text, inserted=taken_out).with_loop_names([Wrap(25, 25, "", "_in_a")], WholeProgram())
+
+
+NODE = "struct node { int v; struct node *next; };\nint total(struct node *first);\n"
+TOTAL = "#include \"tally.h\"\nint total(struct node *first) { return first->v + first->next->v; }\n"
+OTHER_NODE = "struct node { short w, v; };\nint third(int n) { struct node m = {1, 2}; return m.w + m.v + n; }\n"
+COUNTED = function(f"    struct node last = {{x & 7, 0}}, first = {{1, &last}};\n    int s = 0;\n{_loop('s += 1;')}    return s + total(&first);")
+
+
+def test_a_struct_of_the_header_stays_one_type_beside_a_file_with_its_own_struct_of_that_name(tmp_path):
+    files = {"src/b.c": TOTAL, "src/c.c": OTHER_NODE}
+    right, wrong = (
+        checked(tmp_path / str(at), COUNTED, [_turns(["s"], "s == i")], claim, header=NODE, more=files) for at, claim in enumerate(["1 <= c - n && c - n <= 8", "c - n <= 7"])
+    )
+    assert right.outcome is Outcome.PASS, right.summary
+    assert only_codes(wrong) == {Reason.PROPERTY_UNPROVED}, wrong.summary
+
+
+def test_a_struct_that_two_files_share_with_two_meanings_is_still_refused(tmp_path):
+    text = f"struct node {{ int v, w; }};\nint both(struct node *n);\n{COUNTED.replace('last', 'more').replace('&more', '3').replace('total(', 'both(')}".replace("struct node more = {x & 7, 0}, ", "struct node ")
+    result = checked(tmp_path, text, [_turns(["s"], "s == i")], "c - n == 3", more={"src/b.c": "struct node { int w, v; };\nint both(struct node *n) { return n->v; }\n"})
+    assert result.outcome is Outcome.ERROR and "the members of struct node are not the same" in result.summary, result.summary

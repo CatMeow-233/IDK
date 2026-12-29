@@ -171,11 +171,11 @@ def redefinition_problem(tables: Sequence[SymbolTable], mode: BuildMode, trusted
     return tool_error(f"{REDEFINITION_RULE} ({mode.value} build)", redefined)
 
 
-def shared_name_problem(units_as_linked: Sequence[UnitTable]) -> BuildProblem | None:
+def shared_name_problem(units_as_linked: Sequence[UnitTable], with_written_types: Sequence[UnitTable]) -> BuildProblem | None:
     for lead, consequence, found in (
         (DETACHED_NAME, DETACHED_CONSEQUENCE, split_names(units_as_linked)),
-        (INCOMPATIBLE_TYPES, INCOMPATIBLE_CONSEQUENCE, incompatible_declarations(units_as_linked)),
-        (CONST_LEFT_OUT, CONSTANT_CONSEQUENCE, constants_declared_as_variables(units_as_linked)),
+        (INCOMPATIBLE_TYPES, INCOMPATIBLE_CONSEQUENCE, incompatible_declarations(with_written_types)),
+        (CONST_LEFT_OUT, CONSTANT_CONSEQUENCE, constants_declared_as_variables(with_written_types)),
     ):
         if found:
             return tool_error(f"{lead}; {consequence}", found)

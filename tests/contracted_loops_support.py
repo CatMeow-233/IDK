@@ -38,7 +38,7 @@ def entry(source: str, loop: Loop, file: str = TALLY_SOURCE) -> dict[str, Any]:
 
 def checked(
     tmp_path: Path, source: str, loops: list[Loop], claim: str, *, harness: str = HARNESS, header: str = "", second: tuple[str, list[Loop]] | None = None,
-    unwind: int = 6,
+    unwind: int = 6, more: dict[str, str] | None = None,
 ) -> StageResult:
     data = tally_spec_data(("tally_below",), unwind=unwind)
     text = f'#include "tally.h"\n{source}'
@@ -49,6 +49,8 @@ def checked(
         files["src/second.c"] = other
         entries += [entry(other, loop, "src/second.c") for loop in others]
         data["sources"]["editable"].append("src/second.c")
+    files |= more or {}
+    data["sources"]["editable"] += [file for file in more or {} if file.endswith(".c")]
     ctx = tally_context(tmp_path, data=data, contracts=json.dumps({"loops": entries}), extra=files)
     inputs = prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
     assert isinstance(inputs, ProgramInputs), inputs

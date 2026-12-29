@@ -61,6 +61,6 @@ def test_units_that_do_not_fit_together_are_refused_before_linking(tmp_path, cas
 
 def test_the_linked_table_holds_one_symbol_for_each_shared_name(tmp_path, monkeypatch):
     monkeypatch.setattr(linking, "link_order", lambda units, before: list(range(len(units))))
-    monkeypatch.setattr(linking, "shared_name_problem", lambda units: None)
+    monkeypatch.setattr(linking, "shared_name_problem", lambda units, written: None)
     build = _build(tmp_path, {FIRST: PRIVATE["typedef"], SECOND: DEFINER, THIRD: SHARER})
     assert build.problem.summary.startswith(SEVERAL_SYMBOLS) and build.problem.details == ("t_level",), build.problem
