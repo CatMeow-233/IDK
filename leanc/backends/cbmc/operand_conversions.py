@@ -70,7 +70,7 @@ from leanc.rules.store_places import stored_places
 from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import truth_value_checks, truth_values_behind_pointers
 from leanc.rules.typeof_types import names_of_types
-from leanc.rules.union_arrays import UnionTexts, union_texts
+from leanc.rules.union_arrays import union_texts
 from leanc.rules.unchecked_conversions import CheckedConversions, bit_fields_of_numbers, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unnamed_bit_fields import unnamed_bit_fields
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
@@ -155,8 +155,8 @@ class ReadUnit:
     def with_order_checks(self, checks: tuple[Wrap, ...]) -> ReadUnit:
         return replace(self, inserted=replace(self.inserted, order=checks))
 
-    def with_unions_as_written(self) -> ReadUnit:
-        return replace(self, inserted=replace(self.inserted, unions=UnionTexts()))
+    def beside_a_refused_unit(self) -> ReadUnit:
+        return replace(self, inserted=self.inserted.beside_a_refused_unit())
 
     def with_looks(self, looks: tuple[Wrap, ...], program: WholeProgram) -> str:
         looked_at = replace(self.inserted, looks=looks)
@@ -340,7 +340,6 @@ class _Unit:
             *whole_pointer_checks(code, elements),
             *variable_array_checks(root, view),
             *argument_lists(code),
-            *arguments.read,
         )
 
         def beside_the_quotients(inserted: tuple[Wrap, ...]) -> tuple[Wrap, ...]:
@@ -362,7 +361,7 @@ class _Unit:
         held = (*called_pointers(code), *recursion.values)
         unions, numbers = union_texts(root, view), number_macros(code)
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((held, numbers, arguments.passed, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
+        if reserved is not None and any((held, numbers, arguments.passed, arguments.read, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         constants = constant_objects(root, view, self.source)
@@ -370,7 +369,7 @@ class _Unit:
             changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
             array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code), address_reads=tuple(address_reads(code)),
-            arguments=arguments.passed, numbers=numbers, stored_places=stored_places(code, elements),
+            arguments=arguments, numbers=numbers, stored_places=stored_places(code, elements),
         )
 
     def with_decayed_arrays(self, text: str, root: dict, tree: Unit) -> tuple[str, dict, Unit] | ToolProblem:
@@ -410,7 +409,7 @@ class _Unit:
             array_lengths=lengths,
             unions_with_pointers=unions.with_pointers, unions_that_start_open=unions.owners.start_open, function_calls=unions.owners.calls,
             owners_of_unions=unions.owners.owners, objects_that_change_unseen=objects_that_change_unseen(root, view),
-            address_reads=self.shown_reads(inserted.address_reads, view, text),
+            address_reads=self.shown_reads(inserted.address_reads, view, text), moved_elements=inserted.stored_places.moved,
         )
         try:
             inserted.refuse_crossings(view, tells)

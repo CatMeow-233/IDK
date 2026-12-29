@@ -13,7 +13,7 @@ from leanc.rules.pointer_bytes import pointee
 from leanc.rules.pointer_sources import SUMS, is_a_pointer, variable_of
 from leanc.rules.pointer_stores import is_an_assignment, pointers_with_their_holders
 
-__all__ = ["STORED_AT", "StoredPlace", "stored_places"]
+__all__ = ["STORED_AT", "StoredPlace", "StoredPlaces", "stored_places"]
 
 STORED_AT, IS_BEHIND = f"{INSERTED_PREFIX}stored_at", f"{INSERTED_PREFIX}is_behind"
 KEPT = f"({{ __auto_type {STORED_AT} = "
@@ -24,11 +24,20 @@ INTEGER_LITERAL = "IntegerLiteral"
 @dataclass(frozen=True)
 class StoredPlace:
     kinds: frozenset[str]
-    is_a_row_of_records: bool
+    record: str | None
     checked: Wrap
 
-    def may_be_behind(self, member_arrays: Collection[str]) -> bool:
-        return self.is_a_row_of_records or may_be_one_kind(self.kinds, member_arrays)
+    def may_be_behind(self, member_arrays: Collection[str], moved: Collection[str]) -> bool:
+        return self.record in moved or may_be_one_kind(self.kinds, member_arrays)
+
+
+@dataclass(frozen=True)
+class StoredPlaces:
+    places: tuple[StoredPlace, ...] = ()
+    moved: frozenset[str] = frozenset()
+
+    def beside(self, member_arrays: Collection[str], moved: Collection[str]) -> Iterator[Wrap]:
+        return (place.checked for place in self.places if place.may_be_behind(member_arrays, moved))
 
 
 def _stops_behind_the_object(place: str) -> str:
@@ -62,14 +71,13 @@ def _moved_elements(code: Iterable[dict]) -> Iterator[str]:
 
 
 def _stored_places(code: EvaluatedCode, elements: ElementKinds) -> Iterator[StoredPlace]:
-    moved = set(_moved_elements(code.executed))
     for node in filter(is_an_assignment, code.executed):
         written = ((pointer, holder) for pointer, holder in pointers_with_their_holders(children(node)[0]) if is_a_pointer(pointer))
         for pointer, holder in written:
             element = pointee(pointer)
-            is_a_record = elements.is_a_record(elements.written_out(element))
-            yield StoredPlace(elements.of(element), is_a_record and element in moved, _checked(pointer, holder))
+            record = element if elements.is_a_record(elements.written_out(element)) else None
+            yield StoredPlace(elements.of(element), record, _checked(pointer, holder))
 
 
-def stored_places(code: EvaluatedCode, elements: ElementKinds) -> tuple[StoredPlace, ...]:
-    return tuple(_stored_places(code, elements))
+def stored_places(code: EvaluatedCode, elements: ElementKinds) -> StoredPlaces:
+    return StoredPlaces(tuple(_stored_places(code, elements)), frozenset(_moved_elements(code.executed)))

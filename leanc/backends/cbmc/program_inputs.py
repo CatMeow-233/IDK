@@ -423,7 +423,7 @@ def prepare_inputs(
             [read.with_order_checks(order.checks_in(unit.source)) for unit, read in zip(units, texts)] for texts in (converted, with_every_array)
         )
     if any(isinstance(read.checked, ToolProblem) for read in converted):
-        converted = [read.with_unions_as_written() for read in converted]
+        converted = [read.beside_a_refused_unit() for read in converted]
     program = record_program(root, converted, order)
     ctx.read_units = {
         (unit.source, every_array): replace(read, tree=None, following=None)

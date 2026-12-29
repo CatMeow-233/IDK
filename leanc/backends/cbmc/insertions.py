@@ -15,10 +15,11 @@ from leanc.rules.enum_operands import EnumRewrite
 from leanc.rules.inserted_checks import COMMENT_START
 from leanc.rules.member_arrays import PointerAccess, may_be_one_kind
 from leanc.rules.pointer_stores import PointerStore
-from leanc.rules.store_places import StoredPlace
+from leanc.rules.store_places import StoredPlaces
 from leanc.rules.truth_values import TruthValueChecks
 from leanc.rules.union_arrays import UnionTexts
 from leanc.rules.union_owners import UnionOwners
+from leanc.rules.variable_arguments import ArgumentsOfAnyType
 from leanc.rules.writable_literals import LiteralWrite
 
 __all__ = ["CROSSING", "Insertions", "Layer", "PointerCheckedText", "PointerChecks", "WholeProgram"]
@@ -74,6 +75,7 @@ class WholeProgram:
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
+    moved_elements: frozenset[str] = frozenset()
 
     @property
     def bytes_in_truth_values(self) -> bool:
@@ -146,10 +148,13 @@ class Insertions:
     unions: UnionTexts = UnionTexts()
     steps: tuple[Wrap, ...] = ()
     address_reads: tuple[AddressRead, ...] = ()
-    arguments: tuple[Wrap, ...] = ()
+    arguments: ArgumentsOfAnyType = ArgumentsOfAnyType()
     numbers: tuple[Wrap, ...] = ()
     looks: tuple[Wrap, ...] = ()
-    stored_places: tuple[StoredPlace, ...] = ()
+    stored_places: StoredPlaces = StoredPlaces()
+
+    def beside_a_refused_unit(self) -> Insertions:
+        return replace(self, unions=UnionTexts(), arguments=self.arguments.unmarked)
 
     def with_pointer_checks(self, asked: PointerChecks) -> Insertions | None:
         if not asked.are_made:
@@ -159,18 +164,19 @@ class Insertions:
 
     @property
     def for_clang(self) -> EnumRewrite:
-        around = _in_parentheses((*self.arguments, *self.held, *self.optional, *self.mandatory, *self.named_arrays, *self.pointed_elements))
+        operations = (*self.arguments.passed, *self.held, *self.optional, *self.mandatory, *self.arguments.read)
+        around = _in_parentheses((*operations, *self.named_arrays, *self.pointed_elements))
         inside = _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
     def layers(self, program: WholeProgram, *, with_optional_checks: bool = True) -> tuple[Layer, ...]:
         return (
             Layer("the union around a member, or the braces around a value", tuple(self.unions.beside(program.union_owners))),
-            Layer("the kind of an argument behind the list of parameters", self.arguments),
+            Layer("the kind of an argument behind the list of parameters", self.arguments.passed),
             Layer("a number that a run of the compiled program is compared with", self.looks),
             Layer("the variable of a pointer that is called or of a value that a recursive call passes", self.held),
             Layer("a check that the spec asks for", self.optional if with_optional_checks else ()),
-            Layer("a checked or corrected operation", self.mandatory),
+            Layer("a checked or corrected operation", (*self.mandatory, *self.arguments.read)),
             Layer("a written conversion", self.rewrite.operands),
             Layer("the check of a truth value", self._truth_values(program)),
             Layer("the check of an enum value", self.enum_reads if with_optional_checks else ()),
@@ -179,7 +185,7 @@ class Insertions:
             Layer("the list of the const objects", self.constants.pointers),
             Layer("the check of a write to a literal", tuple(self._written_literals(program))),
             Layer("an exact store", self.hidden_places),
-            Layer("the end of the object behind a store", tuple(self._ends_of_objects(program)) if with_optional_checks else ()),
+            Layer("the end of the object behind a store", tuple(self.stored_places.beside(program.member_arrays, program.moved_elements)) if with_optional_checks else ()),
             Layer("the check of an array", (*self.named_arrays, *self.pointed_elements)),
             Layer("the name of a member array", tuple(self._exact_accesses(program))),
             Layer("a step written as an assignment", self.steps),
@@ -212,9 +218,6 @@ class Insertions:
         for access in self.accesses:
             if may_be_one_kind(access.kinds, program.member_arrays) and (access.exact.begin, access.exact.end) not in addressed:
                 yield access.exact
-
-    def _ends_of_objects(self, program: WholeProgram) -> Iterator[Wrap]:
-        return (place.checked for place in self.stored_places if place.may_be_behind(program.member_arrays))
 
     def _written_literals(self, program: WholeProgram) -> Iterator[Wrap]:
         for write in self.literal_writes if program.literals else ():

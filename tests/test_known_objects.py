@@ -26,6 +26,7 @@ from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
 from leanc.rules.loop_contracts import LoopContract
 from leanc.rules.pointer_stores import LostStore
 from leanc.rules.pointer_uses import COMPARED, KNOWN_OBJECT_CHECK, MOVED_POINTER, NO_KNOWN_PLACE, known_place, not_null
+from leanc.rules.store_places import StoredPlaces
 
 MAYBE = "nondet_bool() ? &{0} : ({1} *)0"
 BEHIND_A_NULL_POINTER = {
@@ -153,10 +154,10 @@ PROVED_BY_THE_CHECK_ALONE = {
     (CHECKED, "object_descriptor(f::1::p$object, 0)"): False,
     (STORED, "object_descriptor(f::1::p$object, unknown)"): False,
     (CHECKED.replace("f::", "strstr::"), "unknown"): False,
-    ("strtol::nptr!0@1", "unknown", AN_OBJECT): False,
     (CHECKED.replace("f::", "f$link1::"), "unknown"): True,
     (CHECKED.replace("f::", "g$link1::"), "unknown"): False,
     ("leanc_text_ends$link1::1::final!0@1", "unknown", AN_OBJECT): False,
+    ("strtol::nptr!0@1", "unknown", AN_OBJECT): False,
     ("f::1::p!0@1", "unknown"): False,
     (f"{CHECKED}..next", "unknown"): False,
 }
@@ -281,7 +282,7 @@ def test_an_unknown_target_counts_as_checked_only_behind_an_inserted_check(messa
 @pytest.mark.usefixtures("needs_clang")
 def test_every_access_through_a_pointer_variable_gets_a_check(tmp_path):
     read = read_unit(tmp_path, program("lanes none = {0}; return places(0, 0, 0, 0, 0, 0, 0, 0, none, 0, 0);", DECLARATIONS + PLACES))
-    read = replace(read, inserted=replace(read.inserted, stored_places=()))
+    read = replace(read, inserted=replace(read.inserted, stored_places=StoredPlaces()))
     _, start, text = read.with_pointer_checks(PointerChecks.EVERY_ACCESS).text.partition("static int places")
     checked = CHECK_RE.findall(text)
     assert checked == ["n", "moved", "table", "rows", "n", "nodes", "text++", "four", "hooks", "text", "n ? n : &own", "n", "digits"]

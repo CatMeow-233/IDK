@@ -63,6 +63,11 @@ def extra_arguments(call: dict, typedefs: dict[str, set[str]]) -> list[dict]:
 class ArgumentsOfAnyType:
     passed: tuple[Wrap, ...] = ()
     read: tuple[Wrap, ...] = ()
+    promoted: tuple[Wrap, ...] = ()
+
+    @property
+    def unmarked(self) -> ArgumentsOfAnyType:
+        return ArgumentsOfAnyType(self.promoted)
 
 
 @dataclass
@@ -125,5 +130,11 @@ class _Unit:
 def arguments_of_any_type(code: EvaluatedCode) -> ArgumentsOfAnyType:
     unit, typedefs = _Unit(code), typedefs_of(code.root)
     calls = [node for node in code.executed if node["kind"] == CALL and called_function(node) not in FORMAT_ARGUMENT]
-    passed = [mark for call in calls for argument in extra_arguments(call, typedefs) for mark in unit.passed(argument)]
-    return ArgumentsOfAnyType(tuple(passed), tuple(unit.read(node) for node in code.executed if node["kind"] == VARIABLE_ARGUMENT))
+    given = [argument for call in calls for argument in extra_arguments(call, typedefs)]
+    passed = tuple(mark for argument in given for mark in unit.passed(argument))
+    promoted = (argument for argument in given if spelled_type(argument["type"]) in FLOATING_NUMBERS)
+    return ArgumentsOfAnyType(
+        passed,
+        tuple(unit.read(node) for node in code.executed if node["kind"] == VARIABLE_ARGUMENT),
+        tuple(Wrap(source_offset(argument), end_offset(argument), f"(({DOUBLE})(", "))") for argument in promoted),
+    )
