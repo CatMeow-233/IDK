@@ -104,3 +104,16 @@ def test_a_struct_that_two_files_share_with_two_meanings_is_still_refused(tmp_pa
     text = f"struct node {{ int v, w; }};\nint both(struct node *n);\n{COUNTED.replace('last', 'more').replace('&more', '3').replace('total(', 'both(')}".replace("struct node more = {x & 7, 0}, ", "struct node ")
     result = checked(tmp_path, text, [_turns(["s"], "s == i")], "c - n == 3", more={"src/b.c": "struct node { int w, v; };\nint both(struct node *n) { return n->v; }\n"})
     assert result.outcome is Outcome.ERROR and "the members of struct node are not the same" in result.summary, result.summary
+
+
+PICKS = "struct two { int a, b; };\nstatic int pick(int n, ...) { return n & 1; }\n"
+
+
+@pytest.mark.parametrize("argument, outcome", [
+    ("0", Outcome.PASS), ("(void *)0", Outcome.PASS), ("a", Outcome.PASS), ("x > 3", Outcome.PASS),
+    ("1.0f", Outcome.INCONCLUSIVE), ("t", Outcome.INCONCLUSIVE), ("(float)x, 0", Outcome.INCONCLUSIVE),
+])
+def test_an_argument_that_no_list_of_objects_can_replace_is_named(tmp_path, argument, outcome):
+    text = PICKS + function(f"    struct two t = {{1, 2}};\n    int s = 0, p = pick(x, {argument});\n{_loop('s += t.a;')}    return s + p;")
+    result = checked(tmp_path, text, [_turns(["s"], "s == i")], "n <= c && c <= n + 1")
+    assert result.outcome is outcome and (outcome is Outcome.PASS or result.summary.startswith(MORE_ARGUMENTS)), result.summary

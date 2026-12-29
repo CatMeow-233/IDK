@@ -24,6 +24,7 @@ FUNCTIONS_KEY = "functions"
 MAX_LISTING_BYTES = 256 * MIB
 GOTO, ASSIGN, CALL, EXPRESSION = "GOTO", "ASSIGN", "FUNCTION_CALL", "EXPRESSION"
 KINDS_THAT_CHANGE_NOTHING = frozenset({"ASSERT", "ASSUME", "DEAD", "END_FUNCTION", EXPRESSION, GOTO, "LOCATION", "SET_RETURN_VALUE", "SKIP"})
+CONVERTED_TO_A_POINTER = frozenset({"pointer", "signedbv", "unsignedbv", "c_bool"})
 FLAG_OF_LEANC, TAKES_AN_ADDRESS = "leanc_", "address_of("
 LOST_JUMP = (
     "goto-instrument 5.95.1 redirects the jump that stands directly in front of a loop, or of the condition of a do loop, into the loop, so a "
@@ -103,6 +104,10 @@ def _needs_the_list(instruction: Instruction) -> bool:
     return instruction.kind not in KINDS_THAT_CHANGE_NOTHING
 
 
+def _stops_cbmc(in_the_place_of_the_list: Any) -> bool:
+    return node_id(named_sub(in_the_place_of_the_list, "type")) not in CONVERTED_TO_A_POINTER
+
+
 def unlisted_arguments(functions: dict[str, list[Instruction]], table: SymbolTable) -> Iterator[str]:
     for name, instructions in functions.items():
         for instruction in instructions:
@@ -111,7 +116,8 @@ def unlisted_arguments(functions: dict[str, list[Instruction]], table: SymbolTab
             if symbol is None or not symbol.has_value or not symbol.real_file:
                 continue
             declared = len(operands(named_sub(symbol.type_node, "parameters")))
-            if len(operands(instruction.operands[2])) > declared and any(map(_needs_the_list, functions.get(callee, ()))):
+            more = operands(instruction.operands[2])[declared:]
+            if more and (_stops_cbmc(more[0]) or any(map(_needs_the_list, functions.get(callee, ())))):
                 yield f"{instruction.place}: {name}() calls {callee}(), which declares {declared}"
 
 
