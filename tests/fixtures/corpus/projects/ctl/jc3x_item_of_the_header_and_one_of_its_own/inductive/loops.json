@@ -1,0 +1,19 @@
+{
+ "loops": [
+  {
+   "file": "src/m.c",
+   "line": 7,
+   "invariant": [
+    "0 <= i",
+    "i <= n",
+    "0 <= sum",
+    "sum <= i"
+   ],
+   "assigns": [
+    "i",
+    "sum"
+   ],
+   "decreases": "n - i"
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "loops": [
+  {
+   "file": "src/m.c",
+   "line": 11,
+   "invariant": [
+    "0 <= i",
+    "i <= n",
+    "0 <= count",
+    "count <= i",
+    "0 <= marks[0]",
+    "marks[0] <= 6",
+    "0 <= marks[1]",
+    "marks[1] <= 6",
+    "0 <= marks[2]",
+    "marks[2] <= 6",
+    "0 <= marks[3]",
+    "marks[3] <= 6"
+   ],
+   "assigns": [
+    "i",
+    "marks",
+    "count"
+   ],
+   "decreases": "n - i"
+  }
+ ]
+}
