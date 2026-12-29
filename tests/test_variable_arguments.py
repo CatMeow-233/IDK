@@ -153,6 +153,10 @@ USED_AGAIN = {
         f"{FIRST.replace('int k', 'va_list *k').replace('* 10 + k', '').replace('@BEFORE@', '__builtin_va_copy(k[0], k[1]); ')}"
         f"{BEGIN}va_list b[2]; __builtin_va_copy(b[0], ap); __builtin_va_copy(b[1], ap); (void)__builtin_va_arg(b[1], int); int r = F_c(b[0], b); {END}return r; {CALLED}"
     ),
+    "replaced_with_its_struct": (
+        f"struct F_r {{ va_list ap; }}; {FIRST.replace('int k', 'struct F_r *k').replace('* 10 + k', '').replace('@BEFORE@', '*k = k[1]; ')}"
+        f"{BEGIN}struct F_r z[2]; __builtin_va_copy(z[0].ap, ap); __builtin_va_copy(z[1].ap, ap); (void)__builtin_va_arg(z[1].ap, int); int r = F_c(z[0].ap, z); {END}return r; {CALLED}"
+    ),
     "replaced_while_it_is_held": (
         f"static int F_w(va_list a, va_list *p, va_list *q) {{ __builtin_va_copy(*p, *q); return __builtin_va_arg(a, int); }}\n"
         f"{BEGIN}va_list b; __builtin_va_copy(b, ap); (void)__builtin_va_arg(b, int); int r = F_w(ap, &ap, &b); __builtin_va_end(b); {END}return r; {CALLED}"

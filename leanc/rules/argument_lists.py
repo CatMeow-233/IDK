@@ -7,13 +7,13 @@ from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, CALL, LOAD, PARAMETER_DECL, REFERENCE, UNARY_OPERATOR, VARIABLE_ARGUMENT, called_function, inner, is_automatic, nodes,
+    ADDRESS_OF, ARRAY_DECAY, CALL, LOAD, PARAMETER_DECL, REFERENCE, UNARY_OPERATOR, VARIABLE_ARGUMENT, called_function, inner, is_automatic, is_scalar, nodes,
 )
 from leanc.rules.clang_tree import MisreadCode, Wrap, end_offset, shown_code, source_offset, spelled_type, without_casts
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.float_quotients import may_be_read_again
 from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, instead_of
-from leanc.rules.memory_places import FUNCTIONS_OF_THEIR_ARGUMENTS
+from leanc.rules.memory_places import ASSIGNMENT, FUNCTIONS_OF_THEIR_ARGUMENTS
 from leanc.rules.object_lifetimes import LABEL
 
 __all__ = ["LIST_NAMED_WITH_EFFECTS", "LIST_USED_AGAIN", "STARTS_ELSEWHERE", "USED_AS_A_POINTER", "argument_lists"]
@@ -82,7 +82,7 @@ def _leaves_other_lists_alone(statement: dict, own: set[str]) -> bool:
     calls = {id(call): called_function(call) for call in code if call["kind"] == CALL}
     copies = (call for call in code if calls.get(id(call)) == COPY)
     return (
-        all(node["kind"] not in (VARIABLE_ARGUMENT, LABEL) for node in code)
+        all(node["kind"] not in (VARIABLE_ARGUMENT, LABEL) and (node.get("opcode") != ASSIGNMENT or is_scalar(node)) for node in code)
         and FUNCTIONS_OF_THEIR_ARGUMENTS | {COPY} >= {*calls.values()}
         and all(_named_object(inner(call)[1]) in own for call in copies)
     )
