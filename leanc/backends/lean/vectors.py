@@ -240,6 +240,9 @@ class VectorCheck:
         self.program = program
         argvs = {"argv": program.argv, "driver_argv": program.driver.argv}
         self.details["build"] = {**argvs, "sanitizers": list(self.plan.effective)}
+        unchecked = program.assertion_problem(self.diagnostics)
+        if unchecked is not None:
+            return self._done("timeout" if unchecked[0] is Outcome.TIMEOUT else "error", unchecked[1])
         build = program.build()
         build_log = self.raw_root / "vectors-build.stderr.txt"
         build_log.write_text(redact(program.stderr), encoding="utf-8")

@@ -288,6 +288,13 @@ def test_a_vector_driver_that_could_not_be_compared_in_time_is_a_timeout(clamp_p
     assert res.outcome is Outcome.TIMEOUT and "no time left" in res.summary, res.summary
 
 
+@pytest.mark.parametrize("problem, outcome", [(Outcome.INCONCLUSIVE, Outcome.ERROR), (Outcome.TIMEOUT, Outcome.TIMEOUT)])
+def test_a_vector_driver_whose_assertions_are_not_shown_to_be_checked_does_not_run(clamp_project, monkeypatch, problem, outcome):
+    monkeypatch.setattr(DriverProgram, "assertion_problem", lambda self, diagnostics: (problem, "assert() checks nothing"))
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
+    assert res.outcome is outcome and "assert() checks nothing" in res.summary and "run" not in res.details["vectors"], res.summary
+
+
 def test_a_vector_driver_that_reads_editable_code_never_passes(clamp_project, needs_bwrap):
     _let_the_vector_driver_read_the_source(clamp_project)
     res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))

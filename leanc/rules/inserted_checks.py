@@ -17,6 +17,7 @@ __all__ = [
     "INSERTED_PREFIX",
     "KNOWN_OBJECT",
     "LEFT_VALUE",
+    "MISSING_RETURN",
     "NOT_A_NUMBER",
     "NOT_NULL",
     "NO_LENGTH_OF_AN_ARRAY",
@@ -29,6 +30,7 @@ __all__ = [
     "OPEN_ORDER",
     "OTHER_ARGUMENT",
     "REPLACED_MEMBER",
+    "REPORTED_FAILURE",
     "RIGHT_VALUE",
     "TEXT_BEYOND_THE_ARRAY",
     "TEXT_WITHOUT_AN_END",
@@ -77,6 +79,8 @@ OTHER_ARGUMENT = (
 )
 OPEN_ORDER = "one part of an expression changes what another part reads or changes, in an open order; compute one part in a statement of its own first"
 REPLACED_MEMBER = "a struct literal reads what an earlier member of it has replaced; store the literal in a second variable first"
+REPORTED_FAILURE = "the harness reports a failure here: abort(), or a status other than 0 from exit() or main()"
+MISSING_RETURN = "a function that returns a value ends here without returning one"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
     OUTSIDE_THE_ARRAY: "array_bounds",
@@ -99,6 +103,8 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OTHER_ARGUMENT: "variable-argument",
     OPEN_ORDER: "evaluation-order",
     REPLACED_MEMBER: "evaluation-order",
+    REPORTED_FAILURE: "reported-failure",
+    MISSING_RETURN: "missing-return",
 }
 
 

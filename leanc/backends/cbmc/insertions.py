@@ -156,6 +156,7 @@ class Insertions:
     looks: tuple[Wrap, ...] = ()
     stored_places: StoredPlaces = StoredPlaces()
     loop_names: tuple[Wrap, ...] = ()
+    ends: tuple[Wrap, ...] = ()
 
     def beside_a_refused_unit(self) -> Insertions:
         return replace(self, unions=UnionTexts(), arguments=self.arguments.unmarked)
@@ -168,13 +169,14 @@ class Insertions:
 
     @property
     def for_clang(self) -> EnumRewrite:
-        operations = (*self.arguments.passed, *self.held, *self.optional, *self.mandatory, *self.arguments.read)
+        operations = (*self.ends, *self.arguments.passed, *self.held, *self.optional, *self.mandatory, *self.arguments.read)
         around = _in_parentheses((*operations, *self.named_arrays, *self.pointed_elements))
         inside = _in_parentheses((*chain(*self.truth_values), *self.enum_reads))
         return replace(self.rewrite, operands=(*around, *self.rewrite.operands, *inside))
 
     def layers(self, program: WholeProgram, *, with_optional_checks: bool = True) -> tuple[Layer, ...]:
         return (
+            Layer("the check of a run that ends with a failure", self.ends),
             Layer("the union around a member, or the braces around a value", tuple(self.unions.beside(program.union_owners))),
             Layer("the kind of an argument behind the list of parameters", self.arguments.passed),
             Layer("a number that a run of the compiled program is compared with", self.looks),

@@ -320,7 +320,7 @@ COMPARED_WITH_THE_LIBRARY = """int main(void)
     char left[2] = {nondet_char(), 0}, right[2] = {nondet_char(), 0};
     int order = strcmp(left, right);
     LEANC_REACH("called");
-    assert((order == 0) == (left[0] == right[0]));
+    assert((order == 0) == (left[0] == right[0]) && twice(2) == 4);
     return 0;
 }
 """
@@ -421,6 +421,7 @@ def test_a_value_that_is_not_taken_over_is_counted(tmp_path, needs_toolchain):
     assert result.outcome is Outcome.PASS and NOT_TAKEN_OVER in replayed(result)["not_completed"]
 
 
+READS_ITS_ARGUMENTS = SIMPLE.replace("main(void)", "main(int argc, char **argv)").replace("value < 9", "value < 9 && argc > 0")
 OWN_HOOK = "void __sanitizer_cov_trace_const_cmp4(unsigned one, unsigned other)\n{\n    (void)(one + other);\n}\n"
 COUNTED_RELEASES = "static int released;\nvoid free(void *block)\n{\n    (void)block;\n    released++;\n}\n"
 
@@ -430,16 +431,30 @@ COUNTED_RELEASES = "static int released;\nvoid free(void *block)\n{\n    (void)b
     [
         (SIMPLE, ("compile", "cbmc"), NO_SANITIZER_GATE),
         (SIMPLE.replace("assert(", "assert(__CPROVER_r_ok(&value, 4) && "), ("compile", "sanitizer", "cbmc"), "'__CPROVER_r_ok'"),
-        (SIMPLE.replace("main(void)", "main(int argc, char **argv)"), ("compile", "sanitizer", "cbmc"), "main() takes parameters"),
+        (READS_ITS_ARGUMENTS, ("compile", "sanitizer", "cbmc"), "main() reads its parameters"),
         (COUNTED_RELEASES + SIMPLE.replace("assert(", "free(NULL);\n    assert(released == 1 && "), GATES, "defines free()"),
         (OWN_HOOK + SIMPLE, GATES, "`__sanitizer_cov_trace_const_cmp4'"),
     ],
-    ids=["no sanitizer gate", "verifier function", "main with parameters", "a function that runs before main", "a hook of the replay"],
+    ids=["no sanitizer gate", "verifier function", "main that reads its parameters", "a function that runs before main", "a hook of the replay"],
 )
 def test_the_reason_for_no_replay_is_stated(harness, gates, reason, tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, harness, gates=gates))
     assert result.outcome is Outcome.PASS, result.summary
     assert reason in replayed(result)["not_run"] and reason in statement(result) and NOTHING_REPLAYED in statement(result)
+
+
+@pytest.mark.parametrize(
+    "start",
+    ["main(int argc, char **argv)\n{", "main(int argc, char *argv[])\n{\n    (void)argc;\n    (void)argv;", "main(int argc, char **argv, char **envp)\n{\n    ((void)(envp));"],
+    ids=["unused", "given to void", "with the environment"],
+)
+def test_a_harness_that_does_not_read_its_arguments_is_replayed_with_one(start, tmp_path, needs_toolchain):
+    harness = SIMPLE.replace("main(void)\n{", start)
+    right = run_cbmc(replay_project(tmp_path / "right", harness))
+    assert right.outcome is Outcome.PASS and replayed(right)["not_completed"].keys() <= {STOPPED_BECAUSE[62]}, right.summary
+    assert right.details["native_paths"]["compared"] > 0 and right.details["native_paths"]["missing"] == 0
+    wrong = run_cbmc(replay_project(tmp_path / "wrong", OWN_END + harness, BIASED_SOURCE, BIASED_HEADER))
+    assert wrong.outcome is Outcome.INCONCLUSIVE and "nondet_int()=7" in wrong.summary, wrong.summary
 
 
 def test_no_editable_code_runs_without_a_sandbox(tmp_path, monkeypatch, needs_toolchain):

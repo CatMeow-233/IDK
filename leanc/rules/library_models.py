@@ -8,6 +8,8 @@ from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 __all__ = [
     "BYTE_ARRAY_BUILT_INS",
     "CHARACTER_TABLE",
+    "ENDS_WITH_A_FAILURE",
+    "ENDS_WITH_A_STATUS",
     "COPIED_BESIDE_AN_UNSEEN_TEXT",
     "EXACT_QUOTIENTS",
     "ERRNO_FUNCTION",
@@ -61,6 +63,8 @@ LOOPS_OVER_A_TEXT = ("puts.0", "fputs.0", f"{NUMBER_READER}.0", "leanc_text_leng
 SAME_MODEL = {"putc": "fputc", "putchar_unlocked": "putchar"}
 MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
 MEMORY_READERS: frozenset[str] = frozenset({"memcpy", "memmove", MOVING_ALLOCATOR})
+ENDS_WITH_A_FAILURE: frozenset[str] = frozenset({"abort"})
+ENDS_WITH_A_STATUS: frozenset[str] = frozenset({"exit", "_Exit"})
 OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 READERS_OF_THEIR_ARGUMENTS: frozenset[str] = frozenset(
     {
@@ -95,7 +99,7 @@ MEASURED_MODELS: frozenset[str] = frozenset(
         *FLOATING_FUNCTIONS, "__builtin_fabs", "__builtin_fabsf", "__builtin_fabsl",
         "__builtin_inff", "__builtin_infl", "__builtin_huge_val", "__builtin_huge_valf",
         "__builtin_huge_vall", "__builtin_nan", "__builtin_nanf",
-        "rand", "random", "time", "abort", "exit", "_Exit", ERRNO_FUNCTION,
+        "rand", "random", "time", *ENDS_WITH_A_FAILURE, *ENDS_WITH_A_STATUS, ERRNO_FUNCTION,
         "__atomic_clear", "__atomic_thread_fence", "__atomic_signal_fence", "__sync_synchronize",
         "__builtin_ia32_lfence", "__builtin_ia32_mfence", "__builtin_ia32_sfence", "__builtin_ia32_paddsw",
         "__builtin_ia32_psubsw", "__builtin_ia32_psubsw128", "__builtin_ia32_psubusw128", "__builtin_ia32_vec_ext_v2di",

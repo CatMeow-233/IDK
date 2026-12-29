@@ -11,7 +11,8 @@ from enum_operand_support import SOURCE
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.library_models import hidden_place_model, known_object_model
 from leanc.rules.inserted_checks import (
-    BEHIND_THE_OBJECT, NO_TRUTH_VALUE, OTHER_ARGUMENT, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, WRITES_TO_A_LITERAL,
+    BEHIND_THE_OBJECT, MISSING_RETURN, NO_TRUTH_VALUE, OTHER_ARGUMENT, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, OUTSIDE_THE_NAMED_ARRAY, REPORTED_FAILURE,
+    WRITES_TO_A_LITERAL,
 )
 from leanc.rules.pointer_stores import LostStore
 
@@ -23,7 +24,7 @@ EVERY_TEXT = pytest.mark.parametrize("kind", [PointerChecks.NONE.name, PointerCh
 FUNCTION_RE = re.compile(r"\b(f_\w+)\(")
 TYPES = """typedef unsigned long size_t;
 char *strcpy(char *, const char *); char *strcat(char *, const char *); size_t strlen(const char *);
-void *malloc(size_t); void *calloc(size_t, size_t); void free(void *);
+void *malloc(size_t); void *calloc(size_t, size_t); void free(void *); void exit(int) __attribute__((noreturn));
 typedef int (*step)(int);
 union cell { unsigned char bytes[4]; unsigned word; };
 struct bits { unsigned low : 4, high : 4; signed char small; };
@@ -325,8 +326,28 @@ SHAPES = {
         "int F(int n) { struct F_i last = {{\"ab\", \"\"}, messages[n]}, first = {{\"a\", \"bc\"}, {1, {{2, 3}}}, &last}, *at = n ? &first : &last; "
         "strcpy(at->names.first, n > 2 ? \"\" : at->names.last); first.what.as.bits.small++; return F_all(&first, n & 1 ? last.names.first : 0) + (int)strlen(at->names.first); }"
     ),
+    "a_status_of_a_held_call": (
+        "int F(int n) { if (n > 9) exit(steps[n & 3](n) * cells[n & 3].bytes[1] + (int)(shares[n & 3] / 0.3f)); if (n > 8) exit(n); return n + 1; }"
+    ),
+    "a_loop_that_always_returns": (
+        "int F(int n) { for (int i = 0;; i++) { struct message m = {i, {{n, 7}}}, *at = &m; if (at->as.parts[0] <= i) return at->kind * 10 + "
+        "m.as.parts[1]; } }"
+    ),
+    "a_moved_end_that_returns": (
+        "static int F_m(int n) { if (n < 1) goto end; struct message m = {n, {{n, 7}}}; return F_m(n - 1) + m.as.parts[1]; end:; if (n < 1) return 3; }\n"
+        "int F(int n) { return F_m(n); }"
+    ),
 }
 WRONG = {
+    "a_status_from_a_union": (
+        "int F(int n) { union cell c = cells[n]; if (n == 3) exit(c.bytes[0]); return 0; }",
+        REPORTED_FAILURE,
+    ),
+    "a_moved_end_without_a_return": (
+        "static int F_m(int n) { if (n < 1) goto end; struct message m = {n, {{n, 7}}}; return (F_m(n - 1) & 1) + m.as.parts[1]; end:; if (n < 0) return 3; }\n"
+        "int F(int n) { return F_m(n) > 5; }",
+        MISSING_RETURN,
+    ),
     "a_table_too_short": (
         "struct F_p { struct bits two[2]; }; static void F_v(struct bits *t, int m, ...) { __builtin_va_list ap; __builtin_va_start(ap, m); "
         "while (m-- > 0) t[m].low = 1 + (__builtin_va_arg(ap, double) > (__builtin_inff ())); __builtin_va_end(ap); }\n"

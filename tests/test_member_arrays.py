@@ -174,11 +174,12 @@ def test_the_harness_sees_a_write_behind_its_member_array(tmp_path, monkeypatch)
     harness = HARNESS.replace("int main(void)", "struct w_guarded { unsigned char name[4]; unsigned char kind; };\nint main(void)")
     harness = harness.replace("    unsigned total = w_tally(table, count);", "    struct w_guarded made = {{0, 0, 0, 0}, 7};\n    unsigned total = w_mark(made.name, count);")
     harness = harness.replace("assert(total <= 4u * 255u);", "assert(total == 0 && made.kind == 7);")
-    header = PLAIN_HEADER.replace("#endif\n", "unsigned w_mark(unsigned char *name, size_t at);\n#endif\n")
-    source = tally_source("unsigned w_mark(unsigned char *name, size_t at)\n{\n    name[at] = 9;\n    return 0;\n}")
+    signature = "unsigned w_mark(unsigned char *name, size_t at)"
+    header = PLAIN_HEADER.replace("#endif\n", f"{signature};\n#endif\n")
+    source = tally_source(f"{signature}\n{{\n    name[at] = 9;\n    return 0;\n}}")
 
     def outcome(place: str):
-        return run_cbmc(layout_project(tmp_path / place, source=source, header=header, harness=harness))
+        return run_cbmc(layout_project(tmp_path / place, source=source, header=header, harness=harness, signature=signature))
 
     found = outcome("found")
     assert found.outcome is Outcome.FAIL and "made.kind == 7" in found.summary, found.summary

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from leanc.backends.clang import DIAGNOSTIC_FLAGS
-from leanc.backends.sanitizer.build import BASE_FLAGS, instrumented_compile_flags
+from leanc.backends.sanitizer.build import BASE_FLAGS, assertions_kept, instrumented_compile_flags
 from leanc.backends.sanitizer.plan import SanitizerPlan
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.runner import Limits
@@ -40,7 +40,7 @@ def _project_compile_argv(ctx: BackendContext, plan: SanitizerPlan, source: str,
     return [
         compiler(ctx),
         *instrumented_compile_flags(ctx, plan),
-        *(INSTRUMENT_FLAGS if instrumented else ()),
+        *(INSTRUMENT_FLAGS if instrumented else assertions_kept(ctx)),
         POSITION_INDEPENDENT_COMPILE,
         "-c",
         source,

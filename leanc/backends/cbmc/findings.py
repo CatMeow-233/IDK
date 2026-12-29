@@ -47,6 +47,7 @@ from leanc.foundation.status import Outcome
 from leanc.rules.argument_lists import LIST_USED_AGAIN
 from leanc.rules.assembly import LEFT_OUT_BY_CBMC
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
+from leanc.rules.inserted_checks import MISSING_RETURN
 from leanc.rules.library_models import COPIED_BESIDE_AN_UNSEEN_TEXT, LOST_STORE
 from leanc.rules.object_lifetimes import goto_behind
 from leanc.rules.preprocessor import Origin
@@ -81,6 +82,11 @@ HOW_TO_STAY_WITHIN_THE_LIMIT = {
     "person->first)`, without a cast, a stored pointer or a function pointer, or copy the text into a buffer of its own first",
     LIST_USED_AGAIN: "hand over a copy made with va_copy(), or start the list again with va_end() and va_start()",
     LEFT_OUT_BY_CBMC: "write the function in C, or call a compiler builtin (`__builtin_bswap32`, `__builtin_add_overflow`) instead",
+}
+WAYS_OUT = {
+    **HOW_TO_STAY_WITHIN_THE_LIMIT,
+    MISSING_RETURN: "C gives the call no value there, and the compiled program returns whatever a register holds; return a value on every path, "
+    "or let the harness assume that this path is not taken",
 }
 FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"
 COUNTEREXAMPLES_NATIVELY = "counterexamples_natively"
@@ -134,16 +140,17 @@ def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
         if result.get("description") == LOST_STORE:
             gate.refuse_pointers([lost_store(result)])
             continue
-        if property_class(result.get("property"), result.get("description")) != LIMIT_CLASS:
+        if result.get("description") not in WAYS_OUT:
             real.append(result)
             continue
         location = location_of_a_failure(result)
         place = f"{location.short()}: " if location else ""
-        reason = f"{place}{result['description']}; {HOW_TO_STAY_WITHIN_THE_LIMIT[result['description']]}"
+        reason = f"{place}{result['description']}; {WAYS_OUT[result['description']]}"
+        rule_id = property_class(result.get("property"), result["description"])
         gate.gap_reasons.append(reason)
-        gate.details["cbmc_limits"].append(reason)
+        gate.details["cbmc_limits"] += [reason] if rule_id == LIMIT_CLASS else []
         gate.record_unit_problem(location.file if location else None, reason)
-        gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id=LIMIT_CLASS, severity="warning", message=reason, location=location))
+        gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id=rule_id, severity="warning", message=reason, location=location))
     return real
 
 

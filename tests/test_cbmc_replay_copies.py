@@ -38,6 +38,7 @@ NEVER_ENDS = "while (BIAS != 0) { }"
 ENDS_LIKE_A_FINISHED_RUN = f"if (BIAS != 0) exit({FINISHED});"
 ENDS_LIKE_A_CONTRADICTION = f"if (BIAS != 0) exit({CONTRADICTION});"
 ABORTS = "if (BIAS != 0) abort();"
+LEAVES_THE_INPUT_OUT = "if (BIAS != 0) exit(0);"
 FILLS_THE_MEMORY = "if (BIAS != 0) { for (;;) { char *room = malloc(1 << 24); if (room != NULL) memset(room, 1, 1 << 24); } }"
 
 
@@ -117,10 +118,19 @@ def test_two_equal_runs_give_the_same_result(tmp_path, needs_toolchain):
     assert endings_printed(contexts[0]) == endings_printed(contexts[1])
 
 
-@pytest.mark.parametrize("act", [ENDS_LIKE_A_FINISHED_RUN, ENDS_LIKE_A_CONTRADICTION, ABORTS])
-def test_a_copy_that_ends_before_the_end_of_main_has_no_result_and_the_others_do(act, tmp_path, monkeypatch, needs_toolchain):
+@pytest.mark.parametrize(
+    "act, how", [(ENDS_LIKE_A_FINISHED_RUN, f"exit status {FINISHED}"), (ENDS_LIKE_A_CONTRADICTION, f"exit status {CONTRADICTION}"), (ABORTS, "signal 6")]
+)
+def test_a_copy_that_ends_the_compiled_program_with_a_failure_is_a_contradiction(act, how, tmp_path, monkeypatch, needs_toolchain):
     monkeypatch.setattr(native_replay, "constants_spelled_in", lambda texts: [SPECIAL])
     result = run_cbmc(with_wide_inputs(tmp_path, act))
+    assert result.outcome is Outcome.INCONCLUSIVE and f"nondet_int()={SPECIAL}" in result.summary, result.summary
+    assert result.summary.endswith(f"the compiled program ends before the end of the harness with {how}")
+
+
+def test_a_copy_that_ends_before_the_end_of_main_has_no_result_and_the_others_do(tmp_path, monkeypatch, needs_toolchain):
+    monkeypatch.setattr(native_replay, "constants_spelled_in", lambda texts: [SPECIAL])
+    result = run_cbmc(with_wide_inputs(tmp_path, LEAVES_THE_INPUT_OUT))
     stopped = copies(result)["not_completed"]
     assert stopped[NO_RESULT] > MAX_RUNS_CUT_SHORT and NOT_STARTED not in stopped
     assert sum(stopped.values()) < copies(result)["inputs"] and f"{stopped[NO_RESULT]}: {NO_RESULT}" in statement(result)

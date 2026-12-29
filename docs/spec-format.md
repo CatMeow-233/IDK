@@ -293,6 +293,7 @@ CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py
 | 不屬於任何類別，每個規格都檢查 | `va_arg` 讀取的型別不是呼叫者傳入的型別（`char`、`short`、`_Bool` 以 `int` 傳入，`float` 以 `double` 傳入），或讀到最後一個引數之後；CBMC 只檢查該型別不大於引數 | 參數清單之後的引數，其 struct 同時含有浮點數與其他成員或沒有名稱；當作普通指標使用的 `va_list`；同名而參數清單不同的兩個函式型別（都是 `UNKNOWN`，不執行 CBMC） |
 | 不屬於任何類別，每個規格都檢查 | 交給可能讀取它的函式之後再次使用的 `va_list`，或函式持有期間以另一個名稱改變的 `va_list`：不成立時是 `UNKNOWN`（`cbmc-limit`），不是反例；請交出 `va_copy()` 的副本 | |
 | 不屬於任何類別，每個規格都檢查 | 標頭檔或 harness 中的組合語言敘述不會被執行到（CBMC 略去它的作用）；不成立時是 `UNKNOWN`（`cbmc-limit`），不是反例。文字為空的屏障、`pause`、`nop` 與記憶體柵欄不加檢查 | |
+| 不屬於任何類別，每個規格都檢查 | 有傳回值的函式不會執行到右大括號而沒有 `return`（`main()` 除外），也不會執行到沒有值的 `return;`；不成立時是 `UNKNOWN`（`missing-return`），不是反例 | |
 | `unsigned-overflow` | 無號數的 `-x`（CBMC 的檢查方向相反：`x` 不為 0 時通過）；`-1u` 也是迴繞 | `offsetof(struct s, m[i - 1])` 這類非常數索引；位元欄位的宣告型別比計算型別寬時的 `+=`、`-=`、`*=` |
 | `conversion` | 放不進位元欄位的值、由位元欄位讀入較小型別的值、轉換為列舉型別的值；沒有同時要求 `unsigned-overflow` 時 `unsigned char` 與 `unsigned short` 的 `++`、`--` | 位元欄位的 `++`、`--` 與結果可能放不下的複合指定（請寫 `s.n = s.n + 1`）；`__builtin_choose_expr` 或 `_Generic` 中的位元欄位 |
 | `nan` | 0 乘以無限大（0 在左邊） | 浮點數的 `x *= y`（`y` 是有限的常數或整數時除外） |
@@ -331,6 +332,13 @@ int main(void) {
 * 每個分支至少一個 `LEANC_REACH`，呼叫之後至少一個。任何探針不可達 → `UNKNOWN`（vacuous）。
 * 沒有任何執行到達的斷言不檢查任何事，而關卡仍會通過；通過時報告列出 harness 檔中從未到達的行（見 status-semantics.md）。必須到達的分支請在斷言之前放一個探針：
   `if (rc != OK) { LEANC_REACH("error"); assert(out == NULL); }`；蘊含式 `assert(!p || q)` 也請這樣改寫，否則 `p` 從不成立時不會被發現。
+* 至少要有一次執行進入 `target.function`（直接呼叫，或經由另一個可編輯函式），否則 `cbmc` 關卡為 `UNKNOWN`：對它什麼都沒有驗證。
+* 以 `assert` 回報錯誤結果。`abort()`、`exit()` 或 `_Exit()` 的非 0 狀態，以及 `main()` 傳回的非 0 值也算不成立的主張（反例），在受保護標頭檔的 helper 或巨集中也一樣。
+  `exit(0)` 與 `return 0` 只是排除這個輸入（`malloc_may_fail: true` 時也用於配置失敗之後）。列印不是主張：只會列印的 harness 只檢查它所執行的程式碼的記憶體與算術，
+  錯誤的結果不會被回報，報告的假設中會寫明（連這類檢查都沒有時是 `UNKNOWN`）。
+* 專案檔案的 `#define NDEBUG` 不可關掉 harness 或測試驅動程式的 `assert` 或其他檢查，也不可關掉它們會執行到的受保護標頭檔函式中的檢查，否則是 `UNKNOWN`；
+  請移除它，或在它之後、`#include <assert.h>` 之前寫 `#undef NDEBUG`。
+* `main(int argc, char **argv)` 可以使用；它讀取這兩個參數時不做原生重放（`(void)argc;` 不算讀取）。
 * 要證明某個界限真的被探索到，在該界限上放一個探針：`if (len == MAX_LEN) LEANC_REACH("len_max");`。harness 的假設比 `MAX_LEN` 更嚴時，
   這個探針不可達，結果是 `UNKNOWN`。`verification.input_bounds` 做不到這一點：它只是文字。
 * 每個 `nondet_*` 都要有宣告：`leanc.h` 宣告了 `nondet_int`、`nondet_uint`、`nondet_long`、`nondet_ulong`、`nondet_llong`、`nondet_size_t`、`nondet_char`、`nondet_uchar`、`nondet_short`、`nondet_bool`、`nondet_int32_t`、`nondet_uint32_t`、`nondet_int64_t`、`nondet_uint64_t`，其他的在 harness 中以明確的回傳型別宣告（如 `unsigned long long nondet_ulonglong(void);`）。CBMC 把未宣告的函式當成回傳 `int`，輸入只涵蓋 `int` 的值；CBMC 的 `function 'f' is not declared` 警告會使 `cbmc` 關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。沒有型別說明符的宣告（如 `extern nondet_wide();`，或沒有型別的 K&R 參數）會被 CBMC 默默當成 `int`；`cbmc` 關卡以 gcc `-Wimplicit-int -Wmissing-parameter-type` 檢查每個前處理後的單元，任何帶這兩個標記的診斷都列為 `implicit-int`，關卡不會 PASS（無違規時為 `INCONCLUSIVE`（`UNKNOWN`）；違規仍是反例）。gcc 遇到語法錯誤會略過其後的內容，因此 gcc 回報的任何帶原始碼位置的 `error:`（例如 CBMC 專用語法 `__CPROVER_bool`、契約、迴圈不變式，或 `-std=gnu89` 下的 C99 `for` 宣告）也會使關卡不會 PASS（無違規時為 `INCONCLUSIVE`；違規仍是反例），列於 `details.implicit_int_check.gcc_errors`。這三處的「違規仍是反例」仍受無函式本體規則限制：函式沒有函式本體、且不是 `nondet_*`、`__CPROVER*`、`__builtin_prefetch`、`__builtin_expect` 時，路徑中對名為 `return_value_<f>` 的變數（CBMC 存放呼叫回傳值的暫存變數，程式中同名的變數也算）有賦值的違規，以及 CBMC 自己針對它回報的 `<caller>.no-body.<f>` 屬性違規，都是 `unmodelled-callee` 診斷，不是反例，不論失敗的檢查是否依賴該值（未宣告或沒有型別說明符的函式若沒有函式本體也一樣；CBMC 何時寫入該暫存變數，見 README.zh-Hant.md「關卡規則」表的「無函式本體的函式（CBMC）」列）。明確寫成 `int nondet_x(void);` 仍只涵蓋 `int` 的值（harness 即規格，屬設計行為）。
@@ -386,7 +394,7 @@ int main(void)
   `vacuous_harness`（`UNKNOWN`）。
 * 其他 `ERROR`：claimed 函式以直接呼叫以外的方式使用（取址、函式指標、同名遮蔽）或從未被呼叫；函式本體中參考 `main`；
   進入 claimed 函式之前執行了任何可編輯函式（假設中的可編輯 predicate、setup 呼叫、claimed 呼叫的引數；每個可編輯函式都會被插入
-  入口檢查）；`main()` 中除了唯一一個位於最後的頂層 `return` 以外的 `return`，或 `main()` 中的 `goto`；`main()` 中從最後一個
+  入口檢查）；`main()` 中除了唯一一個位於最後的頂層 `return`（它的非 0 值是未證明的性質）以外的 `return`，或 `main()` 中的 `goto`；`main()` 中從最後一個
   `LEANC_ASSUME`（沒有就從開頭）到第一次直接 claimed 呼叫結束之間的 `=`、複合指定、`++`、`--`（一般宣告 `T x = ...;` 的 `=` 除外）；
   harness 翻譯單元（包括它引入的標頭）在函式本體中，或在檔案範圍當作值（例如函式指標初始值）使用 `exit`、`abort`、`_Exit`、
   `quick_exit`、`longjmp`、`raise` 等完整性關卡的終止 / 非區域跳躍名稱，以及 `err`、`errx`、`verr`、`verrx`（CBMC 會默默剪掉這些

@@ -64,6 +64,8 @@ FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
 )
 ALLOCATORS = frozenset({"malloc", "calloc"})
 CHECKS_OF_THE_HARNESS = frozenset({"__CPROVER_assume", "__CPROVER_assert"})
+PRINTERS = frozenset({"printf", "puts", "putchar", "putchar_unlocked", "fprintf", "fputs", "fputc", "putc"})
+RELEASES = "free"
 
 
 class PlaceKind(Enum):
@@ -180,8 +182,11 @@ class Program:
         in_units = [node for unit in whole for node in unit.nodes()]
         uses_of_errno = [node for node in in_units if _names_a_function(node) and node["referencedDecl"][NAME_KEY] == ERRNO_FUNCTION]
         self.errno = ERRNO if whole and not _has_a_pointer_to_errno(uses_of_errno, in_units) else ALL_MEMORY
-        self.allocators = ALLOCATORS.difference(*(unit.functions for unit in units)) if whole else frozenset()
-        self.constant_tables = {CHARACTER_TABLE}.difference(*(unit.functions for unit in units))
+        own = frozenset().union(*(unit.functions for unit in units))
+        self.allocators = ALLOCATORS - own if whole else frozenset()
+        self.printers = PRINTERS - own if whole else frozenset()
+        self.releases = {RELEASES: 0} if whole and RELEASES not in own else {}
+        self.constant_tables = {CHARACTER_TABLE} - own
         self.changed_errno = frozenset({self.errno}) if uses_of_errno else frozenset()
         allocation = Effects(writes=self.changed_errno)
         without_effects = FUNCTIONS_OF_THEIR_ARGUMENTS | (CHECKS_OF_THE_HARNESS if whole else frozenset())

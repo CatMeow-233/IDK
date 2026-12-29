@@ -38,6 +38,7 @@ from leanc.rules.decayed_arrays import decayed_arrays
 from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.ended_objects import objects_that_change_unseen
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
+from leanc.rules.failing_ends import failing_ends
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.float_updates import float_updates
@@ -51,6 +52,7 @@ from leanc.rules.member_arrays import ElementKinds, pointer_accesses
 from leanc.rules.missing_checks import (
     dropped_operands, narrowing_checks, product_checks, unsigned_negations, zero_divisor_checks,
 )
+from leanc.rules.missing_returns import missing_returns
 from leanc.rules.named_arrays import library_access_checks
 from leanc.rules.narrow_steps import narrow_steps
 from leanc.rules.number_macros import number_macros
@@ -304,6 +306,7 @@ class _Unit:
         refuse_inexact_overflow_checks(root, view, elements.integers)
         refuse_address_values(root, view)
         refuse_direct_allocations(root)
+        ends = failing_ends(root)
         refuse_unprototyped_calls(root, view)
         refuse_function_pointers_of_another_type(root, view)
         refuse_outliving_temporaries(root, view)
@@ -359,12 +362,12 @@ class _Unit:
         declared = (*texts.declarations, *accesses_by_the_library.variables)
         statements = (
             *loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *declared, *assembly_checks(root, view),
-            *parameter_copies(root, view), *recursion.statements,
+            *parameter_copies(root, view), *recursion.statements, *missing_returns(root, view, elements),
         )
         held = (*called_pointers(code), *recursion.values)
         unions, numbers = union_texts(root, view), number_macros(code)
         reserved = INSERTED_NAME_RE.search(view)
-        if reserved is not None and any((held, numbers, arguments.passed, arguments.read, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
+        if reserved is not None and any((ends, held, numbers, arguments.passed, arguments.read, mandatory, optional, *truth_values, enum_reads, statements, unions.unions, writes, stores)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))
         changed = replace(rewrite, operands=casts)
         constants = constant_objects(root, view, self.source)
@@ -372,7 +375,7 @@ class _Unit:
             changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
             array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code), address_reads=tuple(address_reads(code)),
-            arguments=arguments, numbers=numbers, stored_places=stored_places(code, elements),
+            arguments=arguments, numbers=numbers, stored_places=stored_places(code, elements), ends=ends,
         )
 
     def with_decayed_arrays(self, text: str, root: dict, tree: Unit) -> tuple[str, dict, Unit] | ToolProblem:

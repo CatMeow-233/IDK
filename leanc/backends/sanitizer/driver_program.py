@@ -6,6 +6,7 @@ from pathlib import Path
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.sanitizer.build import BUILD_TOOL, bindings_are_checked, build_command, link_map_path
+from leanc.backends.sanitizer.driver_assertions import DRIVER_ASSERTIONS_RULE_ID, assertion_problem
 from leanc.backends.sanitizer.driver_object import DriverObject, driver_object
 from leanc.backends.sanitizer.link_evidence import driver_bindings, linker_script, parse_link_map
 from leanc.backends.sanitizer.plan import SanitizerPlan
@@ -68,12 +69,14 @@ class DriverProgram:
         tool: str = BUILD_TOOL,
         env_extra: dict[str, str] | None = None,
         approved_only: Path | None = None,
+        cwd: Path | None = None,
+        max_output_bytes: int = Limits.max_output_bytes,
     ) -> ProcResult:
-        limits = Limits(timeout_s=max(0.0, self.budget_s - self.spent_s))
+        limits = Limits(timeout_s=max(0.0, self.budget_s - self.spent_s), max_output_bytes=max_output_bytes)
         if approved_only is not None:
             proc = self.ctx.run_approved(argv, limits=limits, env_extra=env_extra, written=approved_only)
         else:
-            proc = self.ctx.run(argv, limits=limits, env_extra=env_extra, cwd=Path(os.path.realpath(self.ctx.snapshot_dir)))
+            proc = self.ctx.run(argv, limits=limits, env_extra=env_extra, cwd=Path(os.path.realpath(cwd or self.ctx.snapshot_dir)))
         self.spent_s += proc.duration_s
         self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, self.ctx.log_name(self.stage, label)))
         return proc
@@ -90,10 +93,16 @@ class DriverProgram:
             self.binding_problem = self._checked_bindings()
         return proc
 
+    def assertion_problem(self, diagnostics: list[Diagnostic]) -> tuple[Outcome, str] | None:
+        problem = assertion_problem(self.ctx, self.driver.compiler, self.rel, self.driver.directory, self.run)
+        return self._reported(problem, DRIVER_ASSERTIONS_RULE_ID, diagnostics)
+
     def trust_problem(self, diagnostics: list[Diagnostic]) -> tuple[Outcome, str] | None:
         problem = self.binding_problem or self.driver.dependence(self.run)
-        if problem is not None and problem[0] is Outcome.ERROR:
-            rule_id = EDITABLE_DEPENDENCE_RULE_ID if self.binding_problem is None else DRIVER_BINDINGS_RULE_ID
+        return self._reported(problem, EDITABLE_DEPENDENCE_RULE_ID if self.binding_problem is None else DRIVER_BINDINGS_RULE_ID, diagnostics)
+
+    def _reported(self, problem: tuple[Outcome, str] | None, rule_id: str, diagnostics: list[Diagnostic]) -> tuple[Outcome, str] | None:
+        if problem is not None and problem[0] is not Outcome.TIMEOUT:
             location = Location(file=self.rel)
             diagnostics.append(Diagnostic(tool=BUILD_TOOL, rule_id=rule_id, severity="error", message=problem[1], location=location))
             self.details.setdefault(APPROVED_FILE_PROBLEMS, []).append(problem[1])

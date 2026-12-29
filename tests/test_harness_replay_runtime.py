@@ -265,12 +265,31 @@ def test_every_input_runs_in_its_own_process(tmp_path, needs_clang):
     int value;
     leanc_replay_input(1, &value, sizeof value);
     assert(++runs == 1);
-    if (value % 3 == 0) abort();
-    if (value % 3 == 1) exit(value & 255);"""
+    if (value % 3 == 0) _Exit(0);
+    if (value % 3 == 1) exit(0);"""
     code, endings, report = run_program(tmp_path, body, record(1, struct.pack("<i", 5), b"s..."))
     counted = Counter(endings.codes)
     assert (code, report) == (FINISHED, "") and counted.keys() == {FINISHED, NO_RESULT_CODE}
     assert counted[NO_RESULT_CODE] > MAX_RUNS_CUT_SHORT and NOT_STARTED_CODE not in counted
+
+
+@pytest.mark.parametrize(
+    ("ends", "how"),
+    [
+        ("abort();", "signal 6"), ("raise(SIGABRT);", "signal 6"), ("raise(SIGTRAP);", "signal 5"), ("exit(1);", "exit status 1"),
+        ("_Exit(200);", "exit status 200"), ("exit(60);", "exit status 60"), ("exit(256 + 61);", "exit status 61"), ("exit(67);", "exit status 67"),
+        ('__asm__ volatile("syscall" : : "a"(60), "D"(9) : "rcx", "r11", "memory");', "exit status 9"),
+    ],
+)
+def test_a_run_that_ends_itself_with_a_failure_is_a_contradiction(ends, how, tmp_path, needs_clang):
+    ended = run_program(tmp_path, f"    {ends}", b"", before_main="#include <signal.h>\n")
+    assert ended == (CONTRADICTION, RunEndings((CONTRADICTION,)), f"LEANC-REPLAY-ENDED {how}\n")
+
+
+@pytest.mark.parametrize("ends", ["exit(0);", "_Exit(256);", "raise(SIGKILL);", "raise(SIGTERM);"])
+def test_a_run_that_ends_itself_otherwise_has_no_result(ends, tmp_path, needs_clang):
+    code, endings, report = run_program(tmp_path, f"    {ends}", b"", before_main="#include <signal.h>\n")
+    assert (code, endings.codes, report) == (FINISHED, (NO_RESULT_CODE,), "")
 
 
 def test_the_runtime_calls_nothing_that_the_program_can_define(tmp_path, needs_clang):

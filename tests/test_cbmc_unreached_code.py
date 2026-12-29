@@ -9,11 +9,13 @@ import pytest
 from cbmc_replay_support import FRONTEND_PASSTHROUGH, VACUITY_RUN_TEST, fixture_messages, write_executable
 from cbmc_support import _fake_tools, make_cbmc_project, rewrite_protected
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assumptions import MAX_LISTED_PLACES, UNREACHED_CODE_LABEL, UNREACHED_HARNESS_CODE, scope_assumptions
 from leanc.backends.cbmc.coverage import SATISFIED_GOAL, unreached_code
 from leanc.backends.cbmc.gate_state import CbmcGate
+from leanc.backends.cbmc.target_entry import TARGET_NEVER_ENTERED_RULE_ID
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 
@@ -107,6 +109,10 @@ def _statement(result: StageResult) -> str:
     return statement
 
 
+def _scope(result: StageResult) -> str:
+    return next(text for text in result.details["assumptions"] if text.startswith("inputs as constrained by the approved harness"))
+
+
 def _context(tmp_path: Path, **verification):
     return make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get", **verification)
 
@@ -123,6 +129,37 @@ def test_a_pass_names_the_editable_code_the_harness_never_reaches(tmp_path, need
         in _statement(result)
     )
     assert (result.details["coverage"] is not None) == coverage
+    assert result.details["target_entered"] is True and " calling arr_get(); " in _scope(result)
+
+
+WITH_A_SECOND_FUNCTION = HARNESS_WITH_LIVE_CHECKS.replace("static int is_status", "int never_called(int x);\nstatic int is_status", 1)
+NEVER_CALLED = WITH_A_SECOND_FUNCTION.replace("arr_get(arr, 2, idx, &out)", "ARR_OK")
+CALLED_FOR_NO_INPUT = WITH_A_SECOND_FUNCTION.replace("arr_get(arr, 2, idx, &out)", "arr[0] == 5 ? arr_get(arr, 2, idx, &out) : ARR_OK")
+ONLY_ITS_ADDRESS = NEVER_CALLED.replace("ARR_OK;", "ARR_OK, (*use)(const int *, size_t, size_t, int *) = arr_get;\n    (void)use;", 1)
+
+
+@pytest.mark.parametrize(
+    "harness, runs_the_replay", [(NEVER_CALLED, False), (CALLED_FOR_NO_INPUT, True), (ONLY_ITS_ADDRESS, True)], ids=["not called", "for no input", "its address"]
+)
+def test_a_harness_that_never_enters_the_target_verifies_nothing(tmp_path, needs_cbmc, harness, runs_the_replay):
+    ctx = _context(tmp_path)
+    (ctx.snapshot_dir / SOURCE).write_text(SOURCE_WITH_DEAD_CODE)
+    rewrite_protected(ctx, HARNESS, harness.replace("return is_status(1000)", "return never_called(5) != 2"))
+    result = run_cbmc(ctx)
+    [found] = [item for item in result.diagnostics if item.rule_id == TARGET_NEVER_ENTERED_RULE_ID]
+    assert result.outcome is Outcome.INCONCLUSIVE and found.message in result.summary, result.summary
+    assert "enters arr_get()" in found.message and "the harness reaches never_called()" in found.message
+    assert "; no execution enters arr_get(); " in _scope(result) and found.message in result.details[APPROVED_FILE_PROBLEMS]
+    assert ("coverage" in result.details["argv"]) == runs_the_replay
+
+
+def test_a_target_that_another_editable_function_calls_is_entered(tmp_path, needs_cbmc):
+    ctx = _context(tmp_path)
+    source = (ctx.snapshot_dir / SOURCE).read_text() + "int never_called(int x)\n{\n    int out = 0;\n    int rc = arr_get(&x, 1, 0, &out);\n    return rc + (out != x);\n}\n"
+    (ctx.snapshot_dir / SOURCE).write_text(source)
+    rewrite_protected(ctx, HARNESS, NEVER_CALLED.replace("return is_status(1000)", "return never_called(5) != 0"))
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.PASS and result.details["target_entered"] is True, result.summary
 
 
 def test_a_pass_names_the_harness_lines_whose_assertions_nothing_evaluates(tmp_path, needs_cbmc):
@@ -191,27 +228,31 @@ def test_a_coverage_run_without_an_answer_is_not_determined_and_keeps_the_pass(t
     assert result.outcome is Outcome.PASS, result.summary
     assert reason in result.details["unreached_code"]["not_determined"]
     assert f"{UNREACHED_CODE_LABEL} harness/h.c: not determined (" in _statement(result)
+    assert result.details["target_entered"] is None and "; whether an execution enters arr_get() was not determined; " in _scope(result)
+
+
+ENTERED_TARGET = [_goal("arr_get", 3, SATISFIED_GOAL), _goal("helper", 6, UNSATISFIED_GOAL)]
 
 
 def test_a_run_that_stops_while_it_prints_the_paths_has_given_the_list(tmp_path, silent_gcc, monkeypatch):
     monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", 1.0)
     monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
-    goals_only = json.dumps([{"goals": [_goal("arr_get", 6, UNSATISFIED_GOAL)]}])[:-1]
+    goals_only = json.dumps([{"goals": ENTERED_TARGET}])[:-1]
     result = _with_coverage_action(tmp_path, f"echo '{goals_only}'; {SLOW_RUN}")
     assert result.outcome is Outcome.PASS, result.summary
-    assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": ["arr_get"], "lines": []}}}
+    assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": ["helper"], "lines": []}}}
     assert "paths" in result.details["argv"] and "coverage" not in result.details["argv"]
 
 
 @pytest.mark.parametrize("coverage", [False, True])
 def test_an_error_after_the_goals_costs_the_paths_and_not_the_list(tmp_path, silent_gcc, monkeypatch, coverage):
     monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
-    listed = {"goals": [_goal("arr_get", 6, UNSATISFIED_GOAL)]}
+    listed = {"goals": ENTERED_TARGET}
     failed = [listed, {"tests": []}, {"messageText": "vector::reserve", "messageType": "ERROR"}]
     with_paths = f'case "$*" in *--show-test-suite*) {_echo(failed)}; exit 6;; esac; {_echo([listed])}'
     result = _with_coverage_action(tmp_path, with_paths, coverage=coverage)
     assert result.outcome is Outcome.PASS, result.summary
-    assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": ["arr_get"], "lines": []}}}
+    assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": ["helper"], "lines": []}}}
     assert {"paths", "coverage"} <= set(result.details["argv"]) and (result.details["coverage"] is not None) == coverage
 
 

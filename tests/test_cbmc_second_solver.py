@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
-from cbmc_support import _executable, make_cbmc_project
+from cbmc_support import _executable, make_cbmc_project, rewrite_protected
 from inductive_build_support import tally_context, tally_spec_data
 from inductive_replay_support import cbmc_checked
 from native_replay_support import SIMPLE, replay_project
@@ -33,7 +33,8 @@ CADICAL_VERSION = "2.1.2"
 CADICAL = f"CaDiCaL {CADICAL_VERSION}"
 RIGHT_CODE = "arr_get_ok"
 WRONG_CODE = "arr_get_off_by_one"
-EMPTY_HARNESS = "arr_get_contradictory_harness"
+EMPTY_HARNESS, HARNESS_FILE = "arr_get_contradictory_harness", "harness/h.c"
+ENTERS_THE_TARGET = "int cell = 1, copy = 0; (void)arr_get(&cell, 1, 0, &copy);"
 BELOW_LOOP = {
     "file": "src/tally.c",
     "line": 6,
@@ -143,6 +144,8 @@ def test_a_solver_that_answers_wrongly_never_gives_a_success(tmp_path, needs_too
 @pytest.mark.parametrize("answer", [answer for answer, script in WRONG_ANSWERS.items() if "'s SATISFIABLE'" in script])
 def test_of_the_wrong_answers_only_a_solution_without_values_makes_an_empty_harness_pass(tmp_path, needs_toolchain, impatient, answer):
     ctx = project(tmp_path, RIGHT_CODE, harness=EMPTY_HARNESS)
+    harness = (ctx.snapshot_dir / HARNESS_FILE).read_text(encoding="utf-8")
+    rewrite_protected(ctx, HARNESS_FILE, harness.replace("    LEANC_ASSUME(len > 4);", f"    {ENTERS_THE_TARGET}\n    LEANC_ASSUME(len > 4);"))
     result = run_cbmc(stuck(ctx, written_solver(tmp_path, WRONG_ANSWERS[answer]), spared="*--bounds-check*", works=FOR_A_WHILE))
     assert solver_runs(result) or any(TOOK_TURNS in note for note in result.details["notes"])
     assert result.outcome is (Outcome.PASS if answer in SOLUTIONS_THAT_CBMC_DOES_NOT_CHECK else Outcome.INCONCLUSIVE), result.summary

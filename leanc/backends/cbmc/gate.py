@@ -9,7 +9,7 @@ from leanc.backends.cbmc.bounded_runs import shown_bounds
 from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platform_architecture
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.cost import stopped_in_the_solver
-from leanc.backends.cbmc.coverage import coverage_by_file, unreached_code
+from leanc.backends.cbmc.coverage import coverage_by_file, entered_functions, unreached_code
 from leanc.backends.cbmc.exact_stores import run_with_exact_stores, use_blocks_that_hold_every_store
 from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
@@ -34,6 +34,7 @@ from leanc.backends.cbmc.flag_effects import unapplied_flags, unapplied_flags_pr
 from leanc.backends.cbmc.front_end_words import FrontEndWords, check_front_end_words
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
+from leanc.backends.cbmc.harness_assertions import switched_off_in_the_harness
 from leanc.backends.cbmc.harness_definitions import (
     constant_object_problem,
     incompatible_declaration_problem,
@@ -58,7 +59,9 @@ from leanc.backends.cbmc.program_inputs import (
     prepare_inputs,
 )
 from leanc.backends.cbmc.properties import (
+    CLAIMS_DETAIL,
     PropertyTally,
+    count_claims,
     count_listed_harness_assertions,
     tally_properties,
 )
@@ -66,6 +69,7 @@ from leanc.backends.cbmc.record_layouts import RecordLayouts, check_record_layou
 from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.static_state import editable_static_objects
 from leanc.backends.cbmc.symbol_names import misread_names
+from leanc.backends.cbmc.target_entry import read_the_calls, record_the_target
 from leanc.backends.cbmc.vacuity_stage import check_vacuity, start_vacuity, vacuity_run_wanted
 from leanc.backends.cbmc.verdict_runs import run_for_the_verdict
 from leanc.foundation.models import Diagnostic, Location, StageResult
@@ -99,6 +103,9 @@ SHARED_MEANING = HeldProblemKind(
 CONSTANT_OBJECTS = HeldProblemKind(
     detail_key="constant_object_problem",
     consequence="CBMC performs a store that the build does not survive, so this gate cannot pass",
+)
+SWITCHED_OFF = HeldProblemKind(
+    detail_key="switched_off_assertion", consequence="an assertion of the approved files is no part of the program that CBMC checks, so this gate cannot pass"
 )
 APPROVED_MEANING = HeldProblemKind(
     detail_key="approved_harness_problem",
@@ -134,7 +141,7 @@ def _reject_neutralised_harness_assertions(gate: CbmcGate, results: list[dict], 
         Outcome.ERROR,
         "harness assertions missing from CBMC's property list (assert machinery overridden?): "
         f"{harness} main() contains {in_source} assertion(s), CBMC checked {listed}; "
-        "no verdict is possible",
+        "no verdict is possible" + _also([problem.summary for problem in gate.held_problems]),
     )
 
 
@@ -213,6 +220,7 @@ def _record_unreached_code(gate: CbmcGate, verify_run: CbmcRun) -> None:
         return
     harness = gate.ctx.spec.verification.harness
     gate.details["unreached_code"] = {"files": unreached_code(goals, [*editable, harness])}
+    record_the_target(gate, entered_functions(goals, editable))
     if gate.ctx.spec.verification.coverage:
         _record_coverage(gate, coverage)
 
@@ -251,6 +259,7 @@ class _ChecksBesideTheVerifyRun:
     shadowed: ToolProblem | None
     dependent: ToolProblem | None = None
     implicit: ImplicitIntCheck | ToolProblem | None = None
+    switched_off: ToolProblem | None = None
 
 
 def _checks_beside_the_verify_run(
@@ -267,7 +276,8 @@ def _checks_beside_the_verify_run(
     if checks.shadowed is not None:
         return checks
     dependent = approved_harness_problem(ctx, limits, inputs, invocations)
-    return replace(checks, dependent=dependent, implicit=check_implicit_int(ctx, limits, inputs, invocations))
+    switched_off = switched_off_in_the_harness(ctx, limits, STAGE, ctx.spec.verification.harness, invocations)
+    return replace(checks, dependent=dependent, implicit=check_implicit_int(ctx, limits, inputs, invocations), switched_off=switched_off)
 
 
 def _join_the_files(gate: CbmcGate, units: list[UnitTable]) -> ToolProblem | None:
@@ -321,6 +331,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if inputs.trees is not None and inputs.order is not None:
         gate.report_order(inputs.order)
         gate.refuse_names(misread_names(inputs.trees))
+        read_the_calls(gate)
     tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
     if not isinstance(tables, ToolProblem):
         harness_table, editable_tables = tables
@@ -365,6 +376,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.hold_problem(CONSTANT_OBJECTS, written_constants)
     if beside.dependent is not None:
         gate.hold_problem(APPROVED_MEANING, beside.dependent)
+    if beside.switched_off is not None:
+        gate.hold_problem(SWITCHED_OFF, beside.switched_off)
     implicit = beside.implicit
     if isinstance(implicit, ToolProblem):
         return gate.stopped(implicit)
@@ -387,6 +400,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if rejected is not None:
         return rejected
     tally = tally_properties(results)
+    gate.details[CLAIMS_DETAIL] = count_claims(results, ctx.spec.sources.editable)
     _record_tally(gate, tally, verify_run)
     if ctx.spec.target.function in gate.bodiless_functions:
         return _target_without_body(gate, tally)
@@ -414,7 +428,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     inconclusive = model_gap_reasons(gate, split) + ([unwind_text] if unwind_text else []) + vacuity_reasons
     if vacuity_problem is not None:
         return gate.fail_with(vacuity_problem, vacuity_problem.summary + _also(inconclusive))
-    if tally.checked == 0 and not inconclusive:
+    if tally.checked_in_the_program == 0 and not inconclusive:
         inconclusive.append(NOTHING_CHECKED)
     if inconclusive:
         inconclusive += unapplied_flags_reasons(gate.details)
@@ -434,6 +448,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     judged, gate.inputs = gate.inputs, as_written
     gate.use_bounds(shown_bounds(first_run))
     _record_unreached_code(gate, first_run)
+    if gate.gap_reasons:
+        return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(gate.gap_reasons))
     disagreement = replay_natively(gate)
     if not isinstance(disagreement, Diagnostic):
         disagreement = missing_native_run(gate, judged, disagreement)

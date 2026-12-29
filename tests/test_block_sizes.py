@@ -12,6 +12,7 @@ from native_replay_support import SIMPLE, replay_project
 import leanc.backends.cbmc.library_models as model_choice
 from leanc.backends.cbmc import gate_state, run_cbmc
 from leanc.backends.cbmc.execution import CbmcRun, execute_cbmc
+from leanc.backends.cbmc.gate import NOTHING_CHECKED
 from leanc.backends.cbmc.library_models import (
     BLOCK_SIZE_CHECK, BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, LibraryModels, beside_the_block_sizes, called_library_functions, inductive_library, library_models,
 )
@@ -201,10 +202,21 @@ def test_a_timed_out_run_is_not_repeated_with_blocks_of_bytes(tmp_path, needs_cb
     assert BLOCKS_OF_BYTES_NOTE not in result.details["notes"]
 
 
-def test_the_size_checks_are_no_property_of_the_program(tmp_path, needs_cbmc, needs_dwarfdump):
-    harness = 'int main(void)\n{\n    void *block = malloc(3);\n    LEANC_REACH("made");\n    return block == NULL;\n}\n'
+def _with_nothing_to_check(tmp_path: Path, statements: str) -> StageResult:
+    harness = f'#include <stdio.h>\nint main(void)\n{{\n    int result = twice(nondet_int());\n    {statements}\n    LEANC_REACH("called");\n    return 0;\n}}\n'
     result = run_cbmc(replay_project(tmp_path, harness, '#include "p.h"\nint twice(int value) { return value; }\n'))
-    assert result.outcome is Outcome.INCONCLUSIVE and result.details["properties_total"] == 0, result.summary
+    assert result.outcome is Outcome.INCONCLUSIVE and result.summary.endswith(NOTHING_CHECKED), result.summary
+    return result
+
+
+def test_the_size_checks_are_no_property_of_the_program(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _with_nothing_to_check(tmp_path, "(void)result; (void)malloc(3);")
+    assert result.details["properties_total"] == 0
+
+
+def test_the_checks_of_a_library_model_are_no_property_of_the_program(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _with_nothing_to_check(tmp_path, 'printf("twice() = %d\\n", result); puts("done");')
+    assert result.details["properties_total"] > 0
 
 
 KEPT, ADDED = "the bytes that stay", "the bytes that realloc adds"

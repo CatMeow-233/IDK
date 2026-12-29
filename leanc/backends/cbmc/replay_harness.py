@@ -9,8 +9,9 @@ from leanc.backends.cbmc.replay_inputs import InputSites, Place
 from leanc.backends.cbmc.vacuity_divergence import REACH_VERIFY_EXPANSION, ReachSite
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
 from leanc.rules.address_values import POINTER_TO_INTEGER
-from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, REFERENCE, called_function, inner, nodes, without_parentheses
-from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, wrapped
+from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, PARAMETER_DECL, REFERENCE, called_function, inner, nodes, without_parentheses
+from leanc.rules.clang_tree import RefusedCode, Wrap, parsed_tree, without_casts, wrapped
+from leanc.rules.failing_ends import failing_ends
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.harness_looks import (
     LOOK_DECLARATIONS, PROBE_REACHED, Look, NamedTypes, input_noted, looks_in_the_harness, number_type, types_named_in,
@@ -38,6 +39,8 @@ CALLED_BEFORE_MAIN = frozenset(
 )
 DEFINED_FOR_ITSELF = "the harness defines {}(), which AddressSanitizer calls before main() or the replay calls around the harness"
 NO_PARAMETERS = ("(void)", "()")
+TO_VOID = "ToVoid"
+READS_ITS_ARGUMENTS = "the harness main() reads its parameters, whose values CBMC chooses"
 VOID_RESULT = "void ("
 DECLARATIONS = "DeclStmt"
 ASSIGNS = "="
@@ -53,6 +56,7 @@ class ReplayHarness:
     types: NamedTypes = NamedTypes()
     input_types: Mapping[int, str] = field(default_factory=dict)
     assumes_an_address: bool = False
+    parameters_of_main: int = 0
 
 
 def _numbered(sites: Sequence[ReachSite]) -> dict[Origin, int]:
@@ -81,6 +85,12 @@ def _assumes_an_address(node: dict) -> bool:
     return node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS and any(part.get("castKind") == POINTER_TO_INTEGER for part in nodes(node))
 
 
+def _reads_a_parameter(function: dict) -> bool:
+    parameters = {node["id"] for node in inner(function) if node["kind"] == PARAMETER_DECL}
+    unread = {id(without_casts(node)) for node in nodes(function) if node.get("castKind") == TO_VOID}
+    return any(node["kind"] == REFERENCE and node["referencedDecl"]["id"] in parameters and id(node) not in unread for node in nodes(function))
+
+
 def _names_an_open_static_object(root: dict) -> bool:
     beside_the_functions = {node["id"] for node in inner(root)}
     variables = (node for node in nodes(root) if node["kind"] == VAR_DECL)
@@ -102,6 +112,7 @@ class _Harness:
     input_types: dict[int, str] = field(default_factory=dict)
     in_order: bool = True
     assumes_an_address: bool = False
+    parameters_of_main: int = 0
 
     def __post_init__(self) -> None:
         self.origins = origin_lines(self.text.decode("utf-8"))
@@ -120,8 +131,10 @@ class _Harness:
         with_body: set[str] = set()
         inputs: dict[str, str] = {}
         for node in functions:
-            if node["name"] == ENTRY_POINT and not node["type"]["qualType"].endswith(NO_PARAMETERS):
-                raise RefusedCode("the harness main() takes parameters, whose values CBMC chooses")
+            if node["name"] == ENTRY_POINT:
+                self.parameters_of_main = sum(part["kind"] == PARAMETER_DECL for part in inner(node))
+                if _reads_a_parameter(node):
+                    raise RefusedCode(READS_ITS_ARGUMENTS)
             has_body = any(child["kind"] == FUNCTION_BODY_KIND for child in inner(node))
             if has_body and node["name"] in CALLED_BEFORE_MAIN:
                 raise RefusedCode(DEFINED_FOR_ITSELF.format(node["name"]))
@@ -170,6 +183,7 @@ class _Harness:
                 self.read_assignment(node)
             if assigns or node["kind"] == COMPOUND_ASSIGNMENT:
                 self.in_order = self.in_order and not all(_holds_a_call(side) for side in inner(node))
+        self.insertions[:0] = failing_ends(root)
         self.types = types_named_in(root)
         self.looks = tuple(looks_in_the_harness(inner(root), self.text.decode("utf-8"), self.types))
 
@@ -194,4 +208,6 @@ def read_harness(text: str, syntax_tree: str, *, static_objects_are_open: bool =
     sites = InputSites(
         harness.functions, harness.variables, harness.assigned, harness.in_order, starts_as_built, frozenset(harness.valued_twice)
     )
-    return ReplayHarness(harness.replayed_text(), sites, harness.looks, harness.types, harness.input_types, harness.assumes_an_address)
+    return ReplayHarness(
+        harness.replayed_text(), sites, harness.looks, harness.types, harness.input_types, harness.assumes_an_address, harness.parameters_of_main
+    )
