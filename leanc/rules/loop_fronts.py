@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Sequence
 
-from leanc.lang.c_expr import AssignsTarget, Member, ObjectUpto, ObjectWhole
+from leanc.lang.c_expr import AssignsTarget, Member, Name, ObjectUpto, ObjectWhole
+from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.loop_sites import MatchedLoop
 from leanc.rules.preprocessor import Origin
 from leanc.rules.unit_view import UnitView
@@ -13,10 +14,11 @@ __all__ = [
     "statement_end", "tests_for_bit_fields", "while_of_a_do_loop",
 ]
 
-FRONT, ANY = "lean_c_front", "lean_c_any"
+FRONT, ANY, ALL = (f"{INSERTED_PREFIX}{name}" for name in ("front", "any", "all"))
 IN_FRONT_OF_A_LOOP, BEHIND_A_LOOP = "{ __CPROVER_assume(1); ", " }"
 ON_A_PATH_OF_ITS_OWN, END_OF_THE_PATH = f"{{ int {FRONT}; if ({FRONT}) {{ ", "__CPROVER_assume(0); } "
-PLACE = f"{{{{ __typeof__({{place}}) {ANY}; if (&({{place}})) __CPROVER_array_replace((char *)&({{place}}), (char *)&{ANY}); }}}} "
+ALL_OF_IT = f"*(struct {{{{ __typeof__({{place}}) {ALL}; }}}} *)&({{place}})"
+PLACE = f"if (&({{place}})) {ALL_OF_IT} = {ALL_OF_IT}; "
 RANGE = f"{{{{ char {ANY}[{{size}}]; if (({{pointer}}) && ({{size}})) __CPROVER_array_replace((char *)({{pointer}}), {ANY}); }}}} "
 OBJECT = "if ({pointer}) __CPROVER_havoc_object((void *)({pointer})); "
 HAS_AN_ADDRESS = "(void)sizeof(&({place})); "
@@ -27,6 +29,7 @@ _TOKEN_RE = re.compile(r"[\w$]+|\S")
 _LABEL_RE = re.compile(r"(?:case\b[^:;{}]*|[\w$]+)\s*:")
 _ELSE_RE = re.compile(r"\s*else(?![\w$])")
 _DO_RE = re.compile(r"(?<![\w$])do(?![\w$])")
+_DECLARED_BY_THE_START_RE = re.compile(r"\s*(?:[\w$]+[\s*]+)+([\w$]+)\s*=(?!=)")
 _LOOP_WHILE_RE = re.compile(r"\s*(while)(?![\w$])")
 
 
@@ -97,8 +100,10 @@ def _start_of_a_for_loop(view: UnitView, item: MatchedLoop) -> str:
 
 
 def in_front_of_a_contracted_loop(view: UnitView, item: MatchedLoop) -> str:
-    entries = "".join(map(_compared, item.contract.assigns))
-    return f"{ON_A_PATH_OF_ITS_OWN}{_start_of_a_for_loop(view, item)}{entries}{END_OF_THE_PATH}"
+    start = _start_of_a_for_loop(view, item)
+    declared = _DECLARED_BY_THE_START_RE.match(start)
+    entries = "".join(_compared(entry) for entry in item.contract.assigns if declared is None or entry != Name(declared[1]))
+    return f"{ON_A_PATH_OF_ITS_OWN}{start}{entries}{END_OF_THE_PATH}"
 
 
 def tests_for_bit_fields(item: MatchedLoop) -> str:

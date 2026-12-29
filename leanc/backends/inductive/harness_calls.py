@@ -9,6 +9,7 @@ from leanc.backends.inductive.harness_loops import HarnessLoops, loops_of_the_ha
 from leanc.backends.inductive.harness_narrowing import Span, main_exit_problems, pre_call_write_problems
 from leanc.rules.c_names import TERMINATION_NAMES
 from leanc.rules.harness_assumptions import AssumeSite, assume_sites
+from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.loop_fronts import BEHIND_A_LOOP, IN_FRONT_OF_A_LOOP
 from leanc.rules.preprocessor import Origin, linemarker
 from leanc.rules.unit_view import Body, Reference, Scope, UnitView, unclassified_reference
@@ -54,7 +55,8 @@ MAIN_WITH_PARAMETERS = (
     f"{ENTRY_POINT}() of the inductive harness takes parameters, which goto-instrument 5.95.1 cannot give it; write `int {ENTRY_POINT}(void)`"
 )
 LINEMARKER_ESCAPES = {"\\": "\\\\", '"': '\\"'}
-_RESERVED_IDENTIFIER_RE = re.compile(r"(?<![\w$])leanc_\w*", re.IGNORECASE)
+_RESERVED_IDENTIFIER_RE = re.compile(r"(?<![\w$])(leanc_)\w*", re.IGNORECASE)
+_RESERVED_IN_EDITABLE_CODE_RE = re.compile(rf"(?<![\w$])(leanc_|{INSERTED_PREFIX})\w*", re.IGNORECASE)
 _TAG_KEYWORD_RE = re.compile(r"(?<![\w$])(?:struct|union|enum)\s*$")
 TAG_LOOKBEHIND_CHARS = 32
 ERROR_EXIT_NAMES = frozenset({"err", "errx", "verr", "verrx"})
@@ -180,15 +182,15 @@ def _assume_order_problems(view: UnitView, calls: list[CallSite], assumes: list[
     return problems
 
 
-def _reserved_identifier_problems(view: UnitView) -> list[str]:
+def _reserved_identifier_problems(view: UnitView, reserved: re.Pattern[str] = _RESERVED_IDENTIFIER_RE) -> list[str]:
     return [
-        f"{view.where(match.start())}: {match.group()} uses the leanc_ prefix reserved for the inserted checks"
-        for match in _RESERVED_IDENTIFIER_RE.finditer(view.code)
+        f"{view.where(match.start())}: {match.group()} uses the {match[1].lower()} prefix reserved for the inserted checks"
+        for match in reserved.finditer(view.code)
     ]
 
 
 def reserved_identifier_problems(pp: str) -> list[str]:
-    return _reserved_identifier_problems(UnitView(pp))
+    return _reserved_identifier_problems(UnitView(pp), _RESERVED_IN_EDITABLE_CODE_RE)
 
 
 def _is_tag(view: UnitView, offset: int) -> bool:

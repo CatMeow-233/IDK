@@ -13,7 +13,8 @@ from leanc.rules.preprocessor import Origin
 from leanc.rules.unit_view import UnitView
 
 CLAUSES = " __CPROVER_assigns(i) __CPROVER_loop_invariant(((i <= n))) __CPROVER_decreases((n - i)) "
-PLACE = "{{ __typeof__({0}) lean_c_any; if (&({0})) __CPROVER_array_replace((char *)&({0}), (char *)&lean_c_any); }} "
+ALL_OF_IT = "*(struct {{ __typeof__({0}) lean_c_all; }} *)&({0})"
+PLACE = f"if (&({{0}})) {ALL_OF_IT} = {ALL_OF_IT}; "
 STATEMENTS = {
     "while (a) b++; c": "while (a) b++;",
     "while (a) { b++; } c": "while (a) { b++; }",
@@ -69,13 +70,23 @@ def test_a_loop_inside_another_one_compares_its_entries_with_the_clause_around_i
     outer, inner = text.split("\n")[2:4]
     assert outer.startswith(f" {IN_FRONT_OF_A_LOOP}for (i = 0;")
     assert inner.startswith(f"  {{ int lean_c_front; if (lean_c_front) {{ j = 1; {PLACE.format('j')}__CPROVER_assume(0); }} for (j = 1;")
-    assert "array_replace" not in annotated(body, contract(3, assigns=["i", "j"]), contract(4, assigns=["j"]), of=vacuity_text)
+    assert "lean_c_front" not in annotated(body, contract(3, assigns=["i", "j"]), contract(4, assigns=["j"]), of=vacuity_text)
+
+
+STARTS = {"int j = 1": ["k"], "struct s *j = 0, *k = j": ["k"], "j = k = 1": ["j", "k"], "k = 2, j = 1": ["j", "k"], "": ["j", "k"], "int m = (j = 1)": ["j", "k"], "n * j == 1": ["j", "k"]}
+
+
+@pytest.mark.parametrize("start", STARTS)
+def test_a_variable_that_the_start_of_the_loop_declares_needs_no_place_in_the_clause_around_it(start):
+    body = f"int f(int n, int i, int j, int k)\n{{\n while (i < n) {{\n  for ({start}; j < i; j++) {{ k = j; }} }}\n return i; }}\n"
+    text = annotated(body, contract(3, assigns=["i", "j", "k"]), contract(4, assigns=["j", "k"]))
+    assert f"if (lean_c_front) {{ {start}; {''.join(map(PLACE.format, STARTS[start]))}__CPROVER_assume(0); }} for (" in text
 
 
 def test_a_loop_of_a_function_that_a_loop_may_run_compares_its_entries_too():
     body = "struct s { int a[3]; };\nint f(struct s *s, char *p, int n)\n{\n int i = 0;\n while (i < n) { i++; }\n return i; }\n"
     listed = contract(5, assigns=["i", "s->a", "__CPROVER_object_upto(p, n + 1)", "__CPROVER_object_whole(s)"])
-    assert "array_replace" not in annotated(body, listed)
+    assert "lean_c_front" not in annotated(body, listed)
     text = annotated(body, listed, run_by_loops=frozenset({"f"}))
     assert PLACE.format("s->a") in text
     assert "{ char lean_c_any[(n + 1)]; if ((p) && ((n + 1))) __CPROVER_array_replace((char *)(p), lean_c_any); } " in text

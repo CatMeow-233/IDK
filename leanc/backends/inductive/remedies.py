@@ -37,7 +37,8 @@ ANY_BYTE = (
     "after the loop at {place} CBMC gives the _Bool {variable} any value from 0 to 255; if the claim or an invariant needs a truth value, add "
     "`{variable} == 0 || {variable} == 1` to the invariant"
 )
-_COMPARED_RE = re.compile(
+_COMPARED_RE = re.compile(r"Check that \*\(\(struct \*\)(?P<address>&)?(?P<entry>.+)\) is assignable")
+_COMPARED_MEMORY_RE = re.compile(
     r"Check that (?:array_replace|havoc_object)\(\((?:const )?void \*\)(?:\(char \*\)&?)?(?P<entry>.+?)(?:, \.\.\.)?\) is allowed by the assigns clause"
 )
 _ASSIGNABLE_RE = re.compile(r"Check that (?P<variable>[A-Za-z_]\w*) is assignable")
@@ -71,9 +72,9 @@ class _Remedies:
         function = failure.location.function if failure.location else None
         if failure.description.startswith(ALLOCATION_CHECKS):
             return NO_ALLOCATION
-        compared = _COMPARED_RE.fullmatch(failure.description)
+        compared = _compared_entry(failure.description)
         if compared is not None:
-            return NOT_COVERED.format(entry=_as_written(compared["entry"]), function=function)
+            return NOT_COVERED.format(entry=compared, function=function)
         assigned = _ASSIGNABLE_RE.fullmatch(failure.description)
         if assigned is not None and self._is_declared_in_a_loop(function, assigned["variable"]):
             return CHANGED_ON_THE_WAY_OUT.format(variable=assigned["variable"])
@@ -101,6 +102,13 @@ class _Remedies:
 
 def _is_bounded(variable: str, clauses: Iterable[str]) -> bool:
     return any(f"({variable} {test})" in clause for clause in clauses for test in ("== 1", "<= 1", "< 2"))
+
+
+def _compared_entry(description: str) -> str | None:
+    place, memory = _COMPARED_RE.fullmatch(description), _COMPARED_MEMORY_RE.fullmatch(description)
+    if place is not None:
+        return _as_written(place["entry"] if place["address"] else f"*{place['entry']}")
+    return None if memory is None else _as_written(memory["entry"])
 
 
 def _as_written(entry: str) -> str:

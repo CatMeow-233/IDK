@@ -116,6 +116,7 @@ REJECTED: list[tuple[ClauseKind, str, Rejection]] = [
     (INVARIANT, "LEANC_ASSUME", Rejection.FORBIDDEN_PREFIX),
     (INVARIANT, "leanc_inductive_memcpy", Rejection.FORBIDDEN_PREFIX),
     (INVARIANT, "s->leanc_hook", Rejection.FORBIDDEN_PREFIX),
+    (INVARIANT, "lean_c_front == 0", Rejection.FORBIDDEN_PREFIX),
     (INVARIANT, "p != NULL", Rejection.MACRO),
     (INVARIANT, "x < INT_MAX", Rejection.MACRO),
     (INVARIANT, "n <= SIZE_MAX", Rejection.MACRO),
