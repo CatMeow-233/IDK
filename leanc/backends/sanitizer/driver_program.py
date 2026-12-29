@@ -69,8 +69,9 @@ class DriverProgram:
         tool: str = BUILD_TOOL,
         env_extra: dict[str, str] | None = None,
         approved_only: Path | None = None,
+        max_output_bytes: int = Limits.max_output_bytes,
     ) -> ProcResult:
-        limits = Limits(timeout_s=max(0.0, self.budget_s - self.spent_s))
+        limits = Limits(timeout_s=max(0.0, self.budget_s - self.spent_s), max_output_bytes=max_output_bytes)
         if approved_only is not None:
             proc = self.ctx.run_approved(argv, limits=limits, env_extra=env_extra, written=approved_only)
         else:
