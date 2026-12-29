@@ -5,6 +5,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from leanc.backends.cbmc.findings import WAYS_OUT
 from leanc.backends.counterexample.names import HIDDEN_EXPRESSION
 from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.findings import Finding
@@ -80,6 +81,8 @@ class _Remedies:
         if failure is None:
             return None
         function = failure.location.function if failure.location else None
+        if failure.description in WAYS_OUT:
+            return WAYS_OUT[failure.description]
         if failure.description.startswith(ALLOCATION_CHECKS):
             return NO_ALLOCATION
         compared = _compared_entry(failure.description)

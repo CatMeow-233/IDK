@@ -5,6 +5,7 @@ from contracted_loops_support import FUNCTION, HARNESS, checked, function
 from inductive_soundness_support import only_codes
 
 from leanc.backends.cbmc.assumptions import WITHOUT_A_CLAIM
+from leanc.backends.cbmc.findings import WAYS_OUT
 from leanc.backends.cbmc.insertions import Insertions, WholeProgram
 from leanc.backends.cbmc.operand_conversions import ReadUnit
 from leanc.backends.cbmc.properties import CLAIMS_DETAIL
@@ -12,12 +13,13 @@ from leanc.backends.inductive.linked_program import MORE_ARGUMENTS
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_tree import RefusedCode, Wrap
-from leanc.rules.inserted_checks import COMMENT_START
+from leanc.rules.inserted_checks import COMMENT_START, MISSING_RETURN
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 
 HEAD = "for (int i = 0; i < n; i++)"
 OTHER = "int other(const int *a, int n);\n"
+IN_THE_HEADER = "#define NDEBUG\n#include <assert.h>\n"
 FIVE = "int five[2] = {5, x}, *q = n > 9 ? five : 0;"
 
 
@@ -136,3 +138,10 @@ def test_the_scope_says_whether_the_inductive_harness_claims_anything(tmp_path, 
     [stated] = [text for text in right.details["assumptions"] if text.startswith("checked property classes")]
     assert (WITHOUT_A_CLAIM in stated) == (claims == 0) != ("every assertion of the inductive harness" in stated)
     assert only_codes(wrong) == {Reason.PROPERTY_UNPROVED} if claims else wrong.outcome is Outcome.PASS, wrong.summary
+
+
+def test_a_way_out_stands_beside_what_the_gate_found(tmp_path):
+    without = checked(tmp_path / "return", PLAIN.replace("return s;", "if (s < 4) return s;"), [_turns(["s"], "s == i")], "1")
+    assert only_codes(without) == {Reason.PROPERTY_UNPROVED} and WAYS_OUT[MISSING_RETURN] in without.summary, without.summary
+    off = checked(tmp_path / "off", PLAIN, [_turns(["s"], "s == i")], "c == 7", harness=HARNESS.replace("#include <assert.h>\n", ""), header=IN_THE_HEADER)
+    assert off.outcome is Outcome.ERROR and "a project file defines NDEBUG" in off.summary, off.summary

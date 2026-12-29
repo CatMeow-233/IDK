@@ -183,12 +183,13 @@ class _Gate:
         )
         return in_the_words_of_the_code(result, self.build.names)
 
-    def stop(self, problem: BuildProblem) -> StageResult:
+    def stop(self, problem: BuildProblem, of_the_harness: BuildProblem | None = None) -> StageResult:
         earlier = list(self.findings)
         if GENERIC_REASONS.get(problem.outcome) is not problem.reason:
             self.findings.insert(0, Finding(problem.reason, problem.describe(), problem.location))
         types = f" ({'; '.join(self.build.names.types_in_conflict)})" if self.build.names.types_in_conflict and problem.outcome is Outcome.ERROR else ""
         summary = problem.describe() + types + (ALSO + findings_summary(earlier) if earlier else "")
+        summary += "" if of_the_harness is None else ALSO + of_the_harness.describe()
         return self.finish(problem.outcome, summary)
 
     def harness_text(self) -> str:
@@ -448,10 +449,10 @@ def run_inductive(ctx: BackendContext) -> StageResult:
         gate.look_without_the_contracts(steps)
     gate.absorb_steps(steps)
     gate.record_approved_file_problems(dependent)
-    if problem is None and not gate.findings:
-        problem = dependent
     if problem is not None:
-        return gate.stop(problem)
+        return gate.stop(problem, dependent)
+    if dependent is not None and not gate.findings:
+        return gate.stop(dependent)
     if not gate.findings or CONTRADICTION_DETAIL in gate.details:
         gate.replay_natively()
     return gate.verdict()
