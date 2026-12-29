@@ -475,7 +475,8 @@ def test_the_gate_checks_the_bytes_of_a_message(tmp_path, letters, claim, outcom
     assert all(ADDED_MEMBER in text for text in checked)
     for mode, argv in result.details["argv"].items():
         without_selection = " ".join(argv).partition(f" {PROPERTY_FLAG} ")[0]
-        assert " ".join(build_cbmc_argv(ctx, mode=mode, inputs=[part for part in argv if part.endswith(".i")])).startswith(without_selection)
+        expected = build_cbmc_argv(ctx, mode=mode, inputs=[part for part in argv if part.endswith(".i")], needs_every_check=False)
+        assert " ".join(expected).startswith(without_selection)
 
 
 ITEM = """#ifndef W_H
