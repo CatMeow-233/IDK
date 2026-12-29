@@ -5,6 +5,7 @@ from collections.abc import Iterable, Mapping
 from leanc.backends.cbmc.execution import TOOL
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.foundation.models import Diagnostic, Location
+from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.loop_callees import functions_main_may_run
 
 __all__ = ["TARGET_ENTERED_DETAIL", "TARGET_NEVER_ENTERED_RULE_ID", "read_the_calls", "record_the_target"]
@@ -21,7 +22,7 @@ NEVER_ENTERED = (
 
 def _refuse(gate: CbmcGate, reached: Iterable[str]) -> None:
     harness, target = gate.ctx.spec.verification.harness, gate.ctx.spec.target.function
-    names = ", ".join(f"{name}()" for name in sorted(reached)) or "none"
+    names = ", ".join(sorted(reached)) or "none"
     reason = NEVER_ENTERED.format(harness=harness, target=target, reached=names)
     gate.details[TARGET_ENTERED_DETAIL] = False
     gate.gap_reasons.append(reason)
@@ -36,12 +37,20 @@ def read_the_calls(gate: CbmcGate) -> None:
     *editable, harness = gate.inputs.trees
     may_run = functions_main_may_run(gate.inputs.trees)
     if ENTRY_POINT in harness.functions and gate.ctx.spec.target.function not in may_run:
-        _refuse(gate, may_run.intersection(name for unit in editable for name in unit.functions))
+        _refuse(gate, (f"{name}()" for name in may_run.intersection(name for unit in editable for name in unit.functions)))
 
 
-def record_the_target(gate: CbmcGate, entered: Mapping[str, bool]) -> None:
-    is_entered = entered.get(gate.ctx.spec.target.function)
-    if is_entered is False:
-        _refuse(gate, (name for name, is_reached in entered.items() if is_reached))
+def _files_of_the_target(gate: CbmcGate) -> set[str]:
+    target, units = gate.ctx.spec.target.function, () if gate.inputs is None else gate.inputs.trees or ()
+    with_a_body = [unit for unit in units if target in unit.functions]
+    shared = [unit for unit in with_a_body if target not in unit.static_functions]
+    return {unit.functions[target][PLACE_KEY][0] for unit in shared or with_a_body}
+
+
+def record_the_target(gate: CbmcGate, entered: Mapping[tuple[str, str], bool]) -> None:
+    target, files = gate.ctx.spec.target.function, _files_of_the_target(gate)
+    is_reached = [reached for (file, name), reached in entered.items() if name == target and file in files]
+    if is_reached and not any(is_reached):
+        _refuse(gate, (f"{name}()" + f" of {file}" * (name == target) for (file, name), reached in entered.items() if reached))
     else:
-        gate.details[TARGET_ENTERED_DETAIL] = is_entered
+        gate.details[TARGET_ENTERED_DETAIL] = any(is_reached) or None
