@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
+from clang_tree_support import syntax_tree
 from enum_operand_support import SOURCE, DirectRuns, enum_context
 from inductive_outcome_support import inductive_outcome
 from library_model_support import models_text, symbol_table
@@ -26,6 +28,7 @@ from leanc.backends.cbmc.unknown_pointers import (
 )
 from leanc.backends.inductive.lost_accesses import LOST_WRITE
 from leanc.foundation.status import Outcome
+from leanc.rules.clang_nodes import Unit
 from leanc.rules.inserted_checks import NOT_NULL
 from leanc.rules.library_models import LOST_STORE
 
@@ -308,6 +311,27 @@ READ_FROM_THE_HEAP = {
 @pytest.mark.parametrize("pointer", READ_FROM_THE_HEAP)
 def test_a_pointer_of_the_heap_is_named_by_what_the_program_says(pointer):
     assert unknown_pointers([{"Pointer": pointer, "PointsToSet": ["unknown"]}], []) == [READ_FROM_THE_HEAP[pointer]]
+
+
+REPORTED_TEXTS = """int snprintf(char *, unsigned long, const char *, ...); int puts(const char *);
+struct loan { const char *title; };
+int report(const struct loan *l, char *out) { return snprintf(out, 9, "%s;", l->title); }
+int shown(const struct loan *l) {
+    return puts(l->title); }
+"""
+
+
+@pytest.mark.parametrize("pointer, shown", [
+    ("(byte_extract_little_endian(l#2..loans, 16, struct tag-book*) + 2)", None),
+    ("snprintf::$tmp::tmp_if!0@1", "snprintf() in report.c"),
+    ("leanc_text_length::text!0@1 + 2", "puts() in report.c or snprintf() in report.c"),
+    ("puts::s!0@1", "puts() in report.c"),
+])
+def test_a_text_that_a_library_function_reads_is_named_by_the_calls_of_the_program(tmp_path, needs_clang, pointer, shown):
+    units = [Unit("report.c", syntax_tree(tmp_path, REPORTED_TEXTS, "report.c"))]
+    [found] = unknown_pointers([{"Pointer": pointer, "PointsToSet": ["unknown"]}], units)
+    without_places = re.sub(r"(?<=\.c):\d+", "", found)
+    assert without_places == f"a text that a library function reads: {shown}" if shown else "library" not in found
 
 
 @pytest.mark.parametrize("pointer, is_read_through_no_object", [

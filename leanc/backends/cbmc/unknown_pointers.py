@@ -13,7 +13,7 @@ from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.clang_nodes import CALL, Unit, called_function, inner, nodes, type_text
 from leanc.rules.clang_tree import POINTER_CAST, TRANSLATION_UNIT, typedefs_of
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
-from leanc.rules.library_models import MEMORY_READERS, MEMORY_WRITERS, READERS_OF_THEIR_ARGUMENTS
+from leanc.rules.library_models import FORMAT_ARGUMENT, MEMORY_READERS, MEMORY_WRITERS, READERS_OF_THEIR_ARGUMENTS, TEXT_READERS
 from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
 from leanc.rules.open_pointers import pointers_only_an_assumption_chooses
 from leanc.rules.pointer_checks import compares_objects, is_a_computed_address, may_hold_a_pointer
@@ -48,14 +48,15 @@ MAX_POINTER_CHARS = 80
 HEAP_SCOPE, NO_OBJECT_SCOPE = "symex_dynamic", "symex"
 STORING, LOADING = f"{MEMORY_HELPER_PREFIX}store", f"{MEMORY_HELPER_PREFIX}load"
 JUDGED_HELPERS = {STORING: MEMORY_WRITERS | {"bzero"}, LOADING: MEMORY_READERS}
+TEXT_HELPER_PREFIX, READERS_OF_A_TEXT = "leanc_", FORMAT_ARGUMENT.keys() | TEXT_READERS
 CHECKED_CALLS = JUDGED_HELPERS.keys() | READERS_OF_THEIR_ARGUMENTS
 COMPUTED = "a computed pointer (to an array element or a _Bool)"
 THROUGH_NO_OBJECT = "a pointer that is read through a pointer without a known object"
 MADE_FROM_AN_INTEGER = "a pointer made from an integer in {function}()"
 UNKNOWN_OBJECT = (
     "CBMC drops a store through a pointer when it does not know every object the pointer may have; assign the pointer instead of choosing "
-    "its object by a condition, for example `view.cell = nondet_bool() ? first : second;`, and give it a value where it is declared, for "
-    "example 0"
+    "its object by a condition, for example `view.cell = nondet_bool() ? first : second;`, give it a value where it is declared, for "
+    "example 0, or store the index of an array element instead of a pointer to it"
 )
 FROM_A_CLEARED_BLOCK = (
     ". A pointer that the program reads from a block of calloc() before it stores one there may have no known object either, if the size of "
@@ -87,6 +88,8 @@ def _shown(pointer: str, units: Iterable[Unit]) -> str:
     scope = _scope(pointer)
     if scope in JUDGED_HELPERS:
         return f"a pointer that a memory function gets{_calls_shown(JUDGED_HELPERS[scope], units)}"
+    if scope in READERS_OF_A_TEXT or scope.startswith(TEXT_HELPER_PREFIX):
+        return f"a text that a library function reads{_calls_shown({scope} & READERS_OF_A_TEXT or READERS_OF_A_TEXT, units)}"
     if scope == NO_OBJECT_SCOPE:
         return THROUGH_NO_OBJECT
     name = SCOPE_RE.sub("", RENAMING_RE.sub("", READ_AS_A_BYTE_RE.sub(r"\1", pointer)))
