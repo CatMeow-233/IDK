@@ -1,19 +1,24 @@
 from __future__ import annotations
 
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+
 import pytest
 from native_replay_support import HEADER, replay_project
 
-from leanc.backends.cbmc import native_replay, run_cbmc
+from leanc.backends.cbmc import native_paths, native_replay, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_PATHS_LABEL, NOT_FIXED_BY_THE_PROGRAM
 from leanc.backends.cbmc.native_paths import (
     COMPARED, DETAIL_KEY, MISSING, NOT_COMPARED, NOT_FIXED, NOTHING_FIXED, RULE_ID, _goes_the_same_way, _numbers_that_change,
 )
 from leanc.backends.cbmc.replay_request import NativeRun
 from leanc.foundation.models import StageResult
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.harness_looks import Look
 
-UNWIND = 12
+UNWIND, PAGE = 12, 4096
 RECORDS = HEADER + """#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -59,7 +64,7 @@ def verdict_on(tmp_path, statements: str, source: str = SOURCE) -> StageResult:
 
 
 def names(result: StageResult) -> set[str]:
-    return {found.split(" at ")[0].strip("`") for found in (result.details[DETAIL_KEY] or {}).get(NOT_FIXED, [])}
+    return {found.split(" at ")[0].strip("`") for found in result.details[DETAIL_KEY].get(NOT_FIXED, [])}
 
 
 EIGHT = {f"[{at}]" for at in range(8)}
@@ -115,27 +120,28 @@ def test_a_wrong_number_beside_a_filling_byte_and_an_address_is_found(tmp_path, 
     assert "`state` is " in found.message and names(result) == {"raw[1]", *(f"links{at}" for at in EIGHT)}
 
 
-READS_ITS_LIST_TWICE = """#include <stdarg.h>
-#include "p.h"
-static int largest(int count, va_list list) { int best = 0; while (count-- > 0) { int one = va_arg(list, int); if (one > best) best = one; } return best; }
-static int above(int limit, int count, va_list list) { int found = 0; while (count-- > 0) if (va_arg(list, int) > limit) found++; return found; }
-static int widest(int *found, int count, ...)
-{
-    va_list list;
-    va_start(list, count);
-    int most = largest(count, list);
-    *found = above(80, count, list);
-    va_end(list);
-    return most;
-}
-int twice(int value) { int found; widest(&found, 3, value, 90, 7); return found; }
-"""
+def places_of(symbol: str, program: Path) -> int:
+    listed = subprocess.run(["nm", str(program)], capture_output=True, text=True, check=True).stdout
+    (place,) = [int(line.split()[0], 16) for line in listed.splitlines() if line.split()[-1].startswith(symbol)]
+    return place
 
 
-def test_a_number_that_changes_without_a_view_of_other_bytes_is_still_a_missing_one(tmp_path, needs_toolchain):
-    harness = "int main(void)\n{\n    int found = twice(nondet_int() % 9);\n    LEANC_REACH(\"called\");\n    assert(found >= 0 && found <= 3);\n    return 0;\n}\n"
-    result = run_cbmc(replay_project(tmp_path, harness, READS_ITS_LIST_TWICE, HEADER, unwind=UNWIND))
-    assert result.outcome is not Outcome.PASS and names(result) == set(), result.details[DETAIL_KEY]
+def test_static_objects_get_other_low_bits_in_the_build_for_other_places(tmp_path, needs_toolchain):
+    objects = "static int set_one = 5, unset_one;\n    static const int fixed_one[2] = { 1, 2 };\n    value += set_one + unset_one + fixed_one[value % 2];\n    "
+    result = verdict_on(tmp_path, objects + NOT_FIXED_BY_THE_BUILD["bits without a name"][0].replace("(unsigned)value", "3"))
+    built = next((tmp_path / "run").rglob(native_replay.PROGRAM_ELSEWHERE)).parent
+    programs = [built / name for name in (native_replay.PROGRAM_NAME, native_replay.PROGRAM_ELSEWHERE)]
+    for symbol in ("main.set_one", "main.unset_one", "main.fixed_one"):
+        once, elsewhere = (places_of(symbol, program) % PAGE for program in programs)
+        assert (once - elsewhere) % 128, (symbol, once, elsewhere)
+    assert result.outcome is Outcome.PASS, result.summary
+
+
+def test_a_number_that_changes_without_a_view_of_other_bytes_is_still_a_missing_one(tmp_path, monkeypatch, needs_toolchain):
+    monkeypatch.setattr(native_paths, "numbers_show_other_bytes", lambda units: False)
+    result = verdict_on(tmp_path, NOT_FIXED_BY_THE_BUILD["bits without a name"][0])
+    assert result.outcome is Outcome.INCONCLUSIVE and "`whole` is " in result.summary and names(result) == set()
+    assert not any(native_replay.PROGRAM_ELSEWHERE in run.argv[-1] for run in result.invocations)
 
 
 HOLDS_AT_ONE_PLACE = """int *block = malloc(8);
@@ -161,6 +167,21 @@ def test_a_run_that_cannot_be_repeated_stays_a_missing_one(name, value, tmp_path
     monkeypatch.setattr(native_replay, name, value)
     result = verdict_on(tmp_path, NOT_FIXED_BY_THE_BUILD["bits without a name"][0])
     assert result.outcome is Outcome.INCONCLUSIVE and "`whole` is " in result.summary and names(result) == set()
+
+
+@pytest.mark.parametrize(
+    ("code", "outcome"), [(native_replay.NO_RESULT_CODE, Outcome.INCONCLUSIVE), (native_replay.NOT_STARTED_CODE, Outcome.INCONCLUSIVE), (native_replay.ASSUMPTION_FAILED, Outcome.PASS)],
+)
+def test_only_a_repeat_with_a_result_says_that_a_run_is_not_fixed(code, outcome, tmp_path, monkeypatch, needs_toolchain):
+    started = native_replay._Replay.run
+
+    def ended_with_the_code(replay, program: str, request: bytes, *options) -> ProcResult:
+        proc = started(replay, program, request, *options)
+        return proc if program != native_replay.PROGRAM_ELSEWHERE else replace(proc, stdout=f"{code} " * proc.stdout.split("\n")[0].count(" "))
+
+    monkeypatch.setattr(native_replay._Replay, "run", ended_with_the_code)
+    result = verdict_on(tmp_path, NOT_FIXED_BY_THE_BUILD["bits without a name"][0])
+    assert result.outcome is outcome and (NOT_COMPARED in result.details[DETAIL_KEY]) == (outcome is Outcome.PASS), result.details[DETAIL_KEY]
 
 
 def test_a_program_that_fixes_none_of_its_numbers_is_not_compared(tmp_path, needs_toolchain):
