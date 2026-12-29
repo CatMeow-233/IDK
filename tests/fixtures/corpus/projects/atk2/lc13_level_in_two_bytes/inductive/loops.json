@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/scan.c", "line": 6, "invariant": ["0 <= i", "i <= n", "low < 65521", "high < 65521", "s->part.steps <= 9"], "assigns": ["i", "low", "high", "s->low"], "decreases": "n - i"}]}
