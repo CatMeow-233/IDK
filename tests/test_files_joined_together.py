@@ -163,7 +163,7 @@ def test_private_functions_of_one_name_walk_lists_whose_links_only_the_checks_pr
 
 ARRAY_OR_POINTER = {
     "a member or nothing": "struct s { int x; char t[4]; }; int f(int c, struct s *p) { const char *u = c ? p->t : 0; struct s *q = c ? p : (void *)0; q->t[c] = 1; return u[0]; }",
-    "two kinds of pointers": "int g(const void *); int f(int c, short *p, const void *w) { long own[2] = {1, 2}; const void *v = c ? p : w; return g(c ? own : w) + (v == p); }",
+    "two kinds of pointers": "static int g(const void *w) { return w != 0; } int f(int c, short *p, const void *w) { long own[2] = {1, 2}; const void *v = c ? p : w; return g(c ? own : w) + (v == p); }",
     "a member that a cursor keeps": "struct s { char t[4]; struct s *next; }; struct k { char *at; }; void f(int c, struct s *p) { struct k k = {c ? p->t : 0}; k.at[c] = 0; }",
 }
 
