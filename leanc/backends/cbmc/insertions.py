@@ -155,6 +155,7 @@ class Insertions:
     numbers: tuple[Wrap, ...] = ()
     looks: tuple[Wrap, ...] = ()
     stored_places: StoredPlaces = StoredPlaces()
+    loop_names: tuple[Wrap, ...] = ()
 
     def beside_a_refused_unit(self) -> Insertions:
         return replace(self, unions=UnionTexts(), arguments=self.arguments.unmarked)
@@ -193,6 +194,7 @@ class Insertions:
             Layer("the name of a member array", tuple(self._exact_accesses(program))),
             Layer("a step written as an assignment", self.steps),
             Layer("the value of a macro of <math.h>", self.numbers),
+            Layer("a name for a loop contract", self.loop_names),
         )
 
     def with_address_reads(self, text: str, program: WholeProgram) -> str:

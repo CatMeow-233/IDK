@@ -30,6 +30,7 @@ __all__ = [
     "MisreadCode",
     "PARENTHESES",
     "POINTER_CAST",
+    "RECORD_DECL",
     "SELECTIONS",
     "TRANSLATION_UNIT",
     "TYPEDEF_DECL",

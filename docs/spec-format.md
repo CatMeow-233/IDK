@@ -224,12 +224,20 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
   它必須是 `for` 或 `while`、寫在該原始行上（不是巨集展開出來的迴圈）、`( )` 標頭在同一檔案中結束、本體是 `{` 區塊
   （不是 `;`，也不是 `<%`）。其他情況都是 `contract_rejected`，從不猜測。
 * claimed 呼叫會到達的每個迴圈（harness 與 CBMC 函式庫之外）都需要契約：DFCC 之後仍沒有契約的迴圈是 `loop_without_contract`，
-  CBMC 不會執行。harness 自己的迴圈不需要契約，但帶契約的迴圈會呼叫的 harness 函式不可以有迴圈（同樣是 `loop_without_contract`；`do { ... } while (0)`，包括巨集裡的，只有含 `break` 或 `continue` 時才算迴圈）。harness 走不到的迴圈的契約是 `contract_rejected`（請移除它）。
+  CBMC 不會執行。harness 自己的迴圈不需要契約，但帶契約的迴圈會呼叫的 harness 函式不可以有迴圈（同樣是 `loop_without_contract`）。`do { ... } while (0)`，包括巨集裡的，只有含 `break` 或 `continue` 時才算迴圈，可編輯程式碼中也一樣。harness 走不到的迴圈的契約是 `contract_rejected`（請移除它）。
 * 契約只是提案：CBMC 證明 invariant 在進入時成立、從任意滿足 invariant 的狀態走一步後仍成立、迴圈只寫入 assigns 列出的物件
   （包括被呼叫函式的寫入）、decreases 每步嚴格遞減；沒有任何子句被假設。
 * 迴圈透過指標寫入時，不要移動該指標，也不要把它（或以 `__CPROVER_object_whole` 涵蓋它的物件）列入 assigns：請移動索引（`p[i]`）。
   迴圈移動指標來讀取時，每次迭代請在指標移動或記憶體改變之前完成所有讀取（例如 `p[0]`、`p[1]`）。
   迴圈呼叫的函式不要使用靜態區域變數：請在檔案作用域宣告，並列入 assigns。違反時關卡是 `INCONCLUSIVE`（`gate_inconclusive`）。
+* 巢狀迴圈：外層的 assigns 必須涵蓋內層契約的每一項，外層迴圈所呼叫函式中的迴圈也一樣，即使內層迴圈這次在第一輪就結束。
+* assigns 中不能列出位元欄位（`contract_rejected`）：CBMC 以整個位元組遺忘與比較。請列出 struct（`*c`），並在 invariant 中寫出其他成員保持什麼。寫入可能跨到下一個位元組的位元欄位（例如從第 4 位元開始的 8 位元）時，assigns 必須涵蓋整個 struct。
+* 帶契約的迴圈（以及它呼叫的函式）不能 `malloc` 或 `free`：請在迴圈之前配置一塊記憶體，在迴圈之後釋放。
+* `_Bool` 在迴圈之後可以是 0 到 255 的任何值：需要真假值時，在 invariant 中加上 `found == 0 || found == 1`。
+* 內層迴圈本體中宣告、並在離開該迴圈的途中改變的變數，請在該迴圈之前宣告並列入 assigns。從迴圈中呼叫自己的函式，請讓 harness 選擇深度。
+* 函式中的 `static const` 表格不受影響（型別只在該函式中定義時，請在檔案作用域宣告它）。兩個檔案可以有同名的 static 函式與物件，以及同名但意義不同的 struct、union、enum 與 typedef。例外（訊息會寫明要改哪個名稱）：讀取 `__func__` 的函式、也出現在 `typeof` 中的名稱、同時是成員或變數名稱的 typedef。
+* 呼叫的引數比函式宣告的參數多（`...`）時，若該函式寫入或呼叫任何東西，關卡是 `INCONCLUSIVE`。
+* inductive harness 的 `main` 不能有參數：請寫 `int main(void)`。
 
 ### 子句文法
 
@@ -245,7 +253,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
   出現在其他位置。CBMC 無法讓範圍的每個位元組都變為任意值時，該契約是 `contract_rejected`：請直接寫該陣列（`m[row]`、`s->buf`）。
 * 拒絕：函式呼叫、指定與複合指定、`++` / `--`、`?:`、逗號運算子、取址 `&`、一元 `+`、`sizeof` 與其他 C 關鍵字、量詞
   （`__CPROVER_forall`、`__CPROVER_exists`）、大括號（statement expression、compound literal、區塊）、註解、digraph、浮點常數、
-  字串與字元常值、轉型以外的型別名稱與非整數轉型、保留識別字（`__*`、`_[A-Z]*`）、以 `nondet_`、`LEANC_`、`leanc_` 開頭的名稱、
+  字串與字元常值、轉型以外的型別名稱與非整數轉型、保留識別字（`__*`、`_[A-Z]*`）、以 `nondet_`、`LEANC_`、`leanc_`、`lean_c_` 開頭的名稱、
   巨集名稱：`sources.editable` 中 `#define` 的名稱，以及 `NULL`、`true`、`false`、`bool`、`EOF`、`errno`、`CHAR_BIT`、`offsetof`
   與 `INT_MAX`、`SIZE_MAX`、`UINT32_MAX` 等界限巨集。子句不做巨集展開，請直接寫數值（例如 `144` 而不是 `SPONGE_RATE`）；受保護
   標頭中的巨集名稱在插入的位置不會展開，goto-cc 編譯失敗，結果同樣是 `contract_rejected`。只允許可列印 ASCII 與空白。
@@ -382,7 +390,7 @@ int main(void)
   `LEANC_ASSUME`（沒有就從開頭）到第一次直接 claimed 呼叫結束之間的 `=`、複合指定、`++`、`--`（一般宣告 `T x = ...;` 的 `=` 除外）；
   harness 翻譯單元（包括它引入的標頭）在函式本體中，或在檔案範圍當作值（例如函式指標初始值）使用 `exit`、`abort`、`_Exit`、
   `quick_exit`、`longjmp`、`raise` 等完整性關卡的終止 / 非區域跳躍名稱，以及 `err`、`errx`、`verr`、`verrx`（CBMC 會默默剪掉這些
-  路徑）；任何 `leanc_` 開頭的名稱（不分大小寫）；讀取可編輯原始碼定義、且 inductive 執行保留其初始值的物件（const 或含 const 成分）；
+  路徑）；任何 `leanc_` 或 `lean_c_` 開頭的名稱（不分大小寫）；讀取可編輯原始碼定義、且 inductive 執行保留其初始值的物件（const 或含 const 成分）；
   引入可編輯原始檔；有無 `-DLEANC_VACUITY_CHECK` 的兩份前處理結果除 `LEANC_REACH` 展開外不同；宣告 `__CPROVER_` 名稱。
 * harness 翻譯單元（包括它引入的標頭）中不能有 gcc 標記為沒有型別說明符的宣告（如 `extern nondet_len();`、沒有型別的 K&R 參數），也不能有 gcc
   無法剖析的 CBMC 專用語法（`__CPROVER_bool`、量詞、契約）：`inductive` 關卡在插入任何內容之前，以 gcc 對 harness 的兩份前處理文字做與

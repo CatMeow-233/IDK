@@ -1,0 +1,47 @@
+leanc_spec: 1
+spec_id: lc12-length-of-its-own-name
+version: 1
+title: A static function that reads its own name, and another file with a function of that name
+requirement: |
+  Return the bytes that the name of the reading function needs in a note when the checksum is right, and 0 otherwise.
+language: {name: c, standard: c17}
+target:
+  function: note_length
+  signature: "int note_length(const uint8_t *data, int n, const uint8_t *want)"
+  params:
+    - {name: data, type: "const uint8_t *", description: "bytes"}
+    - {name: n, type: "int", description: "number of bytes"}
+    - {name: want, type: "const uint8_t *", description: "the expected checksum"}
+  returns:
+    type: int
+    description: "a number of bytes"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "the note never needs five bytes"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/note.c, src/blanks.c]
+  headers: [include/note.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_note.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [note_length]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

@@ -18,6 +18,7 @@ from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.rules.clang_nodes import Unit
+from leanc.rules.loop_names import LoopNames
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
 
 __all__ = ["BuiltProgram", "InductiveBuild"]
@@ -53,6 +54,7 @@ class InductiveBuild:
     cprover: str = ""
     harness_text: str = ""
     trees: tuple[Unit, ...] = ()
+    names: LoopNames = field(default_factory=LoopNames)
     order: OpenOrder = OpenOrder(())
     library: tuple[str, ...] = ()
     limits: Limits | None = None

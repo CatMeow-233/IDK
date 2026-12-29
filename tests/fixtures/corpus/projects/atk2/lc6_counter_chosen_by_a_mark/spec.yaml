@@ -1,0 +1,48 @@
+leanc_spec: 1
+spec_id: lc6-counter-chosen-by-a-mark
+version: 1
+title: An inner loop that writes through a pointer
+requirement: |
+  Add one to marks for a prefix with the expected checksum and three to the others for any other prefix, each up to 50.
+language: {name: c, standard: c17}
+target:
+  function: count_two
+  signature: "int count_two(const uint8_t *data, int n, const uint8_t *want, int *kept)"
+  params:
+    - {name: data, type: "const uint8_t *", description: "bytes"}
+    - {name: n, type: "int", description: "number of bytes"}
+    - {name: want, type: "const uint8_t *", description: "the expected checksum"}
+    - {name: kept, type: "int *", description: "the other counter"}
+  returns:
+    type: int
+    description: "marks"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "only the first byte can match"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/tally.c]
+  headers: [include/tally.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_tally.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [count_two]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

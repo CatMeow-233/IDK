@@ -715,7 +715,8 @@ __CPROVER_HIDE:;
     }
     const char *final = &text[left - 1];
     if (left != 0 && *final != 0) {
-        while (length-- != 0 && left != 0 && *text++ != 0) {
+        __CPROVER_size_t unread = length;
+        while (unread-- != 0 && left != 0 && *text++ != 0) {
             left--;
         }
     }

@@ -38,7 +38,7 @@ from leanc.foundation.status import Outcome
 from leanc.rules.loop_sites import function_probe_label, loop_probe_label
 from leanc.toolchain.context import BackendContext
 
-TOOL_RUNS = 36
+TOOL_RUNS = 37
 PREPROCESS_RUNS = 4
 HARNESS_IMPLICIT_INT_RUNS = 2
 HARNESS_TEXT_RUNS = 1

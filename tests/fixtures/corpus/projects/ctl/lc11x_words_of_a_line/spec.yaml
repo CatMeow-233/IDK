@@ -1,0 +1,47 @@
+leanc_spec: 1
+spec_id: lc11x-words-of-a-line
+version: 1
+title: Two loops that stand first in a loop
+requirement: |
+  Count the words of the line, which blanks separate.
+language: {name: c, standard: c17}
+target:
+  function: tokens
+  signature: "int tokens(const char *s, int n)"
+  params:
+    - {name: s, type: "const char *", description: "characters"}
+    - {name: n, type: "int", description: "number of characters"}
+  returns:
+    type: int
+    description: "number of words"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "there are at most n words"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/words.c]
+  headers: [include/words.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_words.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 10
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [tokens]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

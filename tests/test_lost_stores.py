@@ -440,7 +440,7 @@ def test_the_inductive_gate_reads_the_stores_from_the_list_of_byte_operations(tm
 
 FIRST_STORE, SECOND_STORE = (frozenset({LostStore("src/a.c", line, "f")}) for line in (3, 5))
 AS_WRITTEN, CHECKED, COPIES = PointerChecks.NONE, PointerChecks.EVERY_ACCESS, PointerChecks.COPIED_POINTERS
-PLACES, PROGRAM = PointerChecks.WITHOUT_OFFSETS, SimpleNamespace(instrumented=None)
+PLACES, PROGRAM = PointerChecks.WITHOUT_OFFSETS, SimpleNamespace(instrumented=None, linked=None)
 BUILDS = {
     "nothing lost": ([None], [], None),
     "a store": ([FIRST_STORE, None], [(AS_WRITTEN, FIRST_STORE)], None),
@@ -477,6 +477,7 @@ def test_the_inductive_gate_builds_again_until_no_store_is_lost(monkeypatch, nam
     )
     made, absorbed = [], []
     monkeypatch.setattr(inductive_gate, "start_vacuity", lambda *_: None)
+    monkeypatch.setattr(inductive_gate, "start_bounded_look", lambda *_: None)
     monkeypatch.setattr(inductive_gate, "start_replay_build", lambda *_: None)
     monkeypatch.setattr(inductive_gate, "copied_pointers", lambda _: CopiedPointers(("double",) if name in BUILDS_OF_COPIES else ()))
     monkeypatch.setattr(
@@ -486,7 +487,8 @@ def test_the_inductive_gate_builds_again_until_no_store_is_lost(monkeypatch, nam
     monkeypatch.setattr(_Gate, "lost_access", lambda *_, **__: next(answers))
     monkeypatch.setattr(_Gate, "verify", lambda *_: None)
     monkeypatch.setattr(_Gate, "vacuity", lambda *_: None)
-    gate = _Gate(SimpleNamespace(spec=SimpleNamespace(inductive=SimpleNamespace(harness=""))), 0.0, InductiveBuild(verify=PROGRAM, vacuity=PROGRAM), {"notes": []})
+    spec = SimpleNamespace(inductive=SimpleNamespace(harness=""), verification=SimpleNamespace(unwind=1))
+    gate = _Gate(SimpleNamespace(spec=spec), 0.0, InductiveBuild(verify=PROGRAM, vacuity=PROGRAM), {"notes": []})
     problem = gate.check_programs(None)
     assert made == builds and next(answers, "no more") == "no more"
     assert (problem is None) == (left is None) and (problem is None or problem.lost_stores == frozenset(left))

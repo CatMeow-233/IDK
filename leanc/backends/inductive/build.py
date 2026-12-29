@@ -48,11 +48,13 @@ from leanc.backends.inductive.harness_calls import (
 )
 from leanc.backends.inductive.harness_operands import converted_harness, editable_tree
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
+from leanc.backends.inductive.harness_loops import with_loops_that_run_once_as_blocks
 from leanc.backends.inductive.harness_text import ComparedHarness, harness_constant_problem, harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
 from leanc.backends.inductive.library_calls import refused_call_problem
+from leanc.backends.inductive.linked_program import linked_program_problem
 from leanc.backends.inductive.loop_state import unchecked_loop_state
-from leanc.backends.inductive.loops import RUN_BY_A_CONTRACTED_LOOP, GotoLoop, instrument, listed_loops, residual_loops
+from leanc.backends.inductive.loops import NO_CONTRACT_FOR_A_DO_LOOP, RUN_BY_A_CONTRACTED_LOOP, GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
     UnitRole,
@@ -75,10 +77,7 @@ from leanc.backends.inductive.program import (
     BuildMode,
     LinkedProgram,
     TrustedUnit,
-    compile_editable,
     compile_trusted,
-    editable_stem,
-    editable_tables,
     link_program,
     redefinition_problem,
     shared_name_problem,
@@ -88,15 +87,20 @@ from leanc.backends.inductive.program import (
 from leanc.backends.inductive.assigned_ranges import has_assigned_ranges
 from leanc.backends.inductive.steps import StepRun, ToolSteps
 from leanc.backends.inductive.symbols import claimed_problems, return_kinds
+from leanc.backends.inductive.type_names import compile_with_own_types
 from leanc.foundation.reasons import Reason
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
+from leanc.rules.bit_field_writes import written_with_their_structs
+from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
-from leanc.rules.library_models import HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS, refused_models
+from leanc.rules.library_models import BYTE_ARRAY_BUILT_INS, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS, refused_models
 from leanc.rules.pointer_stores import LostStore
 from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_callees import functions_loops_may_run
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
+from leanc.rules.loop_fronts import places_of_do_loops
+from leanc.rules.loop_names import LoopNames, ReadText, names_for_loops
 from leanc.rules.loop_sites import FunctionEntry
 from leanc.rules.named_arrays import ARRAY_CHECK_FUNCTIONS
 from leanc.rules.object_lifetimes import goto_behind
@@ -155,6 +159,7 @@ class _Builder:
     literals: frozenset[str] | None = None
     untold_literals: BuildProblem | None = None
     blocks_of_bytes: bool = False
+    run_by_loops: frozenset[str] = frozenset()
 
     @property
     def claimed(self) -> list[str]:
@@ -283,11 +288,14 @@ class _Builder:
         if isinstance(harness, BuildProblem):
             return harness
         every_array = harness.hands_more_arrays_over
+        names = self.names_for_loops(harness.tree, every_array)
         for position, unit in enumerate(self.editable):
-            text = converted_text(self.ctx, unit.rel, checks=self.pointer_checks, lost=self.lost_stores, every_array=every_array)
+            text = converted_text(
+                self.ctx, unit.rel, checks=self.pointer_checks, lost=self.lost_stores, every_array=every_array, names=names.wraps[unit.rel]
+            )
             if isinstance(text, BuildProblem):
                 return text
-            self.editable[position] = replace(unit, pp=text)
+            self.editable[position] = replace(unit, pp=with_loops_that_run_once_as_blocks(text))
         self.result.trees += (harness.tree,)
         self.result.order = harness.order
         self.literals, self.untold_literals = harness.literals, harness.untold_literals
@@ -297,6 +305,22 @@ class _Builder:
             if problem is not None:
                 return problem
         return None
+
+    def names_for_loops(self, harness: Unit, every_array: bool) -> LoopNames:
+        reads = [self.ctx.read_units.get((unit.rel, every_array)) for unit in self.editable]
+        texts = [
+            ReadText(tree, read.checked, self.contracts.names_in_the_clauses_of(unit.rel))
+            for unit, tree, read in zip(self.editable, self.result.trees, reads)
+            if read is not None and isinstance(read.checked, str)
+        ]
+        names = names_for_loops(texts, harness, self.harness[BuildMode.VACUITY].text) if len(texts) == len(reads) else LoopNames()
+        self.result.names = names
+        self.contracts = self.contracts.with_names(names.renamed)
+        run_by_loops = functions_loops_may_run([*self.result.trees, harness], self.ctx.spec.sources.editable)
+        for read in texts:
+            names.wraps[read.unit.name] += written_with_their_structs(read.unit, run_by_loops)
+        self.run_by_loops = names.as_checked(run_by_loops)
+        return names
 
     def check_harness_constants(self) -> BuildProblem | None:
         return harness_constant_problem(self.steps, self.root, self.compared_harness, self.harness[BuildMode.VERIFY].text)
@@ -346,9 +370,12 @@ class _Builder:
         program = [harness.table, *tables]
         _, copy_models = called_library_functions([models.table])
         called, defined = called_library_functions(program)
+        texts = [self.harness[mode].text, *(unit.pp for unit in self.editable)]
+        inserted = {name for name in called & BYTE_ARRAY_BUILT_INS if all(name not in text for text in texts)}
+        called -= inserted
         checked = called & (ARGUMENT_RULES | {HAVOC_SLICE} | refused_models(called)) or LOCALE_CHANGERS & (called | defined)
         if mode is BuildMode.VERIFY and checked:
-            problem = refused_call_problem(self.steps, units)
+            problem = refused_call_problem(self.steps, units, inserted)
             if problem is not None:
                 return problem
         assigns_ranges = mode is BuildMode.VERIFY and has_assigned_ranges(self.result.contracts)
@@ -375,16 +402,13 @@ class _Builder:
         trusted = self.trusted(mode, harness_text, compiles)
         if isinstance(trusted, BuildProblem):
             return trusted
-        directory = self.mode_dir(mode)
-        editable = [write_unit(directory, editable_stem(unit.index), text) for unit, text in zip(self.editable, editable_texts)]
-        problem = compile_editable(self.steps, mode, editable, bool(self.result.contracts), compiles)
-        if problem is not None:
-            if mode is BuildMode.VACUITY and problem.reason is Reason.CONTRACT_REJECTED:
-                return tool_error(f"the vacuity build failed after the verify build succeeded: {problem.summary}")
-            return problem
-        tables = editable_tables(self.steps, mode, editable, compiles)
-        if isinstance(tables, BuildProblem):
-            return tables
+        compiled = compile_with_own_types(
+            self.steps, mode, self.mode_dir(mode), list(zip(self.editable, editable_texts)), self.result.names, trusted[-1].table,
+            {item.site.file for item in self.result.contracts}, compiles,
+        )
+        if isinstance(compiled, BuildProblem):
+            return compiled
+        editable, tables = compiled
         redefined = redefinition_problem(tables, mode, trusted)
         if redefined is not None:
             return redefined
@@ -424,13 +448,13 @@ class _Builder:
         problems = [problem for unit_flags in flags for problem in unit_flags.problems]
         if problems:
             return tool_error("the entry checks of the editable functions cannot be inserted", problems)
-        texts = [verify_text(unit, self.result.contracts, found.insertions) for unit, found in zip(self.editable, flags)]
+        texts = [verify_text(unit, self.result.contracts, found.insertions, self.run_by_loops) for unit, found in zip(self.editable, flags)]
         program = self.checked_link(BuildMode.VERIFY, harness_text, texts)
         if isinstance(program, BuildProblem):
             return program
         problem = self.editable_reach_problem(program, frozenset().union(*(found.functions for found in flags))) or self.untold_literals
         if problem is None:
-            problem = unchecked_loop_state(program.table, self.result.trees, self.ctx.spec.sources.editable)
+            problem = unchecked_loop_state(program.table, self.result.trees, self.run_by_loops)
             self.result.unchecked_loop_state = () if problem is None else problem.details
         return problem if problem is not None else program
 
@@ -462,6 +486,13 @@ class _Builder:
         goto = next(found, None)
         return loop if goto is None else replace(loop, file=goto.file, line=goto.line)
 
+    def described(self, loop: GotoLoop) -> str:
+        if loop.is_in(self.inductive.harness):
+            return f"{loop.describe()}{RUN_BY_A_CONTRACTED_LOOP}"
+        do_loops = (places_of_do_loops(UnitView(unit.pp)) for unit in self.editable)
+        is_a_do_loop = any(Origin(loop.file, loop.line) in places for places in do_loops)
+        return f"{loop.describe()}{NO_CONTRACT_FOR_A_DO_LOOP if is_a_do_loop else ''}"
+
     def instrumented(self, program: LinkedProgram) -> BuiltProgram | BuildProblem:
         output = program.path.parent / INSTRUMENTED_PROGRAM
         bodiless = instrument(self.steps, f"{program.mode.value} dfcc", program.path, output)
@@ -471,11 +502,11 @@ class _Builder:
         loops = listed_loops(self.steps, f"{program.mode.value} loops", output)
         if isinstance(loops, BuildProblem):
             return loops
-        run_by_loops = functions_loops_may_run(self.result.trees, self.ctx.spec.sources.editable)
-        residual = residual_loops(loops, self.inductive.harness, run_by_loops)
+        residual = residual_loops(loops, self.inductive.harness, self.run_by_loops)
         if residual:
-            return _residual_problem([self.at_the_written_goto(loop) for loop in residual], self.inductive.harness)
-        return BuiltProgram(program.mode, program.path, output)
+            return _residual_problem([self.described(self.at_the_written_goto(loop)) for loop in residual])
+        problem = linked_program_problem(self.steps, program.path, program.table) if program.mode is BuildMode.VERIFY else None
+        return problem or BuiltProgram(program.mode, program.path, output)
 
     def build(self) -> BuildProblem | None:
         for step in (
@@ -515,11 +546,11 @@ class _Builder:
         return None
 
 
-def _residual_problem(residual: list[GotoLoop], harness: str) -> BuildProblem:
+def _residual_problem(residual: list[str]) -> BuildProblem:
     return inconclusive(
         Reason.LOOP_WITHOUT_CONTRACT,
         "after loop-contract instrumentation these loops still have no contract, so CBMC is not run",
-        [f"{loop.describe()}{RUN_BY_A_CONTRACTED_LOOP if loop.is_in(harness) else ''}" for loop in residual],
+        residual,
     )
 
 

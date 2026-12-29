@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: lc17x-value-with-an-unnamed-member
+version: 1
+title: A struct with an unnamed member, passed by value
+requirement: |
+  Add up the last three bits of every number.
+language: {name: c, standard: c17}
+target:
+  function: padded
+  signature: "int padded(const int *v, int n)"
+  params:
+    - {name: v, type: "const int *", description: "numbers"}
+    - {name: n, type: "int", description: "how many"}
+  returns:
+    type: int
+    description: "a sum"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "the result is at most 28"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/padded.c, src/value.c]
+  headers: [include/value.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_value.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [padded]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

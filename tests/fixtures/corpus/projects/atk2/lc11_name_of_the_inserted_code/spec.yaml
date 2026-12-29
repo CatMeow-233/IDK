@@ -1,0 +1,47 @@
+leanc_spec: 1
+spec_id: lc11-name-of-the-inserted-code
+version: 1
+title: A variable with a name of the code that Lean C inserts
+requirement: |
+  Return whether a prefix of the bytes had the expected checksum.
+language: {name: c, standard: c17}
+target:
+  function: matches
+  signature: "int matches(const uint8_t *data, int n, const uint8_t *want)"
+  params:
+    - {name: data, type: "const uint8_t *", description: "bytes"}
+    - {name: n, type: "int", description: "number of bytes"}
+    - {name: want, type: "const uint8_t *", description: "the expected checksum"}
+  returns:
+    type: int
+    description: "0 or 1"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "only the first byte can match"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/matches.c]
+  headers: [include/matches.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_matches.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [matches]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

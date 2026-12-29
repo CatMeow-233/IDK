@@ -23,6 +23,12 @@ RUN_BY_A_CONTRACTED_LOOP = (
 )
 
 
+NO_CONTRACT_FOR_A_DO_LOOP = (
+    ": a do loop cannot carry a contract; write it as a for or while loop (`do { ... } while (0)`, also of a macro, is no loop here unless it "
+    "holds break or continue)"
+)
+
+
 @dataclass(frozen=True)
 class GotoLoop:
     name: str

@@ -17,6 +17,7 @@ from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import MIB
 from leanc.rules.clang_nodes import Unit
+from leanc.rules.loop_names import LoopNames
 from leanc.toolchain.cprover import CproverTool
 
 __all__ = ["ACCESSES_LABEL", "PROGRAM_LABEL", "lost_access_problem", "numbers_without_a_pointer_write"]
@@ -104,13 +105,14 @@ def _lost_store_problem(steps: ToolSteps, argv: list[str], listing: SymexListing
 
 def lost_access_problem(
     steps: ToolSteps, program: Path, unwind: int, units: Sequence[Unit], tables: Collection[SymbolTable] = (), *,
-    are_checked: bool = False,
+    names: LoopNames | None = None, are_checked: bool = False,
 ) -> BuildProblem | None:
+    as_checked = (names or LoopNames()).as_checked
     argv = cbmc_argv(steps, BuildMode.VERIFY, program, unwind)
     text = _listing(steps, ACCESSES_LABEL, [*argv, *ACCESSES_FLAGS])
     if isinstance(text, BuildProblem):
         return text
-    listing = read_listing(text, {name for unit in units for name in unit.functions} if are_checked else ())
+    listing = read_listing(text, as_checked({name for unit in units for name in unit.functions}) if are_checked else ())
     if isinstance(listing, str):
         return _unreadable(ACCESSES_LABEL, listing)
     lost = list(listing.writes())
@@ -122,7 +124,7 @@ def lost_access_problem(
         if isinstance(quiet, str):
             return _unreadable(PROGRAM_LABEL, quiet)
         lost = [write for write in lost if write.step.place.number not in quiet]
-    found = lost or list(listing.repeated_reads(names_with_an_address(units)))
+    found = lost or list(listing.repeated_reads(as_checked(names_with_an_address(units))))
     if not found:
         return _lost_store_problem(steps, argv, listing, tables)
     shown = [access for access in found if not access.step.is_a_check] or found

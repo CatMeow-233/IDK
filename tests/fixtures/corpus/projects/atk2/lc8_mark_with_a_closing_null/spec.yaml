@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: lc8-mark-with-a-closing-null
+version: 1
+title: A variadic function that a contracted loop calls
+requirement: |
+  Make len steps and mark the step 1000000000.
+language: {name: c, standard: c17}
+target:
+  function: walk
+  signature: "int walk(struct tally *t, int len)"
+  params:
+    - {name: t, type: "struct tally *", description: "the counts"}
+    - {name: len, type: "int", description: "number of steps"}
+  returns:
+    type: int
+    description: "steps that were made"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "no step is marked"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/steps.c]
+  headers: [include/steps.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_steps.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [walk]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

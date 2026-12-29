@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/apply.c", "line": 5, "invariant": ["0 <= i", "i <= n", "low < 65521", "high < 65521"], "assigns": ["i", "low", "high"], "decreases": "n - i"}, {"file": "src/apply.c", "line": 11, "invariant": ["0 <= k", "k <= n", "calls == k", "0 <= last", "last <= 1"], "assigns": ["k", "last", "calls"], "decreases": "n - k"}]}

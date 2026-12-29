@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: lc13x-every-earlier-triple
+version: 1
+title: Three triangular loops
+requirement: |
+  Count the falling triples, up to six.
+language: {name: c, standard: c17}
+target:
+  function: inversions
+  signature: "int inversions(const int *v, int n)"
+  params:
+    - {name: v, type: "const int *", description: "numbers"}
+    - {name: n, type: "int", description: "how many"}
+  returns:
+    type: int
+    description: "the count"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "the count is not negative"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/pairs.c]
+  headers: [include/pairs.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_pairs.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [inversions]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

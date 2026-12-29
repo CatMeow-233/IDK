@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from itertools import chain
 
 from leanc.lang.c_lexer import CSource
 from leanc.rules.definitions import function_definition_sites
@@ -34,6 +35,7 @@ __all__ = [
     "loop_probe_insertion",
     "loop_probe_label",
     "loop_sites",
+    "merged",
     "probe_statement",
 ]
 
@@ -92,6 +94,10 @@ class LoopSite:
     header_close: int
     body_open: int
     start: int = 0
+    body_close: int = 0
+
+    def is_around(self, other: LoopSite) -> bool:
+        return self.file == other.file and self.start < other.start < self.body_close
 
     @property
     def clause_offset(self) -> int:
@@ -212,10 +218,13 @@ def _site_after_header(view: _Preprocessed, keyword: _Keyword, contract: LoopCon
     if body is None or view.code[body] != BODY_OPEN:
         message = f"the body of this {keyword.word} loop is not a {{ }} block; put the body in braces"
         return _problem(SiteProblemKind.BODY_NOT_BLOCK, contract, message)
+    end = view.source.pairs_nodirectives.get(body)
+    if end is None:
+        return _problem(SiteProblemKind.UNANALYZABLE, contract, f"the body of this {keyword.word} loop has no end")
     if view.text[body] != BODY_OPEN:
         message = f"the body of this {keyword.word} loop opens with the digraph <%; write {{"
         return _problem(SiteProblemKind.DIGRAPH_BRACE, contract, message)
-    return LoopSite(view.rel, contract.line, keyword.word, header_end.line, close, body, keyword.offset)
+    return LoopSite(view.rel, contract.line, keyword.word, header_end.line, close, body, keyword.offset, end)
 
 
 def _site(
@@ -310,9 +319,8 @@ def contract_insertion(matched: MatchedLoop, also_assigned: Iterable[str] = ()) 
 
 
 def jump_insertions(pp: str, matched: Iterable[MatchedLoop]) -> list[Insertion]:
-    source = CSource(pp)
-    bodies = [(item.site.body_open, source.pairs_nodirectives[item.site.body_open]) for item in matched]
-    jumps = {jump.span() for body in bodies for jump in _JUMP_RE.finditer(source.code_nodirectives, *body)}
+    code = CSource(pp).code_nodirectives
+    jumps = {jump.span() for item in matched for jump in _JUMP_RE.finditer(code, item.site.body_open, item.site.body_close)}
     texts: dict[int, str] = defaultdict(str)
     for begin, end in sorted(jumps):
         texts[begin] += JUMP_OPENING
@@ -327,6 +335,13 @@ def loop_probe_insertion(matched: MatchedLoop) -> Insertion:
 
 def function_probe_insertion(entry: FunctionEntry) -> Insertion:
     return Insertion(entry.body_offset, probe_statement(function_probe_label(entry.name)))
+
+
+def merged(*layers: Iterable[Insertion]) -> list[Insertion]:
+    texts: dict[int, str] = defaultdict(str)
+    for insertion in chain.from_iterable(layers):
+        texts[insertion.offset] += insertion.text
+    return [Insertion(offset, text) for offset, text in texts.items()]
 
 
 def _checked(pp: str, insertions: Iterable[Insertion]) -> list[Insertion]:
