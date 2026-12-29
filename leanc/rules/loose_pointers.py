@@ -34,6 +34,7 @@ class Loose(Enum):
     COPIED_AS_ANOTHER_TYPE = "a library function copies a pointer to a place of another type"
     VARIABLE_ARGUMENT = "a pointer is read as the next argument, whatever type the caller gave"
     UNKNOWN_RECORD = "an initialiser belongs to a record whose members are not known"
+    NESTED_TOO_DEEPLY = "an expression is nested too deeply to be read"
 
 
 class _Use(NamedTuple):
@@ -338,4 +339,7 @@ class _Code:
 
 
 def loose_pointers(units: Sequence[Unit]) -> set[Loose]:
-    return _Program(units).loose()
+    try:
+        return _Program(units).loose()
+    except RecursionError:
+        return {Loose.NESTED_TOO_DEEPLY}

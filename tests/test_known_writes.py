@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import sys
 from collections.abc import Collection, Iterator
 from pathlib import Path
 
 import known_object_support
 import pytest
-from known_object_support import both_runs, cbmc, failed, read_unit
+from known_object_support import cbmc, failed, read_unit
 from known_writes_support import (
     ANOTHER_FILE, BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, FILES, HELD, HELPERS, KNOWN, READING, UNKNOWN_DECLARATIONS, alone, file_of, forms, functions,
 )
@@ -14,12 +15,13 @@ from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.library_models import known_object_model
 from leanc.backends.cbmc.operand_conversions import ReadUnit, with_arrays_handed_over
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
+from leanc.lang.clang_ast import VAR_DECL
 from leanc.rules.clang_nodes import CALL, Unit, called_function, nodes
-from leanc.rules.clang_tree import children
+from leanc.rules.clang_tree import KEPT_CHILDREN, children
 from leanc.rules.cut_pointers import may_cut_a_pointer
 from leanc.rules.known_forms import ATOMIC_ACCESS, ATOMIC_ACCESSES, ATTRIBUTES, CONVERSIONS, LIBRARY, NODES, OPERATORS, has_an_unknown_form
-from leanc.rules.loose_pointers import loose_pointers
-from leanc.rules.library_models import EXACT_QUOTIENTS, MEASURED_MODELS, OWN_MODELS, TEXT_ENDS
+from leanc.rules.loose_pointers import Loose, loose_pointers
+from leanc.rules.pointer_sources import CONDITIONAL_WITHOUT_A_MIDDLE
 
 pytestmark = pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 
@@ -128,3 +130,13 @@ def test_the_files_of_a_program_are_read_together(tmp_path, name):
     units = [read_unit(tmp_path, text).tree for text in (file_of(first), second)]
     assert (has_an_unknown_form(units) or loose_pointers(units) != set()) == (not is_known)
     assert not has_an_unknown_form(units[1:]) and loose_pointers(units[1:]) == set()
+
+
+def test_a_program_that_cannot_be_read_may_cut_a_pointer(tmp_path):
+    unit = read_unit(tmp_path, alone("struct cell *cell = &one; cell->level = 1;")).tree
+    assert may_cut_a_pointer((), ()) and not may_cut_a_pointer([unit], ())
+    [value] = [children(node) for node in unit.nodes() if node.get("name") == "cell" and node["kind"] == VAR_DECL]
+    plain = value[0]
+    for _ in range(sys.getrecursionlimit()):
+        value[0] = {"kind": CONDITIONAL_WITHOUT_A_MIDDLE, "type": plain["type"], KEPT_CHILDREN: [value[0], plain]}
+    assert loose_pointers([unit]) == {Loose.NESTED_TOO_DEEPLY}

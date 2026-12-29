@@ -178,7 +178,8 @@ class _Program:
 def may_cut_a_pointer(units: Iterable[Unit], array_flows: Collection[str]) -> bool:
     program = _Program(list(units))
     return (
-        uses_an_element_unseen(array_flows)
+        not program.units
+        or uses_an_element_unseen(array_flows)
         or has_an_open_array_in_front_of_more(array_flows)
         or program.moves_a_single_member()
         or program.lays_data_over_other_data()
