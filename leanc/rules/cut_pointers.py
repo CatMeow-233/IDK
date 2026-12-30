@@ -17,6 +17,7 @@ from leanc.rules.pointer_bytes import COPIERS, UNION, Layouts, are_bytes, fields
 from leanc.rules.pointer_checks import code_of_assumptions, code_run_by_assumptions, points_to_data
 from leanc.rules.pointer_sources import OTHER_TYPE, SUMS, is_a_pointer, is_an_array
 from leanc.rules.pointer_stores import is_an_assignment
+from leanc.rules.still_pointers import addresses_that_stay
 from leanc.rules.writable_literals import pointers_to, written_through
 
 __all__ = ["may_cut_a_pointer"]
@@ -150,7 +151,9 @@ class _Program:
         return any(map(self._names_its_own_type, self.nodes)) or any(map(self._lays_data_over_other_data, chain(self.changes, through_void)))
 
     def moves_a_single_member(self) -> bool:
-        members = {self.layouts.of(pointee(node)) for node in self.nodes if _names_a_single_member(node)}
+        addresses = list(filter(_names_a_single_member, self.nodes))
+        still = addresses_that_stay(self.units, self.layouts.typedefs, addresses) if addresses else ()
+        members = {self.layouts.of(pointee(node)) for node in addresses if id(node) not in still}
         given = (start_of(argument) for call in self.library_calls for argument in inner(call)[1:] if points_to_data(argument))
         moved = chain(given, chain.from_iterable(map(_moved, self.nodes))) if members else ()
         used = {pointee(pointer) for pointer in moved if not _is_of_an_array(pointer)}

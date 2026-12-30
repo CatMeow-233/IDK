@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+
+from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY
+from leanc.rules.clang_nodes import (
+    ADDRESS_OF, CALL, DEREFERENCE, LOAD, PARAMETER_DECL, REFERENCE, UNARY_OPERATOR, UNEVALUATED, Unit, called_function, inner, is_automatic, nodes,
+)
+from leanc.rules.clang_tree import RECORD_DECL, TYPEDEF_DECL, children, spelled_type, without_parentheses
+from leanc.rules.pointer_bytes import COMPARISON, WRITERS, library_name, pointee
+from leanc.rules.pointer_sources import (
+    ASSIGNMENT, BLOCK, CASTS_OF_A_POINTER, CONDITIONALS, OTHER_TYPE, STATEMENT_EXPRESSION, is_a_pointer, start_value,
+)
+
+__all__ = ["addresses_that_stay"]
+
+SIZE, RETURN, NO_CODE, NAMED_FUNCTION = "sizeof", "ReturnStmt", "NullStmt", "FunctionToPointerDecay"
+STATEMENTS_THAT_KEEP_NO_VALUE = frozenset({BLOCK, "IfStmt", "WhileStmt", "DoStmt", "ForStmt"})
+LOOKS_AT_THE_ADDRESS = frozenset({"==", "!=", "<", ">", "<=", ">=", "&&", "||", "!", "PointerToBoolean", "ToVoid"})
+WORKS_ON_A_LENGTH = WRITERS | {COMPARISON}
+_NUMBER_RE = re.compile(r"(?:(?:signed|unsigned|char|short|int|long|float|double|_Bool|__int128)(?: |$))+")
+
+Holder = tuple[int, str | int]
+
+
+def _is_unary(node: dict, opcode: str) -> bool:
+    return node["kind"] == UNARY_OPERATOR and node["opcode"] == opcode
+
+
+def _named(pointer: dict, *, of_any_type: bool = False) -> dict:
+    left_out = {LOAD, *CASTS_OF_A_POINTER} - (set() if of_any_type else {OTHER_TYPE})
+    while (pointer := without_parentheses(pointer)).get("castKind") in left_out:
+        [pointer] = inner(pointer)
+    return pointer
+
+
+def _callee(call: dict) -> dict:
+    pointer = without_parentheses(inner(call)[0])
+    return without_parentheses(inner(pointer)[0]) if pointer.get("castKind") == NAMED_FUNCTION else pointer
+
+
+def _types_declared_in(unit: Unit) -> Counter[str]:
+    declared = (node for node in unit.nodes() if node["kind"] == TYPEDEF_DECL or (node["kind"] == RECORD_DECL and node.get("completeDefinition")))
+    return Counter(f"{node.get('tagUsed', '')} {node.get(NAME_KEY)}".strip() for node in declared)
+
+
+def _values_of_statement_expressions(code: list[dict]) -> set[int]:
+    blocks = (inner(node)[0] for node in code if node["kind"] == STATEMENT_EXPRESSION)
+    return {id(last) for block in blocks for last in [part for part in inner(block) if part["kind"] != NO_CODE][-1:]}
+
+
+class _Pointers:
+    def __init__(self, units: Sequence[Unit], typedefs: Mapping[str, set[str]]) -> None:
+        self.units, self.typedefs = units, typedefs
+        self.shared: defaultdict[str, list[tuple[int, dict]]] = defaultdict(list)
+        for at, unit in enumerate(units):
+            for name in unit.functions.keys() - unit.static_functions:
+                self.shared[name].append((at, unit.functions[name]))
+        self.goes_to: dict[int, set[Holder]] = {}
+        self.named_at: defaultdict[Holder, list[int]] = defaultdict(list)
+        self.holders: set[Holder] = set()
+        for at, unit in enumerate(units):
+            self.types = _types_declared_in(unit)
+            for function in unit.functions.values():
+                self._read(at, function)
+
+    def _definitions(self, at: int, name: str | None) -> list[tuple[int, dict]]:
+        unit = self.units[at]
+        is_private = name in unit.functions and name in unit.static_functions
+        return [(at, unit.functions[name])] if is_private else self.shared.get(name, [])
+
+    def _read(self, at: int, function: dict) -> None:
+        code = list(nodes(function))
+        chosen = [id(node) for node in code if node["kind"] in CONDITIONALS]
+        variables = (node["id"] for node in code if is_automatic(node))
+        self.holders |= {(at, holder) for holder in (function[NAME_KEY], *variables, *chosen)}
+        self.named_at.update({(at, choice): [choice] for choice in chosen})
+        calls = {id(_callee(node)): id(node) for node in code if node["kind"] == CALL}
+        for name in (node for node in code if node["kind"] == REFERENCE):
+            declared = name["referencedDecl"]
+            self.named_at[at, declared["id"]].append(id(name))
+            for unit, _ in self._definitions(at, declared[NAME_KEY]) if declared["kind"] == FUNCTION_DECL else ():
+                self.named_at[unit, declared[NAME_KEY]].append(calls.get(id(name), id(name)))
+        self.goes_to.update({id(pointer): holders for pointer, holders in self._uses(at, function[NAME_KEY], code)})
+
+    def _uses(self, at: int, function: str, code: list[dict]) -> Iterator[tuple[dict, set[Holder]]]:
+        addressed = {id(without_parentheses(inner(node)[0])) for node in code if _is_unary(node, ADDRESS_OF)}
+        values = _values_of_statement_expressions(code)
+        for node in code:
+            kind, parts = node["kind"], inner(node)
+            if node.get("isArrow") or (_is_unary(node, DEREFERENCE) and id(node) not in addressed):
+                yield _named(parts[0]), set()
+            elif kind in CONDITIONALS:
+                yield _named(parts[0]), set()
+                yield from ((_named(part), {(at, id(node))}) for part in parts[1:])
+            elif not LOOKS_AT_THE_ADDRESS.isdisjoint((node.get("opcode"), node.get("castKind"))):
+                yield from ((_named(part), set()) for part in parts)
+            elif kind in STATEMENTS_THAT_KEEP_NO_VALUE:
+                for part in (part for part in parts if id(part) not in values):
+                    yield from self._statement(at, without_parentheses(part))
+            elif is_automatic(node):
+                yield from ((_named(value), {(at, node["id"])}) for value in start_value(node))
+            elif kind == RETURN:
+                yield from ((_named(value), {(at, function)}) for value in parts)
+            elif kind == CALL:
+                yield from self._arguments(at, node)
+
+    def _statement(self, at: int, statement: dict) -> Iterator[tuple[dict, set[Holder]]]:
+        yield _named(statement), set()
+        if statement.get("opcode") == ASSIGNMENT:
+            variable, value = map(without_parentheses, inner(statement))
+            if variable["kind"] == REFERENCE:
+                yield variable, set()
+                yield _named(value), {(at, variable["referencedDecl"]["id"])}
+
+    def _arguments(self, at: int, call: dict) -> Iterator[tuple[dict, set[Holder]]]:
+        definitions, arguments = self._definitions(at, called_function(call)), inner(call)[1:]
+        parameters = [[(unit, part) for part in inner(function) if part["kind"] == PARAMETER_DECL] for unit, function in definitions]
+        for argument, *given in zip(arguments, *parameters) if definitions else ():
+            if all(spelled_type(part["type"]) == spelled_type(argument["type"]) for _, part in given):
+                yield _named(argument), {(unit, part["id"]) for unit, part in given}
+        if not definitions and library_name(call) in WORKS_ON_A_LENGTH:
+            for place in (_named(argument, of_any_type=True) for argument in arguments[:2]):
+                if is_a_pointer(place) and self._is_the_size_of(arguments[-1], pointee(place)):
+                    yield place, set()
+
+    def _is_the_size_of(self, length: dict, spelled: str) -> bool:
+        size = without_parentheses(length)
+        if size["kind"] != UNEVALUATED or size[NAME_KEY] != SIZE:
+            return False
+        measured = self._meant(spelled_type(size.get("argType") or children(size)[0]["type"]))
+        return measured == self._meant(spelled) and (_NUMBER_RE.fullmatch(measured) is not None or self.types[measured] == 1)
+
+    def _meant(self, spelled: str) -> str:
+        meanings = self.typedefs.get(spelled, ())
+        return next(iter(meanings)) if len(meanings) == 1 else spelled
+
+    def that_stay(self, addresses: Iterable[int]) -> set[int]:
+        still = set(self.holders)
+        while moved := {holder for holder in still if not all(self._stays(place, still) for place in self.named_at[holder])}:
+            still -= moved
+        return {address for address in addresses if self._stays(address, still)}
+
+    def _stays(self, place: int, still: set[Holder]) -> bool:
+        return place in self.goes_to and self.goes_to[place] <= still
+
+
+def addresses_that_stay(units: Sequence[Unit], typedefs: Mapping[str, set[str]], addresses: Iterable[dict]) -> set[int]:
+    return _Pointers(units, typedefs).that_stay(map(id, addresses))

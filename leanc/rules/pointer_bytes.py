@@ -17,7 +17,7 @@ from leanc.rules.pointer_checks import VECTOR_LENGTH, is_a_computed_address, poi
 from leanc.rules.typeof_types import is_a_typeof, names_of_types
 
 __all__ = [
-    "COPIERS", "UNION", "WRITERS", "CopiedPointers", "Layouts", "are_bytes", "copied_pointers", "fields_of",
+    "COMPARISON", "COPIERS", "UNION", "WRITERS", "CopiedPointers", "Layouts", "are_bytes", "copied_pointers", "fields_of",
     "holds_a_pointer", "library_name", "pointee", "pointer_before", "pointers_in", "record_name", "records_by_name", "start_of",
 ]
 
