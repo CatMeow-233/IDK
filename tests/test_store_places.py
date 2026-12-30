@@ -140,7 +140,7 @@ def test_only_stores_that_can_run_behind_a_struct_get_the_check(tmp_path):
 
 
 def test_a_store_into_a_text_of_the_program_has_no_pointer_to_check(tmp_path):
-    unit = checked_text(tmp_path, f'{DECLARATIONS}static void stores(int k, char *t) {{ "ab"[0] = 1; ("cd")[k & 1] += 1; t[k] = 1; }}\n', ())
+    unit = checked_text(tmp_path, f'{DECLARATIONS}static void stores(int k, char *t) {{ "ab"[0] = 1; ("cd")[k & 1] += 1; t[k] = 1; }}\nint main(void) {{ char t[2]; stores(1, t); return 0; }}\n', ())
     assert unit.text[unit.text.index("static void stores(") :].count(f"__auto_type {STORED_AT} = ") == 1
     assert not may_cut_a_pointer([unit.tree], ())
 

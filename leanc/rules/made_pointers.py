@@ -6,26 +6,24 @@ from enum import Enum
 from itertools import chain
 from typing import NamedTuple
 
-from leanc.lang.clang_ast import EXTERN_STORAGE, FUNCTION_DECL, RECORD_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY
+from leanc.lang.clang_ast import EXTERN_STORAGE, FUNCTION_DECL, RECORD_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, MEMBER, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, Unit, called_function, inner,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, MEMBER, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, Unit, called_function, inner, nodes,
 )
 from leanc.rules.clang_tree import (
-    COMPOUND_ASSIGNMENT, EXTENSION, INITIALISER_LIST, INT_BITS, PARENTHESES, spelled_type, without_casts, without_parentheses,
+    BIT_FIELD_MARK, COMPOUND_ASSIGNMENT, EXTENSION, INITIALISER_LIST, INT_BITS, PARENTHESES, spelled_type, without_casts, without_parentheses,
 )
 from leanc.rules.known_forms import Result, library_function
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL
-from leanc.rules.place_types import UNKNOWN_TYPE, PlaceTypes, behind, element, is_a_pointer_type, is_whole
-from leanc.rules.pointer_bytes import fields_of
+from leanc.rules.place_types import UNKNOWN_TYPE, TypesOfAFile, behind, element, is_a_pointer_type, is_whole, members_of
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER
 from leanc.rules.pointer_sources import ASSIGNMENT, CONDITIONAL_WITHOUT_A_MIDDLE, NULL_POINTER, ONLY_THE_LAST, OTHER_TYPE, STATEMENT_EXPRESSION, is_a_pointer
 
-__all__ = ["ANYWHERE", "ANY_FUNCTION", "OWN", "Flow", "Form", "Graph", "Maker", "Origins", "UNKNOWN", "member_of", "memory_of", "parameter_of", "result_of"]
+__all__ = ["ANYWHERE", "UNKNOWN", "Flow", "Form", "Graph", "Maker", "Origins", "kept", "member_of", "memory_of", "parameter_of", "result_of"]
 
-NOTHING, NEGATIVE, OWN = "0", "-", ""
+ZERO, NEGATIVE, ANYWHERE = "0", "-", "a place that more than one function sees"
 INTEGER_LITERAL, ENUM_CONSTANT = "IntegerLiteral", "EnumConstantDecl"
 LITERALS, PARTS_OF_A_COMPLEX = frozenset({"StringLiteral", "PredefinedExpr"}), frozenset({"__real", "__imag"})
-ANY_FUNCTION, ANYWHERE = "any function whose address is taken", "a function of the library"
 
 
 class Form(Enum):
@@ -33,6 +31,8 @@ class Form(Enum):
     BLOCK = "a block of the heap"
     ELEMENT = "an array in a struct"
     PART = "one member of a struct"
+    CODE = "a function"
+    NOTHING = "no object, the pointer is null"
     UNKNOWN = "a form that no table names"
 
 
@@ -43,7 +43,7 @@ class Maker(NamedTuple):
     was_a_number: bool = False
 
     def moved(self, *steps: str) -> Maker:
-        return self._replace(steps=self.steps.union(steps))
+        return self if self.form is Form.NOTHING else self._replace(steps=self.steps.union(steps))
 
 
 class Flow(NamedTuple):
@@ -52,7 +52,11 @@ class Flow(NamedTuple):
     call: str = ""
 
 
-UNKNOWN = Flow(Maker(Form.UNKNOWN, UNKNOWN_TYPE))
+UNKNOWN, NOTHING = Flow(Maker(Form.UNKNOWN, UNKNOWN_TYPE)), Flow(Maker(Form.NOTHING, ""))
+
+
+def kept(block: str) -> str:
+    return f"{block} kept by another function"
 
 
 def memory_of(place: str) -> str:
@@ -67,7 +71,7 @@ def parameter_of(function: str, at: int) -> str:
     return f"parameter {at} of {function}"
 
 
-def member_of(record: str, name: str | None) -> str:
+def member_of(record: str, name: str) -> str:
     return f"member {name} of {record}"
 
 
@@ -76,25 +80,31 @@ class Graph:
         self.flows: defaultdict[str, set[Flow]] = defaultdict(set, {memory_of(UNKNOWN_TYPE): {UNKNOWN}})
         self.joined: dict[str, str] = {}
         self.kept_as_numbers: set[str] = set()
-        self.owners: dict[str, set[str]] = {}
+        self.seen_by: dict[str, set[str]] = {}
         self.makers: dict[str, set[Maker]] = {}
         self.blocks: dict[str, str] = {}
-        self.new_with_each_call: set[str] = set()
+        self.given_by: defaultdict[str, set[str]] = defaultdict(set)
 
     def find(self, carrier: str) -> str:
         while carrier in self.joined:
             carrier = self.joined[carrier]
         return carrier
 
-    def add(self, carrier: str, flows: Iterable[Flow]) -> None:
-        self.flows[self.find(carrier)].update(flows)
+    def add(self, carrier: str, flows: Iterable[Flow]) -> bool:
+        known = self.flows[self.find(carrier)]
+        new = set(flows) - known
+        known |= new
+        return bool(new)
+
+    def is_given(self, carrier: str) -> bool:
+        return bool(self.flows.get(self.find(carrier)))
 
     def join(self, first: str, second: str) -> bool:
         first, second = self.find(first), self.find(second)
         if first != second:
             self.joined[first] = second
             self.flows[second] |= self.flows.pop(first, set())
-            self.owners[second] = self._owners(first) | self._owners(second)
+            self.seen_by[second] = self._seen_by(first) | self._seen_by(second)
             self.kept_as_numbers.update({second} if first in self.kept_as_numbers else ())
         return first != second
 
@@ -105,12 +115,25 @@ class Graph:
             self.kept_as_numbers.add(self.find(first))
         return is_new
 
-    def _owners(self, carrier: str) -> set[str]:
-        return self.owners.get(carrier, {OWN})
+    def _seen_by(self, carrier: str) -> set[str]:
+        return self.seen_by.get(carrier, {ANYWHERE})
 
-    def note_a_block(self, block: str, function: str) -> None:
-        self.blocks[block] = function
-        self.new_with_each_call.add(block)
+    def _name_seen_from(self, carrier: str, block: str, call: str) -> str:
+        if block not in self.blocks:
+            return block
+        if self._seen_by(carrier) != {self.blocks[block]}:
+            return kept(block)
+        if call:
+            self.given_by[call].add(block)
+        return call or block
+
+    def names_before(self, block: str) -> set[str]:
+        found, pending = {block}, [block]
+        while pending:
+            new = self.given_by.get(pending.pop(), set()) - found
+            found |= new
+            pending += new
+        return found - {block}
 
     def of(self, flow: Flow) -> Iterator[Maker]:
         if isinstance(flow.origin, Maker):
@@ -118,8 +141,8 @@ class Graph:
             return
         carrier = self.find(flow.origin)
         for maker in self.makers.get(carrier, ()):
-            place = flow.call if flow.call and maker.place in self.new_with_each_call else maker.place
-            yield Maker(maker.form, place, maker.steps, maker.was_a_number or carrier in self.kept_as_numbers).moved(*flow.steps)
+            place = self._name_seen_from(carrier, maker.place, flow.call) if maker.form is Form.BLOCK else maker.place
+            yield maker._replace(place=place, was_a_number=maker.was_a_number or carrier in self.kept_as_numbers).moved(*flow.steps)
 
     def solve(self) -> None:
         self.makers = {carrier: set() for carrier in self.flows}
@@ -131,15 +154,9 @@ class Graph:
                 self.makers[carrier] |= new
                 is_growing |= bool(new)
 
-    def finds_blocks_that_leave_their_function(self) -> bool:
-        left = {
-            maker.place
-            for carrier, makers in self.makers.items()
-            for maker in makers
-            if maker.place in self.new_with_each_call and self._owners(carrier) != {self.blocks[maker.place]} != {ANYWHERE}
-        }
-        self.new_with_each_call -= left
-        return bool(left)
+    def finds_pointers_that_nothing_made(self, used: Iterable[Flow]) -> bool:
+        read = {self.find(flow.origin) for flow in chain(used, *self.flows.values()) if not isinstance(flow.origin, Maker)}
+        return any([self.add(carrier, (UNKNOWN,)) for carrier in read if not self.makers.get(carrier)])
 
 
 Reader = Callable[["Origins", dict], Iterable[Flow]]
@@ -158,11 +175,20 @@ def _names_no_object(number: dict) -> bool:
 
 
 class Origins:
-    def __init__(self, graph: Graph, types: PlaceTypes, unit: Unit, number: int, functions: set[str]) -> None:
-        self.graph, self.types, self.unit, self.number, self.functions = graph, types, unit, number, functions
-        self.function, self.variables, self.members = OWN, {}, {}
-        for record in (node for node in unit.nodes() if node["kind"] == RECORD_DECL):
-            self.members |= {field["id"]: member_of(types.place_of(record), field.get("name")) for field in fields_of(record)}
+    def __init__(self, graph: Graph, types: TypesOfAFile, unit: Unit, number: int, functions: set[str]) -> None:
+        self.graph, self.file, self.types, self.unit, self.number, self.functions = graph, types, types.at_file_scope, unit, number, functions
+        self.function, self.variables = ANYWHERE, {}
+        self.members: dict[str, str] = {}
+        self.bit_fields: set[str] = set()
+        self.private = {node["name"] for node in unit.declarations if node["kind"] == VAR_DECL and node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE}
+
+    def enter(self, declaration: dict) -> None:
+        self.function = self.key_of(declaration["name"]) if declaration["kind"] == FUNCTION_DECL else ANYWHERE
+        self.types = self.file.seen_from(declaration)
+        for record in (node for node in nodes(declaration) if node["kind"] == RECORD_DECL):
+            members = members_of(record)
+            self.members |= {field["id"]: member_of(self.types.place_of(record), name) for name, field in members}
+            self.bit_fields |= {field["id"] for _, field in members if BIT_FIELD_MARK in field}
 
     def type_of(self, node: dict) -> str:
         return self.types.of(spelled_type(node.get("type")))
@@ -172,11 +198,12 @@ class Origins:
 
     def declare(self, declaration: dict, *, is_at_file_scope: bool) -> str:
         name, storage = declaration.get("name"), declaration.get(STORAGE_CLASS_KEY)
-        is_shared = storage == EXTERN_STORAGE or (is_at_file_scope and storage != STATIC_STORAGE)
-        carrier = f"variable {name}" if is_shared else f"variable {self.number}:{name if is_at_file_scope else declaration['id']}"
+        has_linkage = is_at_file_scope or storage == EXTERN_STORAGE
+        is_shared = has_linkage and name not in self.private
+        carrier = f"variable {name}" if is_shared else f"variable {self.number}:{name if has_linkage else declaration['id']}"
         self.variables[declaration["id"]] = carrier
-        if not is_shared and storage != STATIC_STORAGE:
-            self.graph.owners[carrier] = {self.function}
+        if not has_linkage and storage != STATIC_STORAGE:
+            self.graph.seen_by[carrier] = {self.function}
         return carrier
 
     def literal(self, literal: dict) -> str:
@@ -187,11 +214,11 @@ class Origins:
         kind, parts = lvalue["kind"], inner(lvalue)
         if kind == REFERENCE:
             return self.variables.get(lvalue["referencedDecl"]["id"], memory_of(UNKNOWN_TYPE))
-        if kind == MEMBER:
+        if kind == MEMBER and lvalue.get("referencedMemberDecl") not in self.bit_fields:
             return self.members.get(lvalue.get("referencedMemberDecl"), memory_of(UNKNOWN_TYPE))
         if kind == COMPOUND_LITERAL:
             return self.literal(lvalue)
-        if kind == SUBSCRIPT or lvalue.get("opcode") == DEREFERENCE:
+        if any(map(is_a_pointer, parts)) and (kind == SUBSCRIPT or lvalue.get("opcode") == DEREFERENCE):
             arrays = [array for array in map(without_parentheses, parts) if array.get("castKind") == ARRAY_DECAY]
             return self.place(*inner(arrays[0])) if arrays else memory_of(self.type_of(lvalue))
         return memory_of(UNKNOWN_TYPE)
@@ -200,7 +227,7 @@ class Origins:
         lvalue = without_parentheses(lvalue)
         kind, opcode, place = lvalue["kind"], lvalue.get("opcode"), self.type_of(lvalue)
         if kind == REFERENCE and lvalue["referencedDecl"]["kind"] == FUNCTION_DECL:
-            return ()
+            return (Flow(Maker(Form.CODE, self.key_of(lvalue["referencedDecl"]["name"]))),)
         if kind in (REFERENCE, COMPOUND_LITERAL) or kind in LITERALS:
             return (Flow(Maker(Form.WHOLE, place)),)
         if kind == MEMBER or opcode in PARTS_OF_A_COMPLEX:
@@ -222,13 +249,13 @@ class Origins:
         return element(behind(self.type_of(pointer)))
 
     def moved(self, pointer: dict, step: dict | None = None) -> Iterable[Flow]:
-        if step is not None and without_casts(step).get("value") == NOTHING:
+        if step is not None and without_casts(step).get("value") == ZERO:
             return self.made(pointer)
         return (flow._replace(steps=flow.steps | {self.step_behind(pointer)}) for flow in self.made(pointer))
 
-    def made(self, value: dict) -> Iterable[Flow]:
+    def made(self, value: dict) -> tuple[Flow, ...]:
         read = READERS.get(_form_of(value))
-        return (UNKNOWN,) if read is None else read(self, value)
+        return tuple(read(self, value) if read else ()) or (UNKNOWN,)
 
     def of_its_parts(self, node: dict) -> Iterable[Flow]:
         return chain.from_iterable(map(self.made, inner(node)))
@@ -247,7 +274,11 @@ class Origins:
         return self.of_the_last(block)
 
     def of_no_place(self, node: dict) -> Iterable[Flow]:
-        return ()
+        return (NOTHING,)
+
+    def of_another_pointer(self, cast: dict) -> Iterable[Flow]:
+        [pointer] = inner(cast)
+        return self.made(pointer) if is_a_pointer_type(self.type_of(pointer)) else (UNKNOWN,)
 
     def of_the_place(self, node: dict) -> Iterable[Flow]:
         return (Flow(self.place(node if node["kind"] == MEMBER else inner(node)[0])),)
@@ -258,36 +289,47 @@ class Origins:
     def of_a_sum(self, node: dict) -> Iterable[Flow]:
         return self.behind_an_index(node) if is_a_pointer(node) else (UNKNOWN,)
 
+    def of_a_constant(self, number: dict) -> Iterable[Flow]:
+        return (NOTHING if _names_no_object(number) else UNKNOWN,)
+
     def of_a_number(self, node: dict) -> Iterable[Flow]:
         [number] = inner(node)
         if _names_no_object(number):
-            return ()
+            return (NOTHING,)
         return self.made(number) if is_whole(self.type_of(number)) else (UNKNOWN,)
 
+    def named_by(self, call: dict) -> str:
+        block = f"{self.number}:{call['id']}"
+        self.graph.blocks[block] = self.function
+        return block
+
     def of_a_call(self, call: dict) -> Iterable[Flow]:
-        name, arguments, block = called_function(call), inner(call)[1:], f"{self.number}:{call['id']}"
-        self.graph.note_a_block(block, self.function)
+        name, arguments, block = called_function(call), inner(call)[1:], self.named_by(call)
         if name is None or name in self.functions:
-            return (Flow(result_of(ANY_FUNCTION if name is None else self.key_of(name)), call=block),)
+            return (Flow(result_of(block)),)
         library, new = library_function(call), Flow(Maker(Form.BLOCK, block))
-        if library is None or not is_a_pointer(call):
+        if library is None or not is_a_pointer(call) or library.result is Result.UNKNOWN:
             return (UNKNOWN,)
-        first = () if library.result in (Result.NO_PLACE_OF_THE_PROGRAM, Result.A_NEW_BLOCK) else arguments[:1]
+        if library.result is Result.AN_OBJECT_OF_THE_LIBRARY:
+            return (Flow(Maker(Form.WHOLE, behind(self.type_of(call)))),)
+        first = () if library.result is Result.A_NEW_BLOCK else arguments[:1]
         flows = chain.from_iterable(map(self.moved if library.result is Result.INSIDE_ITS_ARGUMENT else self.made, first))
         return chain(flows, (new,) if library.result in (Result.A_NEW_BLOCK, Result.A_MOVED_BLOCK) else ())
 
 
 READERS: dict[str, Reader] = {
-    **dict.fromkeys((OTHER_TYPE, "NoOp", "PointerToIntegral"), Origins.of_its_parts),
+    OTHER_TYPE: Origins.of_another_pointer,
+    **dict.fromkeys(("NoOp", "PointerToIntegral"), Origins.of_its_parts),
     **dict.fromkeys((PARENTHESES, INITIALISER_LIST, f"{UNARY_OPERATOR} {EXTENSION}"), Origins.of_its_parts),
     **dict.fromkeys(("ConditionalOperator", "ChooseExpr"), Origins.of_its_arms),
     CONDITIONAL_WITHOUT_A_MIDDLE: Origins.of_the_first_and_the_last,
     **dict.fromkeys((f"{BINARY_OPERATOR} {ASSIGNMENT}", f"{BINARY_OPERATOR} {ONLY_THE_LAST}"), Origins.of_the_last),
     STATEMENT_EXPRESSION: Origins.of_the_last_statement,
-    **dict.fromkeys((NULL_POINTER, "FunctionToPointerDecay", "BuiltinFnToFnPtr", "ImplicitValueInitExpr"), Origins.of_no_place),
+    **dict.fromkeys((NULL_POINTER, "BuiltinFnToFnPtr", "ImplicitValueInitExpr"), Origins.of_no_place),
     **dict.fromkeys((LOAD, MEMBER, COMPOUND_ASSIGNMENT, f"{UNARY_OPERATOR} ++", f"{UNARY_OPERATOR} --"), Origins.of_the_place),
-    **dict.fromkeys((ARRAY_DECAY, f"{UNARY_OPERATOR} {ADDRESS_OF}"), Origins.of_the_address),
+    **dict.fromkeys((ARRAY_DECAY, "FunctionToPointerDecay", f"{UNARY_OPERATOR} {ADDRESS_OF}"), Origins.of_the_address),
     **dict.fromkeys((f"{BINARY_OPERATOR} +", f"{BINARY_OPERATOR} -"), Origins.of_a_sum),
     **dict.fromkeys(("IntegralCast", INTEGER_TO_POINTER), Origins.of_a_number),
+    INTEGER_LITERAL: Origins.of_a_constant,
     CALL: Origins.of_a_call,
 }

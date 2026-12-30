@@ -8,8 +8,8 @@ import known_object_support
 import pytest
 from known_object_support import cbmc, failed, read_unit
 from known_writes_support import (
-    BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, FILES, HELD, HELPERS, KNOWN, OTHER_FILES, READING, UNKNOWN_DECLARATIONS, UNSEEN, alone, file_of, forms,
-    functions,
+    BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, FILES, HELD, HELPERS, KNOWN, OTHER_FILES, REACHED, READING, UNKNOWN_DECLARATIONS, UNSEEN, alone, file_of,
+    forms, functions,
 )
 
 from leanc.backends.cbmc.insertions import PointerChecks
@@ -20,7 +20,7 @@ from leanc.lang.clang_ast import VAR_DECL
 from leanc.rules.clang_nodes import CALL, Unit, called_function, nodes
 from leanc.rules.clang_tree import KEPT_CHILDREN, children
 from leanc.rules.cut_pointers import may_cut_a_pointer
-from leanc.rules.known_forms import ATOMIC_ACCESS, ATOMIC_ACCESSES, ATTRIBUTES, CONVERSIONS, LIBRARY, NODES, OPERATORS, has_an_unknown_form
+from leanc.rules.known_forms import ATOMIC_ACCESS, ATOMIC_ACCESSES, ATTRIBUTES, CONVERSIONS, LIBRARY, NODES, OPERATORS, unknown_forms
 from leanc.rules.loose_pointers import Loose, loose_pointers
 from leanc.rules.pointer_sources import CONDITIONAL_WITHOUT_A_MIDDLE
 
@@ -32,14 +32,14 @@ def handed_over(tmp_path: Path, text: str) -> ReadUnit:
 
 
 def the_tables_refuse(units: Sequence[Unit]) -> bool:
-    return has_an_unknown_form(units) or loose_pointers(units) != set()
+    return any(unknown_forms(units)) or any(loose_pointers(units))
 
 
 def functions_alone(unit: Unit) -> Iterator[Unit]:
     shared = [declaration for declaration in unit.declarations if not declaration.get("name", "").startswith("form_")]
     for declaration in unit.declarations:
         if declaration not in shared:
-            yield Unit(unit.name, [*shared, declaration])
+            yield Unit(unit.name, [*shared, {**declaration, "name": "main"}])
 
 
 def test_every_known_write_that_leaves_its_place_fails_a_check(tmp_path):
@@ -83,6 +83,12 @@ def test_an_ordinary_write_keeps_its_place(kept, name):
 @pytest.mark.parametrize("name", UNKNOWN_DECLARATIONS)
 def test_a_declaration_that_no_table_names_may_cut_a_pointer(tmp_path, name):
     assert the_tables_refuse([read_unit(tmp_path, alone("one.level = 1;", UNKNOWN_DECLARATIONS[name])).tree])
+
+
+@pytest.mark.parametrize("name", REACHED)
+def test_only_code_that_can_run_has_to_be_known(tmp_path, name):
+    helpers, statement, may_cut = REACHED[name]
+    assert the_tables_refuse([read_unit(tmp_path, alone(statement, helpers=helpers)).tree]) == may_cut
 
 
 INVENTED = {
@@ -131,14 +137,14 @@ def test_the_functions_that_only_read_write_nothing(tmp_path):
 def test_a_walk_through_an_object_made_arbitrary_is_refuted(tmp_path):
     statement = "one.next = &end; void __CPROVER_havoc_object(void *); __CPROVER_havoc_object(&one); __CPROVER_assert(cells(&one) > 0, \"walked\");"
     read = read_unit(tmp_path, alone(statement, helpers=HELPERS))
-    assert not has_an_unknown_form([read.tree]) and failed(cbmc(tmp_path, read.text, known_object_support._own_models(tmp_path, read)))
+    assert not any(unknown_forms([read.tree])) and failed(cbmc(tmp_path, read.text, known_object_support._own_models(tmp_path, read)))
 
 
 @pytest.mark.parametrize("name", FILES)
 def test_the_files_of_a_program_are_read_together(tmp_path, name):
     first, is_known = FILES[name]
     units = [read_unit(tmp_path, text).tree for text in (file_of(first), *(file_of(text, with_records=False) for text in OTHER_FILES[name]))]
-    assert the_tables_refuse(units) != is_known and not the_tables_refuse(units[1:])
+    assert the_tables_refuse(units) != is_known
 
 
 def test_a_call_without_its_last_argument_is_no_known_call(tmp_path):
@@ -146,7 +152,7 @@ def test_a_call_without_its_last_argument_is_no_known_call(tmp_path):
     assert not the_tables_refuse([unit])
     [call] = [node for node in unit.nodes() if node["kind"] == CALL and called_function(node) == "memset"]
     children(call).pop()
-    assert has_an_unknown_form([unit])
+    assert any(unknown_forms([unit]))
 
 
 def test_a_program_that_cannot_be_read_may_cut_a_pointer(tmp_path):
@@ -156,4 +162,4 @@ def test_a_program_that_cannot_be_read_may_cut_a_pointer(tmp_path):
     plain = value[0]
     for _ in range(sys.getrecursionlimit()):
         value[0] = {"kind": CONDITIONAL_WITHOUT_A_MIDDLE, "type": plain["type"], KEPT_CHILDREN: [value[0], plain]}
-    assert loose_pointers([unit]) == {Loose.NESTED_TOO_DEEPLY}
+    assert [doubt.why for doubt in loose_pointers([unit])] == [Loose.NESTED_TOO_DEEPLY.value]

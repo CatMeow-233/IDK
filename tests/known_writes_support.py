@@ -10,6 +10,7 @@ long strtoimax(const char *, char **, int); unsigned long strtoumax(const char *
 long __isoc23_strtol(const char *, char **, int); long long __isoc23_strtoll(const char *, char **, int); unsigned long __isoc23_strtoul(const char *, char **, int);
 unsigned long long __isoc23_strtoull(const char *, char **, int); long __isoc23_strtoimax(const char *, char **, int); unsigned long __isoc23_strtoumax(const char *, char **, int);
 void *malloc(unsigned long); void *calloc(unsigned long, unsigned long); void *realloc(void *, unsigned long); void free(void *); unsigned long strlen(const char *);
+char *strstr(const char *, const char *); void *memchr(const void *, int, unsigned long);
 """
 DECLARATIONS = f"""# 1 "{SOURCE}"
 typedef unsigned size; unsigned long nondet_ulong(void); int nondet_int(void); _Bool nondet_bool(void); void __CPROVER_assume(_Bool);
@@ -20,6 +21,8 @@ struct cell { struct part part; size level; char name[4]; struct cell *next; cha
     size lanes __attribute__((vector_size(8))); struct cell *behind_lanes; _Complex float waves[1]; struct cell *behind_waves; _Atomic size counts[2]; struct cell *last; long when; float share; enum hue hue; };
 struct table { size count, more; struct { struct cell *link; } rows[2]; }; struct slot { size kind, more; union { struct cell *link; void *any; } as; };
 struct longer { struct part part; struct cell *link; size low, high; }; struct other { struct cell *link; size low, high, a, b; }; struct front { struct cell *first; size low, high; }; struct view { size *at; };
+struct span { char *at; size left; }; union tail { char *at; unsigned long number; }; struct linked { struct cell *first, *second; size low, high; struct cell *last; };
+struct bits_first { size a; size : 3; struct part *at; };
 union kept { struct cell *cell; unsigned long number; }; union shown { struct cell *cell; struct two *two; }; union halves { struct cell *cell; size half[2]; }; union shared { struct cell *cell; double share; };
 static struct cell end, one;
 """
@@ -27,6 +30,18 @@ HELPERS = """static void *spare; static size *seen; static void put(size *at, in
 static size *same(size *at) { return at; } static void give(void **to, void *from) { *to = from; } static struct view view_of(size *at) { struct view view = {at}; return view; } static unsigned long passed(unsigned long n) { return n; }
 static void *again(void) { static void *block; if (!block) block = malloc(sizeof(struct longer)); return block; }
 static int cells(const struct cell *cell) { int count = 0; for (; cell; cell = cell->next) count++; return count; }
+static struct cell *copied(const struct cell *cell) { struct cell *copy = malloc(sizeof *copy); if (copy) *copy = *cell; return copy; }
+static struct cell *cleared(unsigned long n) { struct part *part = (struct part *)copied(&one); if (part) memset(part, 0, n); return (struct cell *)part; }
+static struct cell *wiped(unsigned long n) { void *bytes = copied(&one); if (bytes) memset(bytes, 0, n); return bytes; }
+static void *twin(const void *from, unsigned long n) { void *to = malloc(n); if (to) memcpy(to, from, n); return to; }
+static struct cell *twin_cleared(unsigned long n) { struct part *part = twin(&one, sizeof one); if (part) memset(part, 0, n); return (struct cell *)part; }
+static struct two *hidden(struct cell *cell) { struct front *front = malloc(sizeof *front); if (front) front->first = cell; return (struct two *)front; }
+static struct front *shown_again(struct cell *cell, _Bool rare) { struct two *two = hidden(cell); if (two) two->b *= !rare; return (struct front *)two; }
+static struct part *private_part; static void keep_part(struct cell *cell) { extern struct part *private_part; private_part = (struct part *)cell; }
+static struct part *later_part; static void keep_later(struct cell *cell) { later_part = (struct part *)cell; } extern struct part *later_part;
+static void wipe_part(struct part *part, _Bool rare) { memset(part, 0, rare ? 12 : 8); } static void wipe_later(_Bool rare) { memset(later_part, 0, rare ? 12 : 8); }
+static void with_a_part(void (*use)(struct part *, _Bool), struct part *part, _Bool rare) { use(part, rare); } struct part *nondet_part(void); struct cell nondet_cell(void);
+struct hold { struct part *part; size n; }; typedef union { size *at; struct cell *cell; } either_way __attribute__((transparent_union)); static void put_any(either_way to, int i) { to.at[i] = 0; }
 """
 ROOM = "(rare ? 6 : 0)"
 HELD_PLACES = {
@@ -162,6 +177,46 @@ CUT = {
     "a character found behind a member": "{ char *found = strchr(&one.mark, 'a'); if (found) *found = 0; }",
     "strcpy() as a value": "{ char *(*copy)(char *, const char *) = strcpy; copy(&one.mark, rare ? \"abcdef\" : \"\"); }",
     "a function without a model": "{ void swab(const void *, void *, long); swab(&end, &one.level, rare ? 12 : 4); }",
+    "a part of a block that another function made": "{ struct cell *copy = cleared(rare ? 12 : 8); if (copy) one.next = copy->next; }",
+    "bytes of a block that another function made": "{ struct cell *copy = wiped(rare ? 12 : 8); if (copy) one.next = copy->next; }",
+    "a part of a block that another function copied": "{ struct cell *copy = twin_cleared(rare ? 12 : 8); if (copy) one.next = copy->next; }",
+    "a block that three functions see": "{ struct front *front = shown_again(&end, rare); if (front) one.next = front->first; }",
+    "a private variable that a block declares again": "{ keep_part(&one); memset(private_part, 0, rare ? 12 : 8); }",
+    "a private variable that the file declares again": "{ keep_later(&one); wipe_later(rare); }",
+    "a pointer that __sync_val_compare_and_swap() gives": "{ static struct part *part; part = (struct part *)&one; struct part *again = __sync_val_compare_and_swap(&part, 0, 0); wipe_part(again, rare); }",
+    "a pointer that __sync_lock_test_and_set() gives": "{ static struct part *part; part = (struct part *)&one; struct part *again = __sync_lock_test_and_set(&part, 0); wipe_part(again, rare); }",
+    "a pointer that the harness leaves open": "{ struct part *part = nondet_part(); __CPROVER_assume(part == (struct part *)&one); wipe_part(part, rare); }",
+    "a pointer without a value": "{ struct part *part; __CPROVER_assume(part == (struct part *)&one); wipe_part(part, rare); }",
+    "a pointer without a value on one path": "{ struct part *part; if (form > 9) part = &end.part; __CPROVER_assume(form > 9 || (struct part *)&one == part); wipe_part(part, rare); }",
+    "a member that the harness leaves open": "{ struct cell cell = nondet_cell(); __CPROVER_assume(cell.next == (struct cell *)&one.tail); cell.next->part.low = 0; }",
+    "a member of a block without a value": "{ struct hold *hold = malloc(sizeof *hold), other = {&end.part, 1}; if (hold) { __CPROVER_assume(hold->part == (struct part *)&one); wipe_part(hold->part, rare); wipe_part(other.part, 0); } }",
+    "a pointer that nothing gives a value": "{ static struct part *part; if (part) wipe_part(part, rare); }",
+    "a part behind a function pointer": "{ void (*const use[1])(struct part *, _Bool) = {wipe_part}; with_a_part(use[0], (struct part *)&one, rare); }",
+    "a function pointer that nothing gives a value": "{ static void (*use)(struct part *, _Bool); if (use) { void (*const other)(struct part *, _Bool) = wipe_part; other(&one.part, 0); use((struct part *)&one, rare); } }",
+    "an argument of several types": f"put_any(&one.level, {FAR});",
+    "the end of a number in a record": "{ struct span span = {0, 0}; strtol(one.name, (char **)&span, 10); span.at[rare ? 8 : 0] = 0; }",
+    "the end of a number in a union": "{ union tail tail; strtol(one.name, (char **)&tail, 10); tail.at[rare ? 8 : 0] = 0; }",
+    "a text over a record": "strcpy((char *)&one, rare ? \"abcdefghijkl\" : \"\");",
+    "a number in a vector": "{ union kept kept = {&one}; unsigned long lanes __attribute__((vector_size(16))) = {kept.number, 0}, more __attribute__((vector_size(16))) = {8 * rare, 0}; lanes += more;"
+    " kept.number = lanes[0]; kept.cell->part.low = 0; }",
+    "a vector as a number": "{ union kept kept = {&one}; size lanes __attribute__((vector_size(8))) = (size __attribute__((vector_size(8))))kept.number; lanes[0] += rare ? 8 : 0; kept.number = (unsigned long)lanes;"
+    " kept.cell->part.low = 0; }",
+    "a bit-field beside a number": "{ union kept kept = {&end}; union { unsigned long number; unsigned long low : 32; } split = {kept.number}; split.low *= !rare; kept.number = split.number; one.next = kept.cell; }",
+    "a number in a bit-field": "{ union kept kept = {&end}; struct { unsigned long low : 60, high : 4; } bits = {kept.number, 0}; kept.number = bits.low; one.next = kept.cell; }",
+    "two unnamed views of one place": "{ union { struct { struct cell *cell; }; struct { unsigned long number; }; } view = {{&one}}; view.number += 8 * rare; view.cell->part.low = 0; }",
+    "a number in a packed record": "{ union kept kept = {&end}; struct __attribute__((packed)) { size mark; unsigned long number; size more; } note = {1, kept.number, 2}; memset(&note, 0, 8 * rare); kept.number = note.number; one.next = kept.cell; }",
+    "a number in a type of a smaller alignment": "{ typedef unsigned long loose __attribute__((aligned(4))); union kept kept = {&end}; struct { size mark; loose number; } note = {1, kept.number}; memset(&note, 0, 8 * rare);"
+    " kept.number = note.number; one.next = kept.cell; }",
+    "links with an attribute": "{ typedef struct cell *link; struct { size low, high; struct { link __attribute__((btf_type_tag(\"own\"))) links[2]; } in; } tagged = {1, 2, {{&end}}}; memset(&tagged, 0, rare ? 12 : 8);"
+    " one.next = tagged.in.links[0]; }",
+    "a row over one link": "{ struct front front = {0, 1, 2}; struct cell *(*pair)[2] = (struct cell *(*)[2])&front.first; (*pair)[1] = &end; front.low *= !rare; one.next = (*pair)[1]; }",
+    "a longer row of links": "{ struct { struct cell *links[2]; size low, high; } table = {{0}, 1, 2}; struct cell *(*row)[4] = (struct cell *(*)[4])table.links; (*row)[2] = &end; table.low *= !rare; one.next = (*row)[2]; }",
+    "a member behind an unnamed bit-field": "{ struct bits_first first = {1, (struct part *)&one}; wipe_part(first.at, rare); }",
+    "strchr() as a value": f"{{ char *(*const find)(const char *, int) = strchr; char *at = find(&one.mark, 0); if (at) at[{FAR}] = 0; }}",
+    "a moved block of another type": "{ struct longer *longer = malloc(sizeof *longer); if (longer) { longer->link = &end; struct other *other = realloc(longer, sizeof *other); if (other) { other->high *= !rare;"
+    " longer = realloc(other, sizeof *longer); if (longer) one.next = longer->link; } } }",
+    "realloc() as a value": "{ void *(*const again)(void *, unsigned long) = realloc; struct longer *longer = malloc(sizeof *longer); if (longer) { longer->link = &end; struct other *other = again(longer, sizeof *other);"
+    " if (other) { other->high *= !rare; longer = again(other, sizeof *longer); if (longer) one.next = longer->link; } } }",
     "a cast to a union": "{ union shown shown = (union shown)&one; shown.two->b = 0; }",
     "a record from the arguments": "{ __builtin_va_list list; struct front front = __builtin_va_arg(list, struct front); one.next = front.first; }",
 }
@@ -228,43 +283,88 @@ KNOWN = {
     "one member as bytes": "{ struct cell *cell = &end; memset(&one.next, 0, sizeof one.next); memcpy(&one.last, &cell, sizeof cell); memcpy(&one.part, &end.part, sizeof one.part); }",
     "a sum in a member": "{ size sum; __builtin_add_overflow(one.level, 1u, &sum); one.level = sum; }",
     "the first element behind a member": "{ size *at = &one.level; at[0] = 1; }",
+    "commands and tests behind pointers": "{ static int (*const commands[])(struct front *, int) = {first_low, first_high}; struct front front = {&one, 1, 2}; one.level = commands[form & 1](&front, 1); one.level += any_cell(is_level, &one, 2); }",
+    "blocks that are kept to be freed": "{ struct cell *cell = noted(sizeof *cell); struct front *front = noted(sizeof *front); if (cell && front) { cell->next = &end; front->first = cell; } free_all(); }",
+    "an allocator that a member names": "{ struct space space = {made}; struct cell *cell = space.get(sizeof *cell); struct front *front = space.get(sizeof *front); if (cell && front) { cell->next = &end; front->first = cell; } }",
+    "a block that a helper looks at": "{ struct cell *cell = looked_at(sizeof *cell); struct front *front = looked_at(sizeof *front); if (cell && front) { cell->next = &end; front->first = cell; } }",
+    "a block of two kinds": "{ struct shape *shape = form ? circle() : square(); if (shape) { shape->next = 0; one.level = shape->kind; free(shape); } }",
+    "a record of its own in each of two functions": "{ one.level = depth_of(&one) + size_of(&one); }",
+    "a type of its own in each of two functions": "{ one.level = first_of(&one) + last_of(&one); }",
+    "an argument of several types": "{ set_any(&one.level); set_any(&one); }",
+    "a character of a text": "{ char *at = strstr(one.name, \"a\"), *other = memchr(one.name, 'a', sizeof one.name); if (at) *at = 0; if (other) *other = 0; }",
+    "a number that is zero": "{ union kept kept = {&one}; kept.number = 0; kept.number = 0ul; kept.cell = &one; kept.cell->level = 1; }",
+    "a pointer that an assumption compares": "{ struct cell *cell = form ? &one : &end; __CPROVER_assume(cell == &one || cell != 0); cell->level = 1; }",
     "an address that is only compared": "{ size *at = &one.level, *behind = &at[1]; if (at != behind) *at = 1; }",
     "the start of a pointer": "{ struct cell *cell = &one; cell[0].level = 1; *(cell + 0) = end; one.next = &end + 0; }",
 }
 FEW_HELPERS = """static void *made(unsigned long length) { void *block = malloc(length); if (block) memset(block, 0, length); return block; } static void set(size *at) { *at = 1; }
+static int first_low(struct front *front, int n) { front->low = n; return n; } static int first_high(struct front *front, int n) { front->high = n; return n; } static int is_level(const struct cell *cell, int n) { return cell->level == (size)n; }
+static int any_cell(int (*test)(const struct cell *, int), const struct cell *cell, int n) { for (; cell; cell = cell->next) if (test(cell, n)) return 1; return 0; } struct space { void *(*get)(unsigned long); };
+struct noted { void *block; struct noted *next; }; static struct noted *all; static void *noted(unsigned long n) { struct noted *note = malloc(sizeof *note); void *block = malloc(n); if (!note || !block) return 0;
+    note->block = block; note->next = all; all = note; return block; } static void free_all(void) { while (all) { struct noted *next = all->next; free(all->block); free(all); all = next; } }
+static void look(const void *block) { __CPROVER_assume(block != 0); } static void *looked_at(unsigned long n) { void *block = malloc(n); look(block); return block; }
+struct shape { int kind; struct shape *next; }; struct circle { struct shape shape; double radius; }; struct square { struct shape shape; int side, more; };
+static struct shape *circle(void) { struct circle *made = malloc(sizeof *made); if (made) made->shape.kind = 1; return (struct shape *)made; }
+static struct shape *square(void) { struct square *made = malloc(sizeof *made); if (made) { made->shape.kind = 2; made->side = 1; } return (struct shape *)made; }
+static int size_of(struct cell *cell) { struct frame { struct cell *cell; } frames[2] = {{cell}}, frame = (struct frame){frames[0].cell}; return frame.cell->next != 0; }
+static int depth_of(struct cell *cell) { struct frame { struct cell *cell; int depth; } frames[2] = {{cell, 1}}, frame = (struct frame){frames[0].cell, 2}; return frame.cell->next ? frame.depth : 0; }
+static int first_of(struct cell *cell) { typedef struct { struct cell *cell; } place; place places[2] = {{cell}}, *at = places; at->cell = cell->next; return at->cell != 0; }
+static int last_of(struct cell *cell) { typedef struct { int n; struct cell *cell; } place; place places[2] = {{1, cell}}, *at = places; at->cell = cell->next; return at->n; }
+typedef union { size *at; struct cell *cell; } any_place __attribute__((transparent_union)); static void set_any(any_place to) { *to.at = 1; }
 static void wipe(void *place, unsigned long length) { memset(place, 0, length); } static void give(void **to, void *from) { *to = from; }
 """
 UNKNOWN_DECLARATIONS = {
     "code at file scope": "__asm__(\".globl other\");", "a second name of an object": "static size first[4]; extern size second[4] __attribute__((alias(\"first\")));",
-    "an argument of several types": "typedef union { size *at; int *number; } any __attribute__((transparent_union)); void take(any);",
     "a packed enumeration": "enum __attribute__((packed)) small { NO, YES };", "a layout of another compiler": "struct __attribute__((ms_struct)) laid { char a : 2; int b : 3; };",
     "an array that another member counts": "struct counted { int length; size *at[] __attribute__((counted_by(length))); };",
-    "code that runs at the end of a block": "static void drop(size *at) { at[1] = 0; } static void early(void) { size word __attribute__((cleanup(drop))) = 1; }",
+    "code that runs at the end of a block": "static void drop(size *at) { at[1] = 0; } __attribute__((constructor)) static void early(void) { size word __attribute__((cleanup(drop))) = 1; }",
 }
 
 
-CALLS_SWAB = "void swab(const void *, void *, long); static void swapped(void) { swab(&end, &one.level, 12); }"
+SWAPS = "void swab(const void *, void *, long); static void swapped(void) { swab(&end, &one.level, 12); } "
+REACHED = {
+    "a function that nothing calls": (SWAPS, "", False),
+    "a function that main() calls": (SWAPS, "swapped();", True),
+    "a function in a table that nothing names": (f"{SWAPS} static void (*const table[])(void) = {{swapped}}; static void run(void) {{ table[0](); }}", "", False),
+    "a function in a table": (f"{SWAPS} static void (*const table[])(void) = {{swapped}}; static void run(void) {{ table[0](); }}", "run();", True),
+    "a function that runs before main()": (f"{SWAPS} __attribute__((constructor)) static void early(void) {{ swapped(); }}", "", True),
+    "a second name of a function": (f"{SWAPS} void other_name(void) __asm__(\"swapped\");", "other_name();", True),
+    "a second name of a variable": ("extern size other_level __asm__(\"level\");", "", True),
+    "a second name in a header of the system": ("\n# 1 \"/usr/include/names.h\" 1 3\nextern int other_name(int) __asm__(\"swapped\");\n# 2 \"src/impl.c\" 2\n", "", False),
+    "a register that has a name": ("", "{ register int held __asm__(\"ecx\") = form; (void)held; }", False),
+}
+
+
+CALLS_SWAB = "void swab(const void *, void *, long); void set(void); int main(void) { swab(&end, &one.level, 12); set(); return 0; }"
+ITEM = "struct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; void set(struct item *item)"
+OTHER_RECORD = "struct other { size low, high; struct cell *link; };"
+SETS_ITS_OWN = f"{OTHER_RECORD} static struct other own; static void put(struct other *other) {{ other->low = 1; }} void set(void) {{ put(&own); }}"
 FILES = {
-    "a record of both files": ("struct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; static size read(struct item *item) { return item->next->level = *item->as.at; }", True),
-    "one name for two records": ("static struct other kept; static void put(struct other *other) { other->low = 1; } static void start(void) { put(&kept); }", True),
-    "a record without a name beside two records of one name": (
-        "struct wrap { struct { struct other *at; size count; } in; size more; }; static struct wrap wrap; static void start(void) { __typeof__(wrap.in) *in = (void *)&wrap; in->count = 1; }", True,
+    "a record of both files": (
+        f"{ITEM}; int main(void) {{ static size level; struct item last = {{1, {{&level}}}}, item = {{2, {{&level}}, &last}}; set(&item); item.next->level = *item.as.at; return 0; }}", True,
     ),
-    "one name for two records behind void": ("void take(void *); static struct other kept; static void start(void) { take(&kept); }", False),
+    "one name for two records": ("static struct other kept; static void put(struct other *other) { other->low = 1; } void set(void); int main(void) { put(&kept); set(); return 0; }", True),
+    "a record without a name beside two records of one name": (
+        "struct wrap { struct { struct other *at; size count; } in; size more; }; static struct wrap wrap; void set(void);"
+        " int main(void) { __typeof__(wrap.in) *in = (void *)&wrap; in->count = 1; set(); return 0; }", True,
+    ),
+    "one name for two records behind void": ("void take(void *); static struct other kept; int main(void) { take(&kept); return 0; }", False),
     "a private function of another file": (CALLS_SWAB, False),
+    "a union that another file cuts": ("extern union halves cut; void half(_Bool); int main(int rare, char **more) { cut.cell = &end; half(rare); one.next = cut.cell; return 0; }", False),
+    "a pointer that another file uses": ("struct part *part; void wipe_it(_Bool); int main(int rare, char **more) { part = (struct part *)&one; wipe_it(rare); return 0; }", False),
     "a pointer kept by a file that does not know the record": (
-        "void keep(struct other **, struct other *); static struct longer longer; static void start(void) { struct other *kept; keep(&kept, (struct other *)&longer); kept->low = 0; }", False,
+        "void keep(struct other **, struct other *); static struct longer longer; int main(void) { struct other *kept; keep(&kept, (struct other *)&longer); kept->low = 0; return 0; }", False,
     ),
 }
 OTHER_FILES = {
-    "a record of both files": ("\n\nstruct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; static void set(struct item *item) { item->level = 1; }",),
-    "one name for two records": ("struct other { size low, high; struct cell *link; }; static void set(struct other *other) { other->low = 1; }",),
-    "a record without a name beside two records of one name": ("struct other { size low, high; struct cell *link; }; static void set(struct other *other) { other->low = 1; }",),
-    "one name for two records behind void": ("struct other { size low, high; struct cell *link; }; void take(void *place) { struct other *other = place; other->low = 1; }",),
-    "a private function of another file": ("static void swab(const void *from, void *to, long length) { (void)from; (void)to; (void)length; }",),
-    "a pointer kept by a file that does not know the record": (
-        "struct other; void keep(struct other **at, struct other *other) { *at = other; }", "struct other { size low, high; struct cell *link; }; static void set(struct other *other) { other->low = 1; }",
-    ),
+    "a record of both files": (f"\n\n{ITEM} {{ item->next->level = 1; }}",),
+    "one name for two records": (SETS_ITS_OWN,),
+    "a record without a name beside two records of one name": (SETS_ITS_OWN,),
+    "one name for two records behind void": (f"{OTHER_RECORD} void take(void *place) {{ struct other *other = place; other->low = 1; }}",),
+    "a private function of another file": ("static void swab(const void *from, void *to, long length) { (void)from; (void)to; (void)length; } void set(void) { swab(0, 0, 0); }",),
+    "a union that another file cuts": ("union halves { struct cell *cell; size half[2]; } cut; void half(_Bool rare) { if (rare) cut.half[0] = 0; }",),
+    "a pointer that another file uses": ("struct part { size low, high; }; extern struct part *part; void wipe_it(_Bool rare) { memset(part, 0, rare ? 12 : 8); }",),
+    "a pointer kept by a file that does not know the record": ("struct other; void keep(struct other **at, struct other *other) { *at = other; }", SETS_ITS_OWN),
 }
 
 
@@ -274,19 +374,20 @@ def forms(statements: dict[str, str]) -> str:
 
 
 def file_of(declarations: str, *, with_records: bool = True) -> str:
-    return f"{DECLARATIONS}{RECORDS if with_records else 'struct cell;'}{declarations}\nint main(void) {{ return 0; }}\n"
+    return f"{DECLARATIONS}{RECORDS if with_records else 'struct cell;'}{declarations}\n"
 
 
 def functions(statements: dict[str, str], helpers: str = HELPERS) -> str:
-    lines = "".join(f"void form_{number}(int form, _Bool rare) {{ {statement} }}\n" for number, statement in enumerate(statements.values()))
-    return f"{DECLARATIONS}{RECORDS}{helpers}{lines}int main(void) {{ return 0; }}\n"
+    walk = "cells(&one); " * ("int cells(" in helpers)
+    lines = "".join(f"void form_{number}(int form, _Bool rare) {{ one.next = &end; {statement} {walk}}}\n" for number, statement in enumerate(statements.values()))
+    return f"{DECLARATIONS}{RECORDS}{helpers}{lines}"
 
 
 def alone(statement: str, declarations: str = "", helpers: str = "") -> str:
     return f"{DECLARATIONS}{declarations}{RECORDS}{helpers}int main(void) {{ int form = nondet_int(); _Bool rare = nondet_bool(); (void)form; {statement} return 0; }}\n"
 
 
-READERS = """strlen(one.name); strcmp(one.name, "a"); strncmp(one.name, "a", 2); strcasecmp(one.name, "a"); strncasecmp(one.name, "a", 2); memcmp(&one, &two, 4); puts(one.name); fputs(one.name, stdout);
+READERS = """strlen(one.name); strnlen(one.name, 4); __ctype_tolower_loc(); __ctype_toupper_loc(); strcmp(one.name, "a"); strncmp(one.name, "a", 2); strcasecmp(one.name, "a"); strncasecmp(one.name, "a", 2); memcmp(&one, &two, 4); puts(one.name); fputs(one.name, stdout);
     fputc('a', stdout); putc('a', stdout); printf("%s", one.name); fprintf(stdout, "%s", one.name); atoi(one.name); atol(one.name); atoll(one.name); atof(one.name); if (!one.next) __assert_fail(one.name, one.name, 1, one.name);
     (*__ctype_b_loc())[97]; *__errno_location() = 1; __builtin_expect(one.level, 1); __builtin_prefetch(&one); __builtin_constant_p(one.level); __builtin_object_size(&one, 0); __builtin_dynamic_object_size(&one, 0);
     __builtin_nan(""); __builtin_nanf(""); __CPROVER_assume(one.level == 1); __CPROVER_assert(one.level == 1, "level"); __CPROVER_r_ok(&one, 4); __CPROVER_w_ok(&one, 4); __CPROVER_rw_ok(&one, 4);
@@ -295,7 +396,7 @@ READERS = """strlen(one.name); strcmp(one.name, "a"); strncmp(one.name, "a", 2);
 READING = f"""{DECLARATIONS}struct file; extern struct file *stdout; int strcmp(const char *, const char *); int strncmp(const char *, const char *, unsigned long); int strcasecmp(const char *, const char *);
 int strncasecmp(const char *, const char *, unsigned long); int memcmp(const void *, const void *, unsigned long); int puts(const char *); int fputs(const char *, struct file *); int fputc(int, struct file *);
 int putc(int, struct file *); int printf(const char *, ...); int fprintf(struct file *, const char *, ...); int atoi(const char *); long atol(const char *); long long atoll(const char *); double atof(const char *);
-void __assert_fail(const char *, const char *, unsigned, const char *); const unsigned short **__ctype_b_loc(void); int *__errno_location(void); _Bool __CPROVER_r_ok(const void *, unsigned long);
+unsigned long strnlen(const char *, unsigned long); const int **__ctype_tolower_loc(void); const int **__ctype_toupper_loc(void); void __assert_fail(const char *, const char *, unsigned, const char *); const unsigned short **__ctype_b_loc(void); int *__errno_location(void); _Bool __CPROVER_r_ok(const void *, unsigned long);
 _Bool __CPROVER_w_ok(const void *, unsigned long); _Bool __CPROVER_rw_ok(const void *, unsigned long); _Bool __CPROVER_same_object(const void *, const void *); unsigned long __CPROVER_POINTER_OBJECT(const void *);
 long __CPROVER_POINTER_OFFSET(const void *); unsigned long __CPROVER_OBJECT_SIZE(const void *); _Bool __CPROVER_DYNAMIC_OBJECT(const void *); _Bool __CPROVER_LIVE_OBJECT(const void *);
 void __VERIFIER_assert(int); void __VERIFIER_assume(int); struct cell {{ size level; char name[4]; struct cell *next; }}; static struct cell two, one = {{1, "a", &two}};

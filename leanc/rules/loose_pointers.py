@@ -3,48 +3,74 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from enum import Enum
-from itertools import combinations, repeat
+from itertools import chain, combinations, islice, permutations, product, repeat
 from typing import NamedTuple
 
-from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY, VAR_DECL
+from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY, PLACE_KEY, RECORD_DECL, TYPEDEF_DECL, VAR_DECL
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, MEMBER, PARAMETER_DECL, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, UNEVALUATED, VARIABLE_ARGUMENT, Unit,
     called_function, inner, nodes, taken_addresses,
 )
-from leanc.rules.clang_tree import BIT_FIELD_MARK, CASTS, COMPOUND_ASSIGNMENT, CONSTANT_EXPR, INITIALISER_LIST, PARENTHESES, children, without_casts, without_parentheses
-from leanc.rules.known_forms import ATOMIC_ACCESS, LIBRARY, Library, Result, Writes, library_function
-from leanc.rules.made_pointers import ANY_FUNCTION, ANYWHERE, UNKNOWN, Flow, Form, Graph, Maker, Origins, member_of, memory_of, parameter_of, result_of
+from leanc.rules.clang_tree import CASTS, COMPOUND_ASSIGNMENT, CONSTANT_EXPR, INITIALISER_LIST, PARENTHESES, children, without_casts, without_parentheses
+from leanc.rules.known_forms import ATOMIC_ACCESS, LIBRARY, Doubt, Library, Result, Writes, library_function
+from leanc.rules.made_pointers import NOTHING, UNKNOWN, Flow, Form, Graph, Maker, Origins, kept, member_of, memory_of, parameter_of, result_of
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL
-from leanc.rules.place_types import BYTES, UNKNOWN_TYPE, VOID, PlaceTypes, Shapes, behind, element, has_a_name, is_a_pointer_type, is_a_row_of, is_whole
+from leanc.rules.place_types import (
+    BYTES, FUNCTION, UNKNOWN_TYPE, VOID, Shapes, TypesOfAFile, behind, element, is_a_pointer_type, is_whole, lies_in_the_rows_of, members_of, shown,
+)
 from leanc.rules.pointer_bytes import COPIERS, UNION, fields_of
-from leanc.rules.pointer_checks import INTEGER_TO_POINTER
+from leanc.rules.pointer_checks import INTEGER_TO_POINTER, code_run_by_assumptions
 from leanc.rules.pointer_sources import ASSIGNMENT, OTHER_TYPE, is_a_pointer, start_value
+from leanc.rules.reached_code import reached_declarations
+from leanc.rules.whole_pointers import as_a_count
 
 __all__ = ["Loose", "loose_pointers"]
 
 BYTE, RETURN, PRODUCT, INTEGER_LITERAL, A_POINTER, BYTES_OF_A_POINTER = "char", "ReturnStmt", "*", "IntegerLiteral", "void*", 8
-NEW_BLOCK = Flow(Maker(Form.BLOCK, "a block of a function that is called through a pointer"))
+COMPARED = frozenset({"==", "!=", "<", "<=", ">", ">=", "-"})
+PACKED, ALIGNED = frozenset({"PackedAttr", "MaxFieldAlignmentAttr"}), frozenset({"AlignedAttr"})
+WRITTEN_BY_LENGTH = frozenset({Writes.A_TEXT, Writes.BYTES, Writes.COPIED_BYTES})
 
 
 class Loose(Enum):
-    USED_AS_ANOTHER_TYPE = "a pointer is used as another type than the place that it was made for, or behind that place"
-    BLOCK_OF_SEVERAL_TYPES = "one block of the heap is used as two types, and one of them holds a pointer"
+    MADE_BY_NOTHING_KNOWN = "Lean C does not know for which object the pointer that is used here was made"
+    MADE_FOR_ANOTHER_TYPE = "a pointer that was made for {made} is used here as a pointer to {wanted}"
+    MOVED_BY_ANOTHER_TYPE = "a pointer that was made for {made} moved by the size of another type before it is used here"
+    WRITTEN_BEHIND_A_PART = "the length of this call may reach behind {wanted}, which is only a part of a record"
+    MOVED_OUT_OF_A_MEMBER = "a pointer to one member ({made}) may move to the members beside it"
+    WITHOUT_A_CHECK = "a pointer into an array of a struct is used here where no check holds it in the array"
+    BLOCK_OF_SEVERAL_TYPES = "one block of the heap is used as {made} and as {wanted}"
     MEMBERS_OF_A_UNION = "a union holds a pointer beside something that is no whole number and no pointer"
-    BYTES_OF_A_POINTER = "a library function may write a part of a pointer"
-    COPIED_AS_ANOTHER_TYPE = "a library function copies a pointer to a place of another type"
+    IN_A_PACKED_RECORD = "a pointer, or a number that may hold one, stands in a packed type"
+    BYTES_OF_A_POINTER = "this call may write a part of a pointer in {wanted}"
+    COPIED_AS_ANOTHER_TYPE = "this call copies {made} to {wanted}, and one of them holds a pointer"
+    PASSED_AS_ANOTHER_TYPE = "this call passes a pointer to a function that takes {wanted}"
     VARIABLE_ARGUMENT = "a pointer is read as the next argument, whatever type the caller gave"
-    UNKNOWN_RECORD = "an initialiser belongs to a record whose members are not known"
+    UNKNOWN_RECORD = "Lean C cannot read the members of {wanted}"
     NESTED_TOO_DEEPLY = "an expression is nested too deeply to be read"
 
 
 class _Use(NamedTuple):
     flows: tuple[Flow, ...]
     wanted: str
+    node: dict
     writes: Writes | None = None
 
+    def moves(self, maker: Maker) -> Maker:
+        return maker.moved(element(self.wanted)) if self.writes in WRITTEN_BY_LENGTH else maker
 
-def _is_a_parameter(declaration: dict) -> bool:
-    return declaration["kind"] == PARAMETER_DECL
+
+class _Seen(NamedTuple):
+    wanted: str
+    steps: frozenset[str]
+    is_cleared: bool
+    line: tuple[str, int]
+
+
+class _Call(NamedTuple):
+    block: str
+    callee: tuple[Flow, ...]
+    node: dict
 
 
 def _is_as_long_as_a_pointer(place: str) -> bool:
@@ -77,78 +103,145 @@ def _access_behind(lvalue: dict) -> dict | None:
 class _Program:
     def __init__(self, units: Sequence[Unit]) -> None:
         self.shapes, self.graph = Shapes(), Graph()
-        self.functions = {name: function for unit in units for name, function in unit.functions.items() if name not in unit.static_functions}
+        self.functions = {name for unit in units for name in unit.functions.keys() - unit.static_functions}
+        self.reached, self.assumed = reached_declarations(units), set(map(id, code_run_by_assumptions(units)))
+        self.parameters: dict[str, dict[str, str]] = {}
+        self.functions_as_values: set[str] = set()
         self.uses: list[_Use] = []
-        self.found: set[Loose] = set()
-        self.used_as: defaultdict[str, set[tuple[str, frozenset[str]]]] = defaultdict(set)
-        types = [PlaceTypes(unit, self.shapes, number) for number, unit in enumerate(units)]
-        codes = [_Code(self, unit, types[number], number) for number, unit in enumerate(units)]
-        self.shapes.numbers_hold_pointers = any(code.makes_a_pointer_of_a_number() for code in codes)
+        self.calls: list[_Call] = []
+        self.found: dict[Doubt, None] = {}
+        files = [TypesOfAFile(unit.declarations, self.shapes, number) for number, unit in enumerate(units)]
+        codes = [_Code(self, unit, files[number], number) for number, unit in enumerate(units)]
+        self.shapes.numbers_hold_pointers = any([code.makes_a_pointer_of_a_number() for code in codes])
         for code in codes:
             code.read()
+        read = set().union(*(code.read_members for code in codes))
         for code in codes:
-            code.join_members_of_unions({member for one in codes for member in one.read_members})
+            code.look_at_records(read)
 
-    def _stays(self, maker: Maker, *, is_a_byte: bool) -> bool:
-        is_one_step = all(self.shapes.are_one_type(step, maker.place) or (is_a_byte and step in (*BYTES, VOID)) for step in maker.steps)
-        return not maker.steps or (maker.form is not Form.PART and is_one_step)
+    def note(self, loose: Loose, node: dict, made: str = "", wanted: str = "") -> None:
+        self.found[Doubt.about(loose.value.format(made=shown(made), wanted=shown(wanted)), node)] = None
 
-    def is_made_for(self, maker: Maker, wanted: str) -> bool:
-        place, holds_a_pointer = maker.place, self.shapes.holds_a_pointer
+    def _is_of_its_type(self, maker: Maker, wanted: str) -> bool:
+        place, is_a_variable = maker.place, maker.form is Form.WHOLE
         if any(map(self.shapes.is_unknown, (place, wanted))):
             return False
-        if maker.form is Form.WHOLE and not holds_a_pointer(place) and not holds_a_pointer(wanted):
+        if not self.shapes.holds_a_pointer(place) and (wanted in BYTES or (is_a_variable and not self.shapes.holds_a_pointer(wanted))):
             return True
-        is_a_byte = wanted in BYTES and not holds_a_pointer(place)
-        is_one_type = is_a_row_of(wanted, place) or (self.shapes.are_one_type(place, wanted) and (maker.form is Form.WHOLE or self.shapes.carries(place)))
-        return (is_a_byte or is_one_type or self.shapes.is_the_first_member(wanted, place)) and self._stays(maker, is_a_byte=is_a_byte)
+        is_one_type = self.shapes.are_one_type(place, wanted) and (is_a_variable or lies_in_the_rows_of(wanted, place))
+        return is_one_type or self.shapes.is_the_first_member(wanted, place)
 
-    def _is_loose(self, use: _Use, maker: Maker) -> bool:
-        if use.writes in (Writes.A_TEXT, Writes.BYTES):
-            maker = maker.moved(element(use.wanted))
-        if maker.form is Form.BLOCK:
-            self.used_as[maker.place].add((element(use.wanted), maker.steps))
-            return False
+    def _is_moved_by_its_type(self, maker: Maker, wanted: str) -> bool:
+        is_a_byte, holds_a_pointer = wanted in BYTES, self.shapes.holds_a_pointer
+        if maker.form is Form.WHOLE and not holds_a_pointer(maker.place) and not holds_a_pointer(wanted):
+            return True
+        return all(self.shapes.are_one_type(step, maker.place) or (is_a_byte and step in (*BYTES, VOID)) for step in maker.steps)
+
+    def _why_loose(self, use: _Use, maker: Maker) -> Loose | None:
+        if maker.form is Form.UNKNOWN:
+            return Loose.MADE_BY_NOTHING_KNOWN
+        if not self._is_of_its_type(maker, use.wanted):
+            return Loose.MADE_FOR_ANOTHER_TYPE
+        is_a_part = maker.form is Form.PART or self.shapes.is_the_first_member(use.wanted, maker.place)
+        if is_a_part and use.writes in WRITTEN_BY_LENGTH and maker.steps == {element(use.wanted)}:
+            return Loose.WRITTEN_BEHIND_A_PART
+        if maker.form is Form.PART and maker.steps:
+            return Loose.MOVED_OUT_OF_A_MEMBER
+        if not self._is_moved_by_its_type(maker, use.wanted):
+            return Loose.MOVED_BY_ANOTHER_TYPE
         has_no_check = use.writes is Writes.ONE_UNCHECKED_ELEMENT or maker.was_a_number
-        is_unchecked = maker.form is Form.ELEMENT and maker.steps != frozenset() and has_no_check
-        return is_unchecked or not self.is_made_for(maker, use.wanted)
+        return Loose.WITHOUT_A_CHECK if maker.form is Form.ELEMENT and maker.steps and has_no_check else None
+
+    def _makers_in_use(self) -> Iterator[tuple[_Use, Maker]]:
+        used = ((use, use.moves(maker)) for use in self.uses for flow in use.flows for maker in self.graph.of(flow))
+        return ((use, maker) for use, maker in used if maker.form is not Form.NOTHING)
+
+    def _blocks_as_used(self) -> Iterator[set[_Seen]]:
+        seen: defaultdict[str, set[_Seen]] = defaultdict(set)
+        for use, maker in self._makers_in_use():
+            if maker.form is Form.BLOCK:
+                seen[maker.place].add(_Seen(element(use.wanted), maker.steps, use.writes is Writes.BYTES, tuple(use.node.get(PLACE_KEY, ("", 0)))))
+        for block in self.graph.blocks:
+            own = seen.get(block, set()) | seen.get(kept(block), set())
+            for before in ("", *self.graph.names_before(block)) if own else ():
+                yield own | seen.get(kept(before), set()) | {one for one in seen.get(before, ()) if not one.is_cleared}
 
     def _joins_memory(self) -> bool:
         used: defaultdict[str, set[str]] = defaultdict(set)
         for use, maker in self._makers_in_use():
-            used[maker.place] |= {element(use.wanted), *(() if maker.form is Form.BLOCK else (element(maker.place),))}
-        whole = ({memory_of(place): place for place in places if self.shapes.carries(place)} for places in used.values())
+            if maker.form is not Form.BLOCK:
+                used[maker.place] |= {element(use.wanted), element(maker.place)}
+        together = chain(used.values(), ({one.wanted for one in seen} for seen in self._blocks_as_used()))
+        whole = ({memory_of(place): place for place in places if self.shapes.carries(place)} for places in together)
         return any([self.graph.join_all(places) for places in whole if len(places) > 1])
 
-    def _makers_in_use(self) -> Iterator[tuple[_Use, Maker]]:
-        return ((use, maker) for use in self.uses for flow in use.flows for maker in self.graph.of(flow))
+    def _pass(self, call: _Call, at: int, parameter: str, place: str) -> bool:
+        argument, carries = parameter_of(call.block, at), self.shapes.carries(place)
+        is_given = self.graph.is_given(argument)
+        if is_given and not carries:
+            self.note(Loose.PASSED_AS_ANOTHER_TYPE, call.node, wanted=place)
+        return carries and self.graph.add(parameter, (Flow(argument) if is_given else UNKNOWN,))
+
+    def _link(self, call: _Call, function: str) -> bool:
+        gives = result_of(call.block)
+        if function in self.parameters:
+            given = [self._pass(call, at, carrier, place) for at, (carrier, place) in enumerate(self.parameters[function].items())]
+            return any([*given, self.graph.add(gives, (Flow(result_of(function), call=call.block),) if self.graph.is_given(result_of(function)) else ())])
+        new, result = Flow(Maker(Form.BLOCK, call.block)), LIBRARY[function].result if function in LIBRARY else Result.UNKNOWN
+        known = {Result.A_NEW_BLOCK: (new,), Result.A_MOVED_BLOCK: (new, Flow(parameter_of(call.block, 0)))}
+        return self.graph.add(gives, known.get(result, (UNKNOWN,)))
+
+    def _links_calls(self) -> bool:
+        called = ((call, maker) for call in self.calls for flow in call.callee for maker in self.graph.of(flow) if maker.form is not Form.NOTHING)
+        return any([self._link(call, function) for call, maker in called for function in ({maker.place} if maker.form is Form.CODE else self.functions_as_values)])
+
+    def _takes_what_nobody_passes(self) -> bool:
+        pointers = [(name, behind(place)) for parameters in self.parameters.values() for name, place in parameters.items() if is_a_pointer_type(place)]
+        return any([self.graph.add(name, (Flow(Maker(Form.WHOLE, place)),)) for name, place in pointers if not self.graph.is_given(name)])
+
+    def _finds_pointers_that_nothing_made(self) -> bool:
+        read = chain((use.flows for use in self.uses), (call.callee for call in self.calls))
+        return self.graph.finds_pointers_that_nothing_made(chain.from_iterable(read))
 
     def _is_in(self, member: str, place: str) -> bool:
         return self.shapes.are_one_type(member, place) or self.shapes.is_the_first_member(member, place)
 
-    def _is_one_block_of_several_types(self, used: set[tuple[str, frozenset[str]]]) -> bool:
-        places, steps = {wanted for wanted, _ in used}, frozenset().union(*(steps for _, steps in used))
-        is_one_type = all(self._is_in(first, second) or self._is_in(second, first) for first, second in combinations(places, 2))
-        return any(map(self.shapes.holds_a_pointer, places)) and not (is_one_type and all(self._is_in(place, step) for place in places for step in steps))
+    def _look_at_a_block(self, seen: set[_Seen]) -> None:
+        lines = {place: one.line for one in sorted(seen, reverse=True) for place in (*one.steps, one.wanted)}
+        used = {one.wanted for one in seen}
+        if any(map(self.shapes.holds_a_pointer, used)):
+            laid_over = (pair for pair in combinations(sorted(used), 2) if not (self._is_in(*pair) or self._is_in(*reversed(pair))))
+            moved = (pair for pair in product(sorted(used), sorted(lines)) if any(pair[1] in one.steps for one in seen) and not self._is_in(*pair))
+            for made, wanted in islice(chain(laid_over, moved), 1):
+                self.found[Doubt(Loose.BLOCK_OF_SEVERAL_TYPES.value.format(made=shown(made), wanted=shown(wanted)), lines[wanted])] = None
 
-    def loose(self) -> set[Loose]:
+    def doubts(self) -> list[Doubt]:
+        self._links_calls()
         self.graph.solve()
-        while self.graph.finds_blocks_that_leave_their_function() or self._joins_memory():
+        while self._links_calls() or self._takes_what_nobody_passes() or self._joins_memory() or self._finds_pointers_that_nothing_made():
             self.graph.solve()
-        if any([self._is_loose(*used) for used in self._makers_in_use()]):
-            self.found.add(Loose.USED_AS_ANOTHER_TYPE)
-        if any(map(self._is_one_block_of_several_types, self.used_as.values())):
-            self.found.add(Loose.BLOCK_OF_SEVERAL_TYPES)
-        return self.found
+        for use, maker in self._makers_in_use():
+            why = None if maker.form is Form.BLOCK else self._why_loose(use, maker)
+            if why is not None:
+                self.note(why, use.node, maker.place, use.wanted)
+        for seen in self._blocks_as_used():
+            self._look_at_a_block(seen)
+        return sorted(self.found, key=lambda doubt: doubt.why == Loose.MADE_BY_NOTHING_KNOWN.value)
 
 
 class _Code:
-    def __init__(self, program: _Program, unit: Unit, types: PlaceTypes, number: int) -> None:
+    def __init__(self, program: _Program, unit: Unit, types: TypesOfAFile, number: int) -> None:
         self.program, self.shapes, self.graph, self.unit = program, program.shapes, program.graph, unit
-        self.functions = {**program.functions, **unit.functions}
-        self.origins = Origins(program.graph, types, unit, number, set(self.functions))
-        self.read_members: set[str] = set()
+        self.functions = program.functions | unit.functions.keys()
+        self.origins = Origins(program.graph, types, unit, number, self.functions)
+        self.read_members: set[str | None] = set()
         self.not_read: set[int] = set()
+
+    def _reached(self) -> Iterator[dict]:
+        for declaration in self.unit.declarations:
+            if declaration["kind"] not in (FUNCTION_DECL, VAR_DECL) or id(declaration) in self.program.reached:
+                self.origins.enter(declaration)
+                yield declaration
 
     def carries(self, node: dict) -> bool:
         return self.shapes.carries(self.origins.type_of(node))
@@ -161,24 +254,28 @@ class _Code:
         return list(map(self._pointee, inner(node)[1:3])) if node["kind"] == CALL and called_function(node) in COPIERS else []
 
     def makes_a_pointer_of_a_number(self) -> bool:
-        for node in self.unit.nodes():
+        for node in chain.from_iterable(map(nodes, self._reached())):
             holds_pointers = {is_a_pointer_type(place) for place in self._places_that_share_their_bytes(node) if is_whole(place)}
             if node.get("castKind") == INTEGER_TO_POINTER or len(holds_pointers) > 1:
                 return True
         return False
 
     def read(self) -> None:
-        for declaration in self.unit.declarations:
+        for declaration in self._reached():
             if declaration["kind"] == VAR_DECL:
                 self.origins.declare(declaration, is_at_file_scope=True)
-        for declaration in self.unit.declarations:
-            is_a_function = declaration["kind"] == FUNCTION_DECL
-            self.origins.function = self.origins.key_of(declaration[NAME_KEY]) if is_a_function else ""
-            if is_a_function:
-                self.graph.owners[result_of(self.origins.function)] = {self.origins.function}
-                for at, parameter in enumerate(filter(_is_a_parameter, inner(declaration))):
-                    self.origins.variables[parameter["id"]] = parameter_of(self.origins.function, at)
+            if declaration["kind"] == FUNCTION_DECL:
+                self._declare_a_function(declaration)
             self._read_code(declaration)
+
+    def _declare_a_function(self, declaration: dict) -> None:
+        function = self.origins.function
+        self.graph.seen_by[result_of(function)] = {function}
+        parameters = {parameter["id"]: parameter for parameter in inner(declaration) if parameter["kind"] == PARAMETER_DECL}
+        names = {key: parameter_of(function, at) for at, key in enumerate(parameters)}
+        self.origins.variables |= names
+        if declaration[NAME_KEY] in self.unit.functions:
+            self.program.parameters[function] = {names[key]: self.origins.type_of(parameter) for key, parameter in parameters.items()}
 
     def _read_code(self, declaration: dict) -> None:
         code = list(nodes(declaration))
@@ -195,21 +292,28 @@ class _Code:
                 self.not_read.add(id(_access_behind(*inner(node))))
         called = {id(without_casts(inner(node)[0])) for node in code if node["kind"] == CALL}
         for node in code:
-            self._note_values(node, is_called=id(node) in called)
+            if node["kind"] == REFERENCE and node["referencedDecl"]["kind"] == FUNCTION_DECL and id(node) not in called:
+                self.program.functions_as_values.add(self.origins.key_of(node["referencedDecl"][NAME_KEY]))
+            self._note_values(node)
             if _is_reached_through_a_pointer(node) and id(node) not in self.not_read:
                 self._use(node)
 
     def _use(self, access: dict) -> None:
         pointers = list(filter(is_a_pointer, inner(access)))
+        wanted = behind(self.origins.type_of(pointers[0])) if pointers else UNKNOWN_TYPE
         flows = self.origins.behind_an_index(access) if access["kind"] == SUBSCRIPT else self.origins.made(pointers[0]) if pointers else (UNKNOWN,)
-        self.program.uses.append(_Use(tuple(flows), behind(self.origins.type_of(pointers[0])) if pointers else UNKNOWN_TYPE))
+        if wanted != FUNCTION:
+            self.program.uses.append(_Use(tuple(flows), wanted, access))
 
-    def _note_values(self, node: dict, *, is_called: bool) -> None:
+    def _note_values(self, node: dict) -> None:
         kind, opcode, parts = node["kind"], node.get("opcode"), inner(node)
         if kind == MEMBER:
-            self.read_members.add(self.origins.place(node))
-        if kind == BINARY_OPERATOR and opcode == ASSIGNMENT and self.carries(node):
+            self.read_members.add(self.origins.members.get(node.get("referencedMemberDecl")))
+        elif kind == BINARY_OPERATOR and opcode == ASSIGNMENT and self.carries(node):
             self.graph.add(self.origins.place(parts[0]), self.origins.made(parts[1]))
+        elif kind == BINARY_OPERATOR and opcode in COMPARED and id(node) in self.program.assumed and all(map(self.carries, parts)):
+            for pointer, other in permutations(map(self.origins.made, parts)):
+                self._is_chosen_as(pointer, other)
         elif (kind == COMPOUND_ASSIGNMENT or opcode in STEPS) and self.carries(node):
             self.graph.add(self.origins.place(parts[0]), (self.origins.step_of(parts[0]) if is_a_pointer(node) else UNKNOWN,))
         elif kind == VAR_DECL:
@@ -219,15 +323,18 @@ class _Code:
             self._start(self.origins.literal(node), parts[0])
         elif kind == RETURN and parts and self.carries(parts[0]):
             self.graph.add(result_of(self.origins.function), self.origins.made(parts[0]))
-        elif kind == REFERENCE and node["referencedDecl"]["kind"] == FUNCTION_DECL and not is_called:
-            self._take_the_address_of_a_function(node["referencedDecl"][NAME_KEY])
         elif kind == CALL:
             self._call(node)
         elif kind == VARIABLE_ARGUMENT and self.shapes.holds_a_pointer(self.origins.type_of(node)):
-            self.program.found.add(Loose.VARIABLE_ARGUMENT)
+            self.program.note(Loose.VARIABLE_ARGUMENT, node)
         elif kind == ATOMIC_ACCESS:
             pointers = list(filter(is_a_pointer, parts))
-            self._run_library_code(Library(dict.fromkeys(range(len(pointers)), Writes.ONE_UNCHECKED_ELEMENT)), pointers)
+            self._run_library_code(node, Library(dict.fromkeys(range(len(pointers)), Writes.ONE_UNCHECKED_ELEMENT)), pointers)
+
+    def _is_chosen_as(self, pointer: tuple[Flow, ...], other: tuple[Flow, ...]) -> None:
+        for read in pointer:
+            if not isinstance(read.origin, Maker):
+                self.graph.add(read.origin, (flow._replace(steps=flow.steps | read.steps) for flow in other if flow is not NOTHING))
 
     def _start(self, carrier: str, value: dict) -> None:
         while value["kind"] == CONSTANT_EXPR:
@@ -243,73 +350,68 @@ class _Code:
     def _carriers_of(self, place: str, values: dict, carrier: str) -> Iterator[str]:
         shape = self.shapes.of(place)
         if "field" in values:
-            return iter((member_of(place, values["field"].get(NAME_KEY)),))
+            return iter((self.origins.members.get(values["field"]["id"], memory_of(UNKNOWN_TYPE)),))
         if shape is not None:
             return (member_of(place, field.name) for field in shape.fields)
         if element(place) == place and not is_whole(place):
-            self.program.found.add(Loose.UNKNOWN_RECORD)
+            self.program.note(Loose.UNKNOWN_RECORD, values, wanted=place)
         return repeat(carrier)
-
-    def _take_the_address_of_a_function(self, name: str) -> None:
-        function, key = self.functions.get(name), self.origins.key_of(name)
-        if function is None and name in LIBRARY and LIBRARY[name].result in (Result.A_NEW_BLOCK, Result.A_MOVED_BLOCK):
-            self.graph.note_a_block(NEW_BLOCK.origin.place, ANYWHERE)
-            moved = (Flow(parameter_of(ANY_FUNCTION, 0)),) if LIBRARY[name].result is Result.A_MOVED_BLOCK else ()
-            self.graph.add(result_of(ANY_FUNCTION), (NEW_BLOCK, *moved))
-        elif function is not None:
-            self.graph.join(result_of(key), result_of(ANY_FUNCTION))
-            for at in range(sum(map(_is_a_parameter, inner(function)))):
-                self.graph.join(parameter_of(key, at), parameter_of(ANY_FUNCTION, at))
 
     def _call(self, call: dict) -> None:
         name, arguments = called_function(call), inner(call)[1:]
-        if name is None or name in self.functions:
-            key = ANY_FUNCTION if name is None else self.origins.key_of(name)
-            for at, argument in enumerate(arguments):
-                if self.carries(argument):
-                    self.graph.add(parameter_of(key, at), self.origins.made(argument))
+        if name is not None and name not in self.functions:
+            library = library_function(call)
+            if library is not None:
+                self._run_library_code(call, library, arguments)
             return
-        library = library_function(call)
-        if library is not None:
-            self._run_library_code(library, arguments)
+        block = self.origins.named_by(call)
+        self.graph.seen_by[result_of(block)] = {self.origins.function}
+        self.program.calls.append(_Call(block, self.origins.made(inner(call)[0]), call))
+        for at, argument in enumerate(arguments):
+            if self.carries(argument):
+                self.graph.add(parameter_of(block, at), self.origins.made(argument))
 
-    def _run_library_code(self, library: Library, arguments: list[dict]) -> None:
+    def _run_library_code(self, call: dict, library: Library, arguments: list[dict]) -> None:
+        length = None if library.length is None else arguments[library.length]
         for at, writes in library.writes.items():
-            self._write(arguments[at], writes, None if library.length is None else arguments[library.length])
-            if self.shapes.carries(self._pointee(arguments[at])) and writes is not Writes.BYTES:
-                kept = library.keeps_a_place_of
-                self.graph.add(self._object_of(arguments[at]), (UNKNOWN,) if kept is None else self.origins.moved(arguments[kept]))
+            self._write(call, arguments[at], writes, length)
+            if self.shapes.carries(self._handed_over(arguments[at])) and writes not in WRITTEN_BY_LENGTH:
+                held = library.keeps_a_place_of
+                self.graph.add(self._object_of(arguments[at]), (UNKNOWN,) if held is None else self.origins.moved(arguments[held]))
         if library.copied_from is not None:
-            self._copy(arguments[0], arguments[library.copied_from], arguments[library.length])
+            self._copy(call, arguments[0], arguments[library.copied_from], length)
+
+    def _handed_over(self, argument: dict) -> str:
+        place = behind(self.origins.type_of(argument))
+        return BYTE if place == VOID else place
 
     def _pointee(self, argument: dict) -> str:
-        place = behind(self.origins.type_of(_start_of(argument)))
-        return BYTE if place == VOID else place
+        return self._handed_over(_start_of(argument))
 
     def _object_of(self, argument: dict) -> str:
         start = _start_of(argument)
         is_an_address = start.get("opcode") == ADDRESS_OF or start.get("castKind") == ARRAY_DECAY
-        return self.origins.place(*inner(start)) if is_an_address else memory_of(self._pointee(argument))
+        return self.origins.place(*inner(start)) if is_an_address else memory_of(self._handed_over(argument))
 
-    def _write(self, argument: dict, writes: Writes, length: dict | None = None) -> None:
-        wanted = self._pointee(argument)
+    def _write(self, call: dict, argument: dict, writes: Writes, length: dict | None) -> None:
+        wanted = self._pointee(argument) if length is not None and writes in WRITTEN_BY_LENGTH else self._handed_over(argument)
         measured = "" if length is None else self._measured(length)
         is_one = measured == wanted or (_is_as_long_as_a_pointer(measured) and _is_as_long_as_a_pointer(wanted))
-        self.program.uses.append(_Use(tuple(self.origins.made(_start_of(argument))), wanted, Writes.ONE_ELEMENT if is_one else writes))
-        if writes is Writes.BYTES and self.shapes.holds_a_pointer(wanted) and not (is_one or self._counts(length, wanted) or self._is_checked(wanted)):
-            self.program.found.add(Loose.BYTES_OF_A_POINTER)
+        self.program.uses.append(_Use(self.origins.made(argument), wanted, call, Writes.ONE_ELEMENT if is_one else writes))
+        if length is not None and self.shapes.holds_a_pointer(wanted) and not (is_one or self._counts(length, wanted) or self._is_checked(wanted)):
+            self.program.note(Loose.BYTES_OF_A_POINTER, call, wanted=wanted)
 
-    def _copy(self, target: dict, source: dict, length: dict) -> None:
+    def _copy(self, call: dict, target: dict, source: dict, length: dict) -> None:
         places = [self._pointee(target), self._pointee(source)]
         if self.shapes.holds_a_pointer(places[1]):
-            self._write(source, Writes.BYTES, length)
+            self._write(call, source, Writes.COPIED_BYTES, length)
         if all(map(self.shapes.carries, places)):
             self.graph.join_all({self._object_of(argument): place for argument, place in zip((target, source), places)})
         elif self.shapes.holds_a_pointer(places[0]) and element(places[0]) != element(places[1]):
-            self.program.found.add(Loose.COPIED_AS_ANOTHER_TYPE)
+            self.program.note(Loose.COPIED_AS_ANOTHER_TYPE, call, places[1], places[0])
 
     def _measured(self, length: dict) -> str:
-        length = without_casts(length)
+        length = as_a_count(length)
         if length["kind"] == INTEGER_LITERAL:
             pointers, rest = divmod(int(length["value"]), BYTES_OF_A_POINTER)
             return "" if rest else f"{A_POINTER}[{pointers}]" if pointers > 1 else A_POINTER
@@ -318,33 +420,43 @@ class _Code:
         return self.origins.type_of({"type": length["argType"]} if "argType" in length else children(length)[0])
 
     def _counts(self, length: dict, place: str) -> bool:
-        length, measured = without_casts(length), self._measured(length)
+        length, measured = as_a_count(length), self._measured(length)
         if length["kind"] == BINARY_OPERATOR and length["opcode"] == PRODUCT:
             return any(self._counts(factor, place) for factor in inner(length))
         return element(measured) == element(place) or is_whole(measured)
 
     def _is_checked(self, place: str) -> bool:
-        return is_a_pointer_type(place) or (has_a_name(place) and self._sees_every_pointer(place))
+        return is_a_pointer_type(place) or (self.origins.file.is_one_named_record(place) and self._sees_every_pointer(place))
 
     def _sees_every_pointer(self, place: str) -> bool:
         if is_a_pointer_type(place) or not self.shapes.holds_a_pointer(place):
             return True
         shape = self.shapes.of(place)
-        return shape is not None and shape.tag != UNION and all(field.name and self._sees_every_pointer(field.place) for field in shape.fields)
+        return shape is not None and shape.tag != UNION and all(field.has_a_name and self._sees_every_pointer(field.place) for field in shape.fields)
 
-    def join_members_of_unions(self, read: set[str]) -> None:
-        for union in (node for node in self.unit.nodes() if node.get("tagUsed") == UNION and self.shapes.holds_a_pointer(self.origins.types.place_of(node))):
-            members = {self.origins.members[field["id"]]: self.origins.type_of(field) for field in fields_of(union)}
-            bits = {self.origins.members[field["id"]] for field in fields_of(union) if BIT_FIELD_MARK in field}
-            whole = {member: place for member, place in members.items() if self.shapes.carries(place) and member not in bits}
-            self.graph.join_all(whole)
-            used = {member: place for member, place in members.items() if member in read}
-            if len(set(used.values())) > 1 and not used.keys() <= whole.keys():
-                self.program.found.add(Loose.MEMBERS_OF_A_UNION)
+    def look_at_records(self, read: set[str | None]) -> None:
+        for declaration in self._reached():
+            for node in nodes(declaration):
+                if node["kind"] == RECORD_DECL and self.shapes.holds_a_pointer(self.origins.types.place_of(node)):
+                    self._join_members(node, read)
+                    if any(part["kind"] in PACKED for holder in (node, *fields_of(node)) for part in inner(holder)):
+                        self.program.note(Loose.IN_A_PACKED_RECORD, node)
+                elif node["kind"] == TYPEDEF_DECL and self.shapes.holds_a_pointer(self.origins.type_of(node)) and any(part["kind"] in ALIGNED for part in inner(node)):
+                    self.program.note(Loose.IN_A_PACKED_RECORD, node)
+
+    def _join_members(self, record: dict, read: set[str | None]) -> None:
+        members = [(self.origins.members[field["id"]], self.origins.type_of(field), field["id"] in self.origins.bit_fields) for _, field in members_of(record)]
+        if record["tagUsed"] != UNION:
+            return
+        whole = {member: place for member, place, is_a_part in members if self.shapes.carries(place) and not is_a_part}
+        self.graph.join_all(whole)
+        used = {(place, is_a_part): member in whole for member, place, is_a_part in members if member in read}
+        if len(used) > 1 and not all(used.values()):
+            self.program.note(Loose.MEMBERS_OF_A_UNION, record)
 
 
-def loose_pointers(units: Sequence[Unit]) -> set[Loose]:
+def loose_pointers(units: Sequence[Unit]) -> list[Doubt]:
     try:
-        return _Program(units).loose()
+        return _Program(units).doubts()
     except RecursionError:
-        return {Loose.NESTED_TOO_DEEPLY}
+        return [Doubt(Loose.NESTED_TOO_DEEPLY.value)]
