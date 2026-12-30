@@ -5,11 +5,13 @@ from dataclasses import dataclass, replace
 from itertools import islice
 from typing import NamedTuple
 
+from leanc.backends.cbmc.argv import Mode, build_cbmc_argv
+from leanc.backends.cbmc.bounded_runs import SHARE_OF_THE_TIME_LIMIT
 from leanc.backends.cbmc.exact_stores import hold_lost_stores
-from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, MEMORY_REMEDY, CbmcRun, ToolProblem, ran_out_of_memory
+from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, MEMORY_REMEDY, TOOL, CbmcRun, ToolProblem, ran_out_of_memory, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.insertions import PointerChecks
-from leanc.backends.cbmc.output import PROPERTY_HOLDS
+from leanc.backends.cbmc.output import PROPERTY_HOLDS, parse_cbmc_json
 from leanc.backends.cbmc.program_inputs import checked_program, with_pointer_checks
 from leanc.backends.cbmc.unknown_pointers import (
     FROM_A_CLEARED_BLOCK, UNKNOWN_POINTERS_DETAIL, Proof, listed, unknown_pointers, unproved_pointers,
@@ -19,7 +21,7 @@ from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.cut_pointers import ways_to_cut_a_pointer
+from leanc.rules.cut_pointers import may_cut_a_pointer, ways_to_cut_a_pointer
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
 from leanc.rules.pointer_bytes import CopiedPointers, copied_pointers
 
@@ -38,6 +40,9 @@ NOT_SHOWN_AGAIN = (
     "the first run reported {violations}; a run that proves the object and the element of every pointer finds nothing wrong there, so this is not "
     "shown to be a counterexample"
 )
+ONLY_SYMEX, BEHIND_THE_SETS = "--program-only", "\nProgram constraints:\n"
+SETS_NOTE = "the pointers without a known object at the approved loop bounds; no verdict comes from this run"
+NOT_LISTED = "a pointer in the rounds that only the approved loop bounds unroll (CBMC did not list them in time)"
 NOTHING_WRONG, MAY_BE_WRONG = "the first run found nothing wrong", "what the first run reports may come from such a pointer"
 
 
@@ -63,8 +68,10 @@ class SecondRun:
         return cls(ways, Proof.OF_WHOLE_NUMBERS)
 
 
-def second_run(copied: CopiedPointers, messages: Iterable[dict], units: Sequence[Unit] | None, array_flows: Collection[str]) -> SecondRun:
-    is_refused = bool(unknown_pointers(messages, units, branches_choose=False))
+def second_run(
+    copied: CopiedPointers, messages: Iterable[dict], units: Sequence[Unit] | None, array_flows: Collection[str], *, is_refused: bool = False,
+) -> SecondRun:
+    is_refused = is_refused or bool(unknown_pointers(messages, units, branches_choose=False))
     cut_by = tuple(doubt.shown() for doubt in islice(ways_to_cut_a_pointer(units or (), array_flows), MAX_LISTED_ITEMS))
     return replace(SecondRun.of(copied, is_refused=is_refused, may_be_cut=bool(cut_by)), cut_by=cut_by)
 
@@ -107,14 +114,27 @@ def _shown_only_at_first(gate: CbmcGate, first: CbmcRun, later: CbmcRun) -> Cbmc
     return later
 
 
+def _sets_at_the_approved_bounds(gate: CbmcGate, mode: Mode) -> list[dict] | None:
+    argv = build_cbmc_argv(gate.ctx, mode=mode, inputs=gate.inputs.for_mode(mode), needs_every_check=gate.inputs.need_every_check)
+    limits = replace(gate.limits, timeout_s=SHARE_OF_THE_TIME_LIMIT * gate.limits.timeout_s)
+    proc = gate.ctx.run([*argv, ONLY_SYMEX], limits=limits, cwd=snapshot_cwd(gate.ctx))
+    gate.used_s += proc.cpu_s
+    gate.invocations.append(proc.to_invocation(TOOL, note=SETS_NOTE))
+    listed, is_complete, _ = proc.stdout.partition(BEHIND_THE_SETS)
+    messages, problem = parse_cbmc_json(f"{listed}]")
+    return messages if is_complete and problem is None else None
+
+
 def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
-    messages, trees = run.output.messages, gate.inputs.trees
-    holds = _holds(run)
-    copied = copied_pointers(trees or ()) if gate.inputs.unconverted is None else CopiedPointers()
-    found = copied.listed() + unknown_pointers(messages, trees, through_no_object=copied.exist)
-    program = checked_program(gate.ctx)
-    names_pointers = gate.inputs.unconverted is None and program.names_pointers_in_unions
-    second = second_run(copied, messages, trees, program.array_flows) if copied.exist or (found and (holds or names_pointers)) else None
+    messages, trees, program = run.output.messages, gate.inputs.trees, checked_program(gate.ctx)
+    holds, is_converted, is_listed = _holds(run), gate.inputs.unconverted is None, True
+    copied = copied_pointers(trees or ()) if is_converted else CopiedPointers()
+    if run.smaller and is_converted and (copied.in_bytes or copied.in_parts or may_cut_a_pointer(trees or (), program.array_flows)):
+        at_the_approved_bounds = _sets_at_the_approved_bounds(gate, run.mode)
+        messages, is_listed = at_the_approved_bounds or messages, at_the_approved_bounds is not None
+    found = copied.listed() + unknown_pointers(messages, trees, through_no_object=copied.exist) + [NOT_LISTED] * (not is_listed)
+    is_needed = copied.exist or (found and (holds or (is_converted and program.names_pointers_in_unions)))
+    second = second_run(copied, messages, trees, program.array_flows, is_refused=not is_listed) if is_needed else None
     checked: CbmcRun | ToolProblem | _Unproved = _Unproved()
     for checks in second.ways if second else ():
         checked = _checked_run(gate, checks, second.proof)
