@@ -69,7 +69,7 @@ SETS_THE_POINTER_ON_ONE_PATH = (
     "    if ((b > 0 && a > INT_MAX - b) || (b < 0 && a < INT_MIN - b)) {\n        return CHECKED_ADD_ERR_OVERFLOW;\n    }\n"
     "    *cell = a + b;\n    return CHECKED_ADD_OK;\n}\n"
 )
-CLEARS_A_MEMBER = "    static struct { int sum, times; } last;\n    memset(&last.sum, 0, sizeof last.sum);\n"
+CLEARS_A_MEMBER = "    static struct { int sum, times; } last;\n    memset(&last.sum, 0, 2 * sizeof(short));\n"
 SETS_IT_BESIDE_A_CLEARED_MEMBER = SETS_THE_POINTER_ON_ONE_PATH.replace("    *cell = a + b;\n", f"{CLEARS_A_MEMBER}    *cell = a + b;\n").replace(
     "\n", "\n#include <string.h>\n", 1
 )

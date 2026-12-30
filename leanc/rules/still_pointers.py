@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 
@@ -8,7 +7,7 @@ from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, CALL, DEREFERENCE, LOAD, PARAMETER_DECL, REFERENCE, UNARY_OPERATOR, UNEVALUATED, Unit, called_function, inner, is_automatic, nodes,
 )
-from leanc.rules.clang_tree import RECORD_DECL, TYPEDEF_DECL, children, spelled_type, without_parentheses
+from leanc.rules.clang_tree import INTEGERS, RECORD_DECL, TYPEDEF_DECL, as_written, children, spelled_type, without_parentheses
 from leanc.rules.pointer_bytes import COMPARISON, WRITERS, library_name, pointee
 from leanc.rules.pointer_sources import (
     ASSIGNMENT, BLOCK, CASTS_OF_A_POINTER, CONDITIONALS, OTHER_TYPE, STATEMENT_EXPRESSION, is_a_pointer, start_value,
@@ -16,11 +15,11 @@ from leanc.rules.pointer_sources import (
 
 __all__ = ["addresses_that_stay"]
 
-SIZE, RETURN, NO_CODE, NAMED_FUNCTION = "sizeof", "ReturnStmt", "NullStmt", "FunctionToPointerDecay"
+SIZE, NUMBER, RETURN, NO_CODE, NAMED_FUNCTION = "sizeof", "IntegerLiteral", "ReturnStmt", "NullStmt", "FunctionToPointerDecay"
 STATEMENTS_THAT_KEEP_NO_VALUE = frozenset({BLOCK, "IfStmt", "WhileStmt", "DoStmt", "ForStmt"})
 LOOKS_AT_THE_ADDRESS = frozenset({"==", "!=", "<", ">", "<=", ">=", "&&", "||", "!", "PointerToBoolean", "ToVoid"})
 WORKS_ON_A_LENGTH = WRITERS | {COMPARISON}
-_NUMBER_RE = re.compile(r"(?:(?:signed|unsigned|char|short|int|long|float|double|_Bool|__int128)(?: |$))+")
+BYTES_OF_A_NUMBER = {"float": 4, "double": 8, **{name: max(kind.bits // 8, 1) for name, kind in INTEGERS.items()}}
 
 Holder = tuple[int, str | int]
 
@@ -123,15 +122,17 @@ class _Pointers:
                 yield _named(argument), {(unit, part["id"]) for unit, part in given}
         if not definitions and library_name(call) in WORKS_ON_A_LENGTH:
             for place in (_named(argument, of_any_type=True) for argument in arguments[:2]):
-                if is_a_pointer(place) and self._is_the_size_of(arguments[-1], pointee(place)):
+                if is_a_pointer(place) and self._stays_within(pointee(place), arguments[-1]):
                     yield place, set()
 
-    def _is_the_size_of(self, length: dict, spelled: str) -> bool:
-        size = without_parentheses(length)
-        if size["kind"] != UNEVALUATED or size[NAME_KEY] != SIZE:
-            return False
-        measured = self._meant(spelled_type(size.get("argType") or children(size)[0]["type"]))
-        return measured == self._meant(spelled) and (_NUMBER_RE.fullmatch(measured) is not None or self.types[measured] == 1)
+    def _stays_within(self, spelled: str, length: dict) -> bool:
+        whole, length = self._meant(spelled), as_written(length)
+        measured = ""
+        if length["kind"] == UNEVALUATED and length[NAME_KEY] == SIZE:
+            measured = self._meant(spelled_type(length.get("argType") or children(length)[0]["type"]))
+        written = int(length["value"]) if length["kind"] == NUMBER else BYTES_OF_A_NUMBER.get(measured)
+        fits = written is not None and written <= BYTES_OF_A_NUMBER.get(whole, 0)
+        return fits or (measured == whole and self.types[whole] == 1)
 
     def _meant(self, spelled: str) -> str:
         meanings = self.typedefs.get(spelled, ())

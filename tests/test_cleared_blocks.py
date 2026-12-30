@@ -278,7 +278,7 @@ def test_a_refused_pointer_from_a_cleared_block_names_the_way_out(tmp_path, monk
 
     monkeypatch.setattr(CbmcGate, "execute_checked", executed)
     monkeypatch.setattr(block_size_search, "FIRST_TRY_S", first_try_s)
-    stores = "kept->used = 1; memset(&kept->spare, 1, sizeof kept->spare); kept->used = count;"
+    stores = "kept->used = 1; memset(&kept->spare, 1, 2 * sizeof(int)); kept->used = count;"
     result = run_cbmc(layout_project(tmp_path, source=TABLE.replace("STORES", stores).replace("KEPT", "0")))
     assert result.outcome is outcome and FROM_A_CLEARED_BLOCK in result.summary, result.summary
 
