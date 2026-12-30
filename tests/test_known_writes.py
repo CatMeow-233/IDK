@@ -182,7 +182,7 @@ def test_the_refusal_names_the_line_that_may_cut_a_link(moved):
     why, *_ = second.cut_by
     assert second.proof is Proof.OF_WHOLE_NUMBERS and why == f"src/impl.c:{line}: one block of the heap is used as `struct cell` and as `struct part`"
     assert why in unknown_pointer_diagnostic(["cell in cells()"], cut_by=second.cut_by).message
-    assert second_run(CopiedPointers(in_bytes=True), (), [unit], ()).cut_by == ()
+    assert second_run(CopiedPointers(in_bytes=True), (), [unit], ()).cut_by == second.cut_by
 
 
 def test_a_reason_that_says_more_stands_in_front(moved):

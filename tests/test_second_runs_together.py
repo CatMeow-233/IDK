@@ -247,3 +247,49 @@ def test_a_run_with_the_lenient_proof_counts_only_if_it_finds_a_violation(tmp_pa
     result = run_cbmc(layout_project(tmp_path, source=CLEARED.replace("EXPECTED", expected)))
     assert result.outcome is outcome and result.details["raw"]["pointers"], result.summary
     assert bool(result.details["unknown_pointers"]) == (outcome is Outcome.INCONCLUSIVE)
+
+
+ONE_OF_TWO_KINDS = """#include "w.h"
+#include <stdlib.h>
+struct value { int kind; union { double number; char *text; } as; };
+static struct value *of(int is_a_text, const char *text)
+{
+    struct value *v = malloc(sizeof *v);
+    if (v == NULL)
+        return NULL;
+    v->kind = is_a_text;
+    if (!is_a_text) {
+        v->as.number = 1.5;
+        return v;
+    }
+    v->as.text = malloc(3);
+    if (v->as.text == NULL) {
+        free(v);
+        return NULL;
+    }
+    for (int i = 0; i < 3; i++)
+        v->as.text[i] = text[i];
+    return v;
+}
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    struct value *v = of(table[0] > 7, "id");
+    unsigned all = 4;
+    if (v != NULL && v->kind) {
+        all = v->as.text[1] == 'd' && v->as.text[2] == 0 ? RIGHT : WRONG;
+        free(v->as.text);
+    }
+    free(v);
+    return all + 0 * (unsigned)count;
+}
+"""
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("right, wrong, outcome", [("4", "5000", Outcome.INCONCLUSIVE), ("5000", "4", Outcome.FAIL)])
+def test_a_violation_that_the_run_with_every_place_proved_does_not_show_is_no_counterexample(tmp_path, right, wrong, outcome):
+    source = ONE_OF_TWO_KINDS.replace("RIGHT", right).replace("WRONG", wrong)
+    result = run_cbmc(layout_project(tmp_path, source=source, harness=HARNESS))
+    assert result.outcome is outcome, result.summary
+    is_named = "declare the pointer members of that union in front of it" in result.summary and "so this is not shown to be a counterexample" in result.summary
+    assert is_named == (outcome is Outcome.INCONCLUSIVE)

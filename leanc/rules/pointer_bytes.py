@@ -32,6 +32,8 @@ WRITERS = COPIERS | {"memset", "bzero"}
 RETURNS_ITS_ARGUMENT = WRITERS | {MOVING_ALLOCATOR}
 COMPARISON, BYTE = "memcmp", "unsigned char"
 SEEN_AS = "a pointer that the program also reads or makes as `{name}`"
+IN_FRONT_OF_A_POINTER = " (declare the pointer members of that union in front of it)"
+FLOATING = frozenset({"float", "double", "long double"})
 COPIED_SOMEWHERE = "a pointer in `{name}` that memcpy() or memmove() writes to a place that CBMC knows only as one of several (assign it instead: `*to = *from;`)"
 MOST_LEAVES = 256
 SIZEOF = "sizeof"
@@ -51,14 +53,16 @@ class CopiedPointers:
     in_bytes: bool = False
     in_parts: bool = False
     somewhere: tuple[str, ...] = ()
+    in_front_of_a_pointer: frozenset[str] = frozenset()
 
     @property
     def exist(self) -> bool:
         return bool(self.names or self.somewhere)
 
     def listed(self) -> list[str]:
-        shown = ((SEEN_AS, self.names), (COPIED_SOMEWHERE, self.somewhere))
-        return [text.format(name=with_shown_code(name)) for text, names in shown for name in names]
+        seen = [(name, SEEN_AS + IN_FRONT_OF_A_POINTER * (name in self.in_front_of_a_pointer)) for name in self.names]
+        shown = [*seen, *((name, COPIED_SOMEWHERE) for name in self.somewhere)]
+        return [text.format(name=with_shown_code(name)) for name, text in shown]
 
 
 def fields_of(record: dict) -> list[dict]:
@@ -227,6 +231,7 @@ class _Views:
         self.parts: set[str] = set()
         self.behind_void: dict[bool, set[str]] = {True: set(), False: set()}
         self.copied_somewhere: set[str] = set()
+        self.in_front_of_a_pointer: set[str] = set()
 
     def add(self, name: str, leaves: Iterable[str]) -> None:
         self.names.add(name)
@@ -281,7 +286,7 @@ class _Views:
         are_bytes = {part: _BYTE_RE.fullmatch(part) is not None for part in parts}
         somewhere = self.copied_somewhere | (self.behind_void[True] if VOID in self.copied_somewhere else set())
         whole = sorted(name for name in somewhere if holds_a_pointer(self.layouts.of(name)))
-        return CopiedPointers(tuple(sorted(self.names)), any(are_bytes.values()), not all(are_bytes.values()), tuple(whole))
+        return CopiedPointers(tuple(sorted(self.names)), any(are_bytes.values()), not all(are_bytes.values()), tuple(whole), frozenset(self.in_front_of_a_pointer))
 
 
 def _members_beside_a_pointer(layouts: Layouts) -> Iterator[tuple[str, list[str]]]:
@@ -290,6 +295,13 @@ def _members_beside_a_pointer(layouts: Layouts) -> Iterator[tuple[str, list[str]
             leaves = {field["id"]: layouts.of(spelled_type(field["type"])) for field in fields_of(record)}
             pointers = [found for found in leaves.values() if holds_a_pointer(found)]
             yield from ((member, [leaf for pointer in pointers for leaf in _unlike(found, pointer)]) for member, found in leaves.items())
+
+
+def _numbers_in_front_of_a_pointer(layouts: Layouts) -> Iterator[str]:
+    for record in chain.from_iterable(layouts.records.values()):
+        fields = [(field["id"], layouts.of(spelled_type(field["type"]))) for field in fields_of(record) if record.get("tagUsed") == UNION]
+        pointers = [place for place, (_, leaves) in enumerate(fields) if holds_a_pointer(leaves)]
+        yield from (member for member, leaves in fields[: max(pointers, default=0)] if FLOATING.issuperset(leaves))
 
 
 def _uses_a_copier_as_a_value(written: list[dict]) -> bool:
@@ -302,8 +314,10 @@ def copied_pointers(units: Sequence[Unit]) -> CopiedPointers:
     views, written = _Views(units), [node for unit in units for node in unit.nodes()]
     views.copied_somewhere |= {VOID} if _uses_a_copier_as_a_value(written) else set()
     members = {member: unlike for member, unlike in _members_beside_a_pointer(views.layouts) if unlike}
+    in_front = set(_numbers_in_front_of_a_pointer(views.layouts))
     for node in written:
         views.look_at(node)
         if node["kind"] == MEMBER and node.get("referencedMemberDecl") in members:
             views.add(spelled_type(node["type"]), members[node["referencedMemberDecl"]])
+            views.in_front_of_a_pointer |= {spelled_type(node["type"])} if node["referencedMemberDecl"] in in_front else set()
     return views.seen()

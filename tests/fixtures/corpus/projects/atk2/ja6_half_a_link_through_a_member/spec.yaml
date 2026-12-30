@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: ja6-half-a-link
+version: 1
+title: half of a link written through a step from a member
+requirement: |
+  See the header and the harness.
+language: {name: c, standard: c17}
+target:
+  function: job_start_last
+  signature: "void job_start_last(struct queue *queue, int now)"
+  returns: {type: "void", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/dlist.c]
+  headers: [include/dlist.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 5
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

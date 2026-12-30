@@ -68,12 +68,13 @@ FROM_A_CLEARED_BLOCK = (
 )
 CUT_LINKS = (
     "behind the last record of a list there is no object, and Lean C accepts that only in a program that never writes a part of a link. It cannot "
-    "show that here because of {place}. Write that line in another way, or give every pointer a known object. "
+    "show that here because of {place}. Write that line in another way, or give every pointer a known object; records are linked best by pointers to "
+    "the record itself (`struct job *next;`), without a step from a member to the struct around it. "
 )
 COPIED_POINTER = (
     "Lean C could not prove that CBMC uses the object and the element that the pointer names after the program handled it as something else; "
     "copy a pointer as a whole (`to = from;` or `memcpy(&to, &from, sizeof to);`) or give it a value where it is declared, for example 0, "
-    "and do not put it together from numbers or parts"
+    "and do not put it together from numbers or parts; keep a text behind a record as its last member (`char text[];`) or in a block of its own"
 )
 
 

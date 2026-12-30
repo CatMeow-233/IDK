@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from itertools import islice
+from typing import NamedTuple
 
 from leanc.backends.cbmc.exact_stores import hold_lost_stores
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, MEMORY_REMEDY, CbmcRun, ToolProblem, ran_out_of_memory
@@ -33,6 +34,10 @@ WHY_A_SECOND_RUN = (
     "{problem}. CBMC does not know every object behind {pointers}, so the program needs this second run, which checks every pointer and "
     "takes longer; {first}. Raise timeout_s or memory_mb, or let the harness build a smaller structure"
 )
+NOT_SHOWN_AGAIN = (
+    "the first run reported {violations}; a run that proves the object and the element of every pointer finds nothing wrong there, so this is not "
+    "shown to be a counterexample"
+)
 NOTHING_WRONG, MAY_BE_WRONG = "the first run found nothing wrong", "what the first run reports may come from such a pointer"
 
 
@@ -61,17 +66,22 @@ class SecondRun:
 def second_run(copied: CopiedPointers, messages: Iterable[dict], units: Sequence[Unit] | None, array_flows: Collection[str]) -> SecondRun:
     is_refused = bool(unknown_pointers(messages, units, branches_choose=False))
     cut_by = tuple(doubt.shown() for doubt in islice(ways_to_cut_a_pointer(units or (), array_flows), MAX_LISTED_ITEMS))
-    return replace(SecondRun.of(copied, is_refused=is_refused, may_be_cut=bool(cut_by)), cut_by=() if copied.in_bytes or copied.in_parts else cut_by)
+    return replace(SecondRun.of(copied, is_refused=is_refused, may_be_cut=bool(cut_by)), cut_by=cut_by)
+
+
+class _Unproved(NamedTuple):
+    places: tuple[Location, ...] = ()
+    finds_nothing: CbmcRun | None = None
 
 
 def _holds(run: CbmcRun) -> bool:
     return all(result.get("status") == PROPERTY_HOLDS for result in run.output.results)
 
 
-def _checked_run(gate: CbmcGate, checks: PointerChecks, proof: Proof, *, may_pass: bool = True) -> CbmcRun | ToolProblem | list[Location]:
+def _checked_run(gate: CbmcGate, checks: PointerChecks, proof: Proof, *, may_pass: bool = True) -> CbmcRun | ToolProblem | _Unproved:
     as_written, checked = gate.inputs, with_pointer_checks(gate.ctx, gate.inputs, checks)
     if checked is None:
-        return []
+        return _Unproved()
     gate.inputs = checked
     run, problem = run_for_the_verdict(gate, "pointers")
     if problem is None and ran_out_of_memory(run):
@@ -84,27 +94,37 @@ def _checked_run(gate: CbmcGate, checks: PointerChecks, proof: Proof, *, may_pas
         hold_lost_stores(gate, run)
         return run
     gate.inputs = as_written
-    places = [location_from_cbmc(item.get("sourceLocation")) for item in failed]
-    return problem or [place for place in places if place is not None]
+    places = (location_from_cbmc(item.get("sourceLocation")) for item in failed)
+    return problem or _Unproved(tuple(place for place in places if place is not None), run if is_proved else None)
+
+
+def _shown_only_at_first(gate: CbmcGate, first: CbmcRun, later: CbmcRun) -> CbmcRun:
+    violated = [result for result in first.output.results if result.get("status") != PROPERTY_HOLDS]
+    places = (location_from_cbmc(result.get("sourceLocation")) for result in violated)
+    shown = [f"{result.get('description')}{f' at {place.short()}' if place else ''}" for result, place in zip(violated, places)]
+    gate.gap_reasons.append(NOT_SHOWN_AGAIN.format(violations=listed(shown)))
+    gate.runs["verify"] = later
+    return later
 
 
 def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
     messages, trees = run.output.messages, gate.inputs.trees
     holds = _holds(run)
     copied = copied_pointers(trees or ()) if gate.inputs.unconverted is None else CopiedPointers()
-    found = unknown_pointers(messages, trees, through_no_object=copied.exist) + copied.listed()
+    found = copied.listed() + unknown_pointers(messages, trees, through_no_object=copied.exist)
     program = checked_program(gate.ctx)
     names_pointers = gate.inputs.unconverted is None and program.names_pointers_in_unions
     second = second_run(copied, messages, trees, program.array_flows) if copied.exist or (found and (holds or names_pointers)) else None
-    checked: CbmcRun | ToolProblem | list[Location] = []
+    checked: CbmcRun | ToolProblem | _Unproved = _Unproved()
     for checks in second.ways if second else ():
         checked = _checked_run(gate, checks, second.proof)
-        if not isinstance(checked, list):
+        if not isinstance(checked, _Unproved):
             break
-    for checks in second.ways_to_a_violation if second and isinstance(checked, list) else ():
+    for checks in second.ways_to_a_violation if second and isinstance(checked, _Unproved) else ():
         violated = _checked_run(gate, checks, Proof.OF_WHOLE_NUMBERS, may_pass=False)
         if isinstance(violated, CbmcRun):
             return violated
+        checked = violated._replace(places=checked.places) if isinstance(violated, _Unproved) and violated.finds_nothing else checked
     if isinstance(checked, CbmcRun):
         return checked
     if isinstance(checked, ToolProblem):
@@ -113,5 +133,7 @@ def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
         why = WHY_A_SECOND_RUN.format(problem=checked.summary, pointers=listed(found), first=first) + FROM_A_CLEARED_BLOCK * gate.clears_blocks_of_any_size
         gate.hold_problem(POINTER_RUN, replace(checked, summary=why))
     else:
-        gate.refuse_pointers(found, checked, are_copied=copied.exist, cut_by=second.cut_by if second and not checked else ())
+        gate.refuse_pointers(found, checked.places, are_copied=copied.exist, cut_by=second.cut_by if second and not checked.places else ())
+        if not holds and checked.finds_nothing is not None:
+            return _shown_only_at_first(gate, run, checked.finds_nothing)
     return run
