@@ -10,7 +10,7 @@ from leanc.backends.counterexample.names import HIDDEN_EXPRESSION
 from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.findings import Finding
 from leanc.foundation.models import StageResult
-from leanc.foundation.reasons import Reason
+from leanc.foundation.reasons import WAY_OUT, Reason
 from leanc.lang.c_expr import Name
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, VAR_DECL
 from leanc.rules.clang_nodes import PARAMETER_DECL, inner, nodes, type_text
@@ -140,7 +140,7 @@ def with_remedies(findings: Sequence[Finding], build: InductiveBuild) -> list[Fi
             text = "; ".join(remedies.of_the_program())
         if text and text not in told:
             told.add(text)
-            helped.append(replace(finding, detail=f"{finding.detail} ({text})"))
+            helped.append(replace(finding, detail=f"{finding.detail} ({WAY_OUT}{text})"))
         else:
             helped.append(finding)
     return helped

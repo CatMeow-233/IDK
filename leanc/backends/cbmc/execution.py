@@ -16,6 +16,7 @@ from leanc.backends.cbmc.second_solver import how_it_ran, second_solver
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, trusted_tool_terminating_signal
 from leanc.foundation.models import Diagnostic, ToolInvocation
+from leanc.foundation.reasons import WAY_OUT
 from leanc.foundation.run_ahead import Beside
 from leanc.foundation.runner import MIB, Limits, ProcResult
 from leanc.foundation.status import Outcome
@@ -291,7 +292,7 @@ def tool_problem(run: CbmcRun, limits: Limits, ctx: BackendContext, *, expect: E
         return ToolProblem(
             Outcome.TIMEOUT,
             f"{what} timed out after {proc.time_limit} (verification.timeout_s={verification.timeout_s:g}, "
-            f"timeout scale {ctx.options.timeout_scale:g}); no verdict" + (f"; {TIME_REMEDY}" if in_the_solver else ""),
+            f"timeout scale {ctx.options.timeout_scale:g}); no verdict" + (f"; {WAY_OUT}{TIME_REMEDY}" if in_the_solver else ""),
             [Diagnostic(tool=TOOL, rule_id=STOPPED_RUN_RULE, message=stopped)],
         )
     if proc.output_truncated:

@@ -55,6 +55,7 @@ from leanc.rules.preprocessor import Origin
 from leanc.toolchain.context import BackendContext, leanc_runtime_dir
 
 __all__ = [
+    "CHOSEN_INPUT_RE",
     "CONTRADICTION",
     "CONTRADICTION_DETAIL",
     "DETAIL_KEY",
@@ -153,6 +154,7 @@ INVENTED_PROBE = (
 )
 CHOSEN_BY_CBMC = "an input that CBMC chose for a path through the harness ({values}),"
 CHANGED_COPY = "an input that Lean C made by changing one that CBMC chose, and that the harness accepts ({values}),"
+CHOSEN_INPUT_RE = re.compile(r"(?:an input that (?:CBMC|Lean C) [^(]*|the same input )\((?:[^()]|\(\))*\)")
 
 
 @dataclass(frozen=True)
