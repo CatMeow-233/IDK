@@ -23,11 +23,12 @@ BYTES = frozenset({"char", "signed char", "unsigned char", "_Bool"})
 FLOATS = frozenset({"float", "double", "long double", "_Float16", "_Float32", "_Float64", "__float128", "_Float128"})
 SCALARS = frozenset({VOID, *INTEGERS, *WIDE_INTEGERS, *FLOATS, *(f"_Complex {name}" for name in ("float", "double", "long double"))})
 AS_WIDE_AS_A_POINTER = frozenset({"long", "unsigned long", "long long", "unsigned long long", "double"})
-RECORDS, ENUM, UNNAMED_ENUM, WITHOUT_A_NAME = ("struct ", "union "), "enum ", "enum without a name", "#"
+ENUM, UNNAMED_ENUM = "enum ", "enum without a name"
 SHOWN = {UNKNOWN_TYPE: "a type that Lean C cannot read", FUNCTION: "a function", "Shape(": "a record without a name"}
 _DECLARATOR_RE, _ARRAY_RE = re.compile(r"\((\*+)((?:\[\d*\])*)\)"), re.compile(r"(.*?)((?:\[[^][]*\])+)")
 _UNNAMED_RE = re.compile(r".*\((?:unnamed|anonymous)(?: (?:struct|union|enum))? at (.*)\)")
 _SCOPE_RE, _NAME_RE, _ATOMIC_RE = re.compile(r"@\w+"), re.compile(r"(?:struct )?\w+"), re.compile(r"_Atomic\((.+)\)")
+_RECORD_RE = re.compile(r"(?:struct|union) [\w$]+")
 _WRITTEN_WITH_PARENTHESES_RE = re.compile(r"(?:.*\W)?(?:_Atomic|_BitInt|typeof|__attribute__) ?")
 _VECTOR_RE = re.compile(r"__attribute__\(\(__vector_size__\((\d+)[\w ]+\)\)\)\)? (.+)|(.+) __attribute__\(\(ext_vector_type\((\d+)\)\)\)")
 
@@ -63,20 +64,14 @@ def shown(place: str) -> str:
     return f"`{name}`" if unnamed is None else f"{'a pointer to ' * is_a_pointer_type(name)}{unnamed}"
 
 
-def members_of(record: dict) -> list[tuple[str, dict]]:
-    kept = (field for field in fields_of(record) if NAME_KEY in field or BIT_FIELD_MARK not in field)
-    return [(field.get(NAME_KEY, f"{WITHOUT_A_NAME}{at}"), field) for at, field in enumerate(kept)]
+def members_of(record: dict) -> list[dict]:
+    return [field for field in fields_of(record) if NAME_KEY in field or BIT_FIELD_MARK not in field]
 
 
 class Field(NamedTuple):
-    name: str
+    name: str | None
     place: str
-    is_a_bit_field: bool
     shape: Shape | None
-
-    @property
-    def has_a_name(self) -> bool:
-        return not self.name.startswith(WITHOUT_A_NAME)
 
 
 class Shape(NamedTuple):
@@ -117,7 +112,7 @@ class Shapes:
 
     def first_members(self, place: str) -> Iterator[str]:
         shape = self.of(element(place))
-        while shape is not None and shape.tag != UNION and shape.fields and not shape.fields[0].is_a_bit_field:
+        while shape is not None and shape.tag != UNION and shape.fields:
             place, shape = shape.fields[0].place, shape.fields[0].shape
             yield from (place, element(place))
 
@@ -163,14 +158,14 @@ class PlaceTypes:
         return self._of_an_unnamed_record(record) if name is None else self._of_a_record(name)
 
     def _shape(self, record: dict) -> Shape:
-        return Shape(record["tagUsed"], tuple(self._field(name, field) for name, field in members_of(record)))
+        return Shape(record["tagUsed"], tuple(map(self._field, members_of(record))))
 
-    def _field(self, member: str, field: dict) -> Field:
+    def _field(self, field: dict) -> Field:
         place, name = _SCOPE_RE.sub("", self.of(spelled_type(field["type"]))), element(spelled_type(field["type"]).strip())
         records = self.named.get(element(place), ())
         at = _UNNAMED_RE.fullmatch(name)
         record = self.unnamed.get(at[1]) if at is not None else records[0] if len(records) == 1 else None
-        return Field(member, place, BIT_FIELD_MARK in field, None if record is None else self._shape(record))
+        return Field(field.get(NAME_KEY), place, None if record is None else self._shape(record))
 
     def _of_a_record(self, name: str) -> str:
         if len(self.named.get(name, ())) > 1:
@@ -208,12 +203,13 @@ class PlaceTypes:
 
     def _of_a_name(self, name: str) -> str:
         vector, atomic = _VECTOR_RE.fullmatch(name), _ATOMIC_RE.fullmatch(name)
-        if vector is not None or atomic is not None:
-            place = self.of(vector[2] or vector[3] if vector else atomic[1])
-            return UNKNOWN_TYPE if place not in SCALARS else name if vector else place
+        if vector is not None:
+            return name if self.of(vector[2] or vector[3]) in SCALARS else UNKNOWN_TYPE
+        if atomic is not None:
+            return self.of(atomic[1])
         if name in SCALARS or name.startswith(ENUM):
             return name
-        if name.startswith(RECORDS):
+        if _RECORD_RE.fullmatch(name) is not None:
             return self._of_a_record(name)
         meanings = {self._of_a_record(name) if meaning == name else self.of(meaning) for meaning in self.names.get(name, ())}
         if meanings:

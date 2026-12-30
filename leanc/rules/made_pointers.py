@@ -19,7 +19,7 @@ from leanc.rules.place_types import UNKNOWN_TYPE, TypesOfAFile, behind, element,
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER
 from leanc.rules.pointer_sources import ASSIGNMENT, CONDITIONAL_WITHOUT_A_MIDDLE, NULL_POINTER, ONLY_THE_LAST, OTHER_TYPE, STATEMENT_EXPRESSION, is_a_pointer
 
-__all__ = ["ANYWHERE", "UNKNOWN", "Flow", "Form", "Graph", "Maker", "Origins", "kept", "member_of", "memory_of", "parameter_of", "result_of"]
+__all__ = ["NOTHING", "UNKNOWN", "Flow", "Form", "Graph", "Maker", "Origins", "kept", "member_of", "memory_of", "parameter_of", "result_of"]
 
 ZERO, NEGATIVE, ANYWHERE = "0", "-", "a place that more than one function sees"
 INTEGER_LITERAL, ENUM_CONSTANT = "IntegerLiteral", "EnumConstantDecl"
@@ -71,7 +71,7 @@ def parameter_of(function: str, at: int) -> str:
     return f"parameter {at} of {function}"
 
 
-def member_of(record: str, name: str) -> str:
+def member_of(record: str, name: str | None) -> str:
     return f"member {name} of {record}"
 
 
@@ -186,9 +186,9 @@ class Origins:
         self.function = self.key_of(declaration["name"]) if declaration["kind"] == FUNCTION_DECL else ANYWHERE
         self.types = self.file.seen_from(declaration)
         for record in (node for node in nodes(declaration) if node["kind"] == RECORD_DECL):
-            members = members_of(record)
-            self.members |= {field["id"]: member_of(self.types.place_of(record), name) for name, field in members}
-            self.bit_fields |= {field["id"] for _, field in members if BIT_FIELD_MARK in field}
+            place = self.types.place_of(record)
+            self.members |= {field["id"]: member_of(place, field.get("name")) for field in members_of(record)}
+            self.bit_fields |= {field["id"] for field in members_of(record) if BIT_FIELD_MARK in field}
 
     def type_of(self, node: dict) -> str:
         return self.types.of(spelled_type(node.get("type")))
@@ -276,10 +276,6 @@ class Origins:
     def of_no_place(self, node: dict) -> Iterable[Flow]:
         return (NOTHING,)
 
-    def of_another_pointer(self, cast: dict) -> Iterable[Flow]:
-        [pointer] = inner(cast)
-        return self.made(pointer) if is_a_pointer_type(self.type_of(pointer)) else (UNKNOWN,)
-
     def of_the_place(self, node: dict) -> Iterable[Flow]:
         return (Flow(self.place(node if node["kind"] == MEMBER else inner(node)[0])),)
 
@@ -308,18 +304,17 @@ class Origins:
         if name is None or name in self.functions:
             return (Flow(result_of(block)),)
         library, new = library_function(call), Flow(Maker(Form.BLOCK, block))
-        if library is None or not is_a_pointer(call) or library.result is Result.UNKNOWN:
+        if library is None or not is_a_pointer(call):
             return (UNKNOWN,)
         if library.result is Result.AN_OBJECT_OF_THE_LIBRARY:
             return (Flow(Maker(Form.WHOLE, behind(self.type_of(call)))),)
-        first = () if library.result is Result.A_NEW_BLOCK else arguments[:1]
+        first = arguments[:1] if library.result in (Result.ITS_ARGUMENT, Result.INSIDE_ITS_ARGUMENT, Result.A_MOVED_BLOCK) else ()
         flows = chain.from_iterable(map(self.moved if library.result is Result.INSIDE_ITS_ARGUMENT else self.made, first))
         return chain(flows, (new,) if library.result in (Result.A_NEW_BLOCK, Result.A_MOVED_BLOCK) else ())
 
 
 READERS: dict[str, Reader] = {
-    OTHER_TYPE: Origins.of_another_pointer,
-    **dict.fromkeys(("NoOp", "PointerToIntegral"), Origins.of_its_parts),
+    **dict.fromkeys((OTHER_TYPE, "NoOp", "PointerToIntegral"), Origins.of_its_parts),
     **dict.fromkeys((PARENTHESES, INITIALISER_LIST, f"{UNARY_OPERATOR} {EXTENSION}"), Origins.of_its_parts),
     **dict.fromkeys(("ConditionalOperator", "ChooseExpr"), Origins.of_its_arms),
     CONDITIONAL_WITHOUT_A_MIDDLE: Origins.of_the_first_and_the_last,

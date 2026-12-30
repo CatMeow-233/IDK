@@ -8,8 +8,8 @@ import known_object_support
 import pytest
 from known_object_support import cbmc, failed, read_unit
 from known_writes_support import (
-    BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, FILES, HELD, HELPERS, KNOWN, OTHER_FILES, REACHED, READING, UNKNOWN_DECLARATIONS, UNSEEN, alone, file_of,
-    forms, functions,
+    BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, FILES, HELD, HELPERS, KNOWN, OTHER_FILES, REACHED, READING, TYPES, UNKNOWN_DECLARATIONS, UNSEEN, alone,
+    file_of, forms, functions,
 )
 
 from leanc.backends.cbmc.insertions import PointerChecks
@@ -24,6 +24,7 @@ from leanc.rules.clang_tree import KEPT_CHILDREN, children
 from leanc.rules.cut_pointers import may_cut_a_pointer
 from leanc.rules.known_forms import ATOMIC_ACCESS, ATOMIC_ACCESSES, ATTRIBUTES, CONVERSIONS, LIBRARY, NODES, OPERATORS, unknown_forms
 from leanc.rules.loose_pointers import Loose, loose_pointers
+from leanc.rules.place_types import PlaceTypes, Shapes
 from leanc.rules.pointer_bytes import CopiedPointers
 from leanc.rules.pointer_sources import CONDITIONAL_WITHOUT_A_MIDDLE
 
@@ -156,6 +157,11 @@ def test_a_call_without_its_last_argument_is_no_known_call(tmp_path):
     [call] = [node for node in unit.nodes() if node["kind"] == CALL and called_function(node) == "memset"]
     children(call).pop()
     assert any(unknown_forms([unit]))
+
+
+def test_a_type_that_is_not_read_is_unknown():
+    types = PlaceTypes([], Shapes(), "0")
+    assert {written: types.of(written) for written in TYPES} == TYPES
 
 
 def test_the_refusal_names_the_line_that_may_cut_a_link(moved):

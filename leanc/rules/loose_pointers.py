@@ -36,7 +36,7 @@ class Loose(Enum):
     MADE_BY_NOTHING_KNOWN = "Lean C does not know for which object the pointer that is used here was made"
     MADE_FOR_ANOTHER_TYPE = "a pointer that was made for {made} is used here as a pointer to {wanted}"
     MOVED_BY_ANOTHER_TYPE = "a pointer that was made for {made} moved by the size of another type before it is used here"
-    WRITTEN_BEHIND_A_PART = "the length of this call may reach behind {wanted}, which is only a part of a record"
+    WRITTEN_BEHIND_A_PART = "this call writes by a length, and {wanted} is only a part of the record there"
     MOVED_OUT_OF_A_MEMBER = "a pointer to one member ({made}) may move to the members beside it"
     WITHOUT_A_CHECK = "a pointer into an array of a struct is used here where no check holds it in the array"
     BLOCK_OF_SEVERAL_TYPES = "one block of the heap is used as {made} and as {wanted}"
@@ -142,13 +142,10 @@ class _Program:
             return Loose.MADE_BY_NOTHING_KNOWN
         if not self._is_of_its_type(maker, use.wanted):
             return Loose.MADE_FOR_ANOTHER_TYPE
-        is_a_part = maker.form is Form.PART or self.shapes.is_the_first_member(use.wanted, maker.place)
-        if is_a_part and use.writes in WRITTEN_BY_LENGTH and maker.steps == {element(use.wanted)}:
-            return Loose.WRITTEN_BEHIND_A_PART
-        if maker.form is Form.PART and maker.steps:
-            return Loose.MOVED_OUT_OF_A_MEMBER
-        if not self._is_moved_by_its_type(maker, use.wanted):
-            return Loose.MOVED_BY_ANOTHER_TYPE
+        if (maker.form is Form.PART and maker.steps) or not self._is_moved_by_its_type(maker, use.wanted):
+            if use.writes in WRITTEN_BY_LENGTH:
+                return Loose.WRITTEN_BEHIND_A_PART
+            return Loose.MOVED_OUT_OF_A_MEMBER if maker.form is Form.PART else Loose.MOVED_BY_ANOTHER_TYPE
         has_no_check = use.writes is Writes.ONE_UNCHECKED_ELEMENT or maker.was_a_number
         return Loose.WITHOUT_A_CHECK if maker.form is Form.ELEMENT and maker.steps and has_no_check else None
 
@@ -432,7 +429,7 @@ class _Code:
         if is_a_pointer_type(place) or not self.shapes.holds_a_pointer(place):
             return True
         shape = self.shapes.of(place)
-        return shape is not None and shape.tag != UNION and all(field.has_a_name and self._sees_every_pointer(field.place) for field in shape.fields)
+        return shape is not None and shape.tag != UNION and all(field.name and self._sees_every_pointer(field.place) for field in shape.fields)
 
     def look_at_records(self, read: set[str | None]) -> None:
         for declaration in self._reached():
@@ -445,7 +442,7 @@ class _Code:
                     self.program.note(Loose.IN_A_PACKED_RECORD, node)
 
     def _join_members(self, record: dict, read: set[str | None]) -> None:
-        members = [(self.origins.members[field["id"]], self.origins.type_of(field), field["id"] in self.origins.bit_fields) for _, field in members_of(record)]
+        members = [(self.origins.members[field["id"]], self.origins.type_of(field), field["id"] in self.origins.bit_fields) for field in members_of(record)]
         if record["tagUsed"] != UNION:
             return
         whole = {member: place for member, place, is_a_part in members if self.shapes.carries(place) and not is_a_part}

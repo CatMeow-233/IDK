@@ -193,7 +193,7 @@ def _may_write_as_a_value(reference: dict, project: Collection[str]) -> bool:
     if declared["kind"] != FUNCTION_DECL or declared["name"] in project:
         return False
     library = _function(declared["name"], gets_a_pointer=POINTER in reference["type"]["qualType"])
-    return library is None or bool(library.writes) or library.result in (Result.ITS_ARGUMENT, Result.INSIDE_ITS_ARGUMENT)
+    return library is None or bool(library.writes)
 
 
 def _unknown_form(node: dict) -> str | None:
