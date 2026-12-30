@@ -137,7 +137,7 @@ def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
     copied = copied_pointers(trees or ()) if is_converted else CopiedPointers()
     if run.smaller and is_converted and (copied.in_bytes or copied.in_parts or may_cut_a_pointer(trees or (), program.array_flows)):
         at_the_approved_bounds = _sets_at_the_approved_bounds(gate, run.mode)
-        messages, is_listed = at_the_approved_bounds or messages, at_the_approved_bounds is not None
+        messages, is_listed = [*messages, *(at_the_approved_bounds or ())], at_the_approved_bounds is not None
     found = copied.listed() + unknown_pointers(messages, trees, through_no_object=copied.exist) + [NOT_LISTED] * (not is_listed)
     is_needed = copied.exist or (found and (holds or (is_converted and program.names_pointers_in_unions)))
     second = second_run(copied, messages, trees, program.array_flows, is_refused=not is_listed) if is_needed else None
