@@ -399,6 +399,21 @@ def test_call_right_after_the_main_brace_keeps_the_reset_first():
     assert "{" + RESET_STATEMENT + f'(__CPROVER_assert({CLAIMED_CALLS_COUNTER} == 0' in text
 
 
+@pytest.mark.parametrize(
+    "code, calls",
+    [
+        ("((void) sizeof ((step(0) > 1) ? 1 : 0), __extension__ ({ if (step(0) > 1) ; else __assert_fail(); }));", 1),
+        ("int n = sizeof((step(0))?1:0) + step(0);", 1),
+        ("int n = sizeof(int[step(0)]) + step(0);", 2),
+        ("int n = sizeof((step(0)) ? 2 : 0) + step(0);", 2),
+        ("int n = sizeof((int[step(0)]){0}) + step(0);", 2),
+    ],
+)
+def test_the_condition_that_assert_only_measures_holds_no_call(code, calls):
+    layout = harness_layout(preprocessed(f"    {code}\n    reset(0);\n"), CLAIMED, HARNESS)
+    assert layout.problems == () and [call.function for call in layout.calls] == ["step"] * calls + ["reset"]
+
+
 def test_instrumenting_a_rejected_layout_raises():
     pp = preprocessed("    step(0);\n")
     with pytest.raises(ValueError):

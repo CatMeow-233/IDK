@@ -58,6 +58,8 @@ LINEMARKER_ESCAPES = {"\\": "\\\\", '"': '\\"'}
 _RESERVED_IDENTIFIER_RE = re.compile(r"(?<![\w$])(leanc_)\w*", re.IGNORECASE)
 _RESERVED_IN_EDITABLE_CODE_RE = re.compile(rf"(?<![\w$])(leanc_|{INSERTED_PREFIX})\w*", re.IGNORECASE)
 _TAG_KEYWORD_RE = re.compile(r"(?<![\w$])(?:struct|union|enum)\s*$")
+_SIZE_OF_A_CONDITION_RE = re.compile(r"(?<![\w$])sizeof\s*\(\s*\(")
+_AS_A_TRUTH_VALUE_RE = re.compile(r"\)\s*\?\s*1\s*:\s*0\s*\)")
 TAG_LOOKBEHIND_CHARS = 32
 ERROR_EXIT_NAMES = frozenset({"err", "errx", "verr", "verrx"})
 HARNESS_PATH_ENDING_NAMES = TERMINATION_NAMES | ERROR_EXIT_NAMES
@@ -138,13 +140,22 @@ def _entry_point_problems(view: UnitView) -> list[str]:
     return problems
 
 
+def _conditions_only_measured(view: UnitView) -> list[Span]:
+    opened = [size.end() - 1 for size in _SIZE_OF_A_CONDITION_RE.finditer(view.code)]
+    conditions = [Span(opening, view.pairs[opening]) for opening in opened if opening in view.pairs]
+    return [condition for condition in conditions if _AS_A_TRUTH_VALUE_RE.match(view.code, condition.close)]
+
+
 def _call_sites(view: UnitView, claimed: Sequence[str]) -> tuple[list[CallSite], list[str]]:
+    never_run = _conditions_only_measured(view)
     calls: list[CallSite] = []
     problems: list[str] = []
     for reference in view.references(claimed):
         scope = view.context_of(reference.start)
         close = view.call_close(reference.end)
         if scope is Scope.BODY and close is not None:
+            if any(condition.open < reference.start < condition.close for condition in never_run):
+                continue
             calls.append(CallSite(reference.name, reference.start, close, view.origin(reference.start)))
         elif scope is Scope.UNKNOWN_BLOCK:
             problems.append(unclassified_reference(view, reference))

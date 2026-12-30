@@ -158,3 +158,13 @@ def test_a_main_with_parameters_is_told_what_to_write(tmp_path, needs_cbmc):
     harness = HARNESS.replace("int main(void)", "int main(int argc, char **argv)").replace("int a[4]", "(void)argc; (void)argv; int a[4]")
     result = checked(tmp_path, function("return n;"), [], "c == n", harness=harness)
     assert result.outcome is Outcome.ERROR and MAIN_WITH_PARAMETERS in result.summary
+
+
+@pytest.mark.parametrize("claim, outcome", [("<= 32", Outcome.PASS), ("<= 31", Outcome.INCONCLUSIVE)])
+def test_the_claimed_call_may_stand_inside_the_assertion(tmp_path, needs_cbmc, claim, outcome):
+    harness = HARNESS.replace("int c = tally_below(a, n, x);", "").replace("assert(CLAIM)", f"assert(tally_below(a, n, x) {claim})")
+    loop = (COUNTED[0], [*COUNTED[1], "0 <= total", "total <= 8 * i"], ["i", "total"], "n - i")
+    body = "int total = 0;\nfor (int i = 0; i < n; i++) { total += a[i] < 0 ? 0 : a[i] > 8 ? 8 : a[i]; }\nreturn total;"
+    result = checked(tmp_path, function(body), [loop], "", harness=harness)
+    assert result.outcome is outcome, result.summary
+    assert outcome is Outcome.PASS or codes(result) == [Reason.PROPERTY_UNPROVED]
