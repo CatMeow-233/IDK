@@ -59,6 +59,9 @@ def kept(block: str) -> str:
     return f"{block} kept by another function"
 
 
+PLACES_IN_MEMORY = ("memory of ", "member ")
+
+
 def memory_of(place: str) -> str:
     return f"memory of {element(place)}"
 
@@ -84,6 +87,7 @@ class Graph:
         self.makers: dict[str, set[Maker]] = {}
         self.blocks: dict[str, str] = {}
         self.given_by: defaultdict[str, set[str]] = defaultdict(set)
+        self.has_cleared_blocks = False
 
     def find(self, carrier: str) -> str:
         while carrier in self.joined:
@@ -156,7 +160,8 @@ class Graph:
 
     def finds_pointers_that_nothing_made(self, used: Iterable[Flow]) -> bool:
         read = {self.find(flow.origin) for flow in chain(used, *self.flows.values()) if not isinstance(flow.origin, Maker)}
-        return any([self.add(carrier, (UNKNOWN,)) for carrier in read if not self.makers.get(carrier)])
+        empty = {carrier: self.has_cleared_blocks and carrier.startswith(PLACES_IN_MEMORY) for carrier in read if not self.makers.get(carrier)}
+        return any([self.add(carrier, (NOTHING if may_be_cleared else UNKNOWN,)) for carrier, may_be_cleared in empty.items()])
 
 
 Reader = Callable[["Origins", dict], Iterable[Flow]]
@@ -205,6 +210,11 @@ class Origins:
         if not has_linkage and storage != STATIC_STORAGE:
             self.graph.seen_by[carrier] = {self.function}
         return carrier
+
+    def starts_as_zero(self, declaration: dict) -> bool:
+        storage = declaration.get(STORAGE_CLASS_KEY)
+        lasts = storage == STATIC_STORAGE or (self.function == ANYWHERE and storage != EXTERN_STORAGE)
+        return lasts and "init" not in declaration
 
     def literal(self, literal: dict) -> str:
         return f"literal {self.number}:{literal['id']}"

@@ -24,7 +24,8 @@ FLOATS = frozenset({"float", "double", "long double", "_Float16", "_Float32", "_
 SCALARS = frozenset({VOID, *INTEGERS, *WIDE_INTEGERS, *FLOATS, *(f"_Complex {name}" for name in ("float", "double", "long double"))})
 AS_WIDE_AS_A_POINTER = frozenset({"long", "unsigned long", "long long", "unsigned long long", "double"})
 ENUM, UNNAMED_ENUM = "enum ", "enum without a name"
-SHOWN = {UNKNOWN_TYPE: "a type that Lean C cannot read", FUNCTION: "a function", "Shape(": "a record without a name"}
+UNNAMED_RECORD = "Shape("
+SHOWN = {UNKNOWN_TYPE: "a type that Lean C cannot read", FUNCTION: "a function", UNNAMED_RECORD: "a record without a name"}
 _DECLARATOR_RE, _ARRAY_RE = re.compile(r"\((\*+)((?:\[\d*\])*)\)"), re.compile(r"(.*?)((?:\[[^][]*\])+)")
 _UNNAMED_RE = re.compile(r".*\((?:unnamed|anonymous)(?: (?:struct|union|enum))? at (.*)\)")
 _SCOPE_RE, _NAME_RE, _ATOMIC_RE = re.compile(r"@\w+"), re.compile(r"(?:struct )?\w+"), re.compile(r"_Atomic\((.+)\)")
@@ -166,6 +167,10 @@ class PlaceTypes:
         at = _UNNAMED_RE.fullmatch(name)
         record = self.unnamed.get(at[1]) if at is not None else records[0] if len(records) == 1 else None
         return Field(field.get(NAME_KEY), place, None if record is None else self._shape(record))
+
+    def members_inside(self, place: str) -> Iterator[tuple[str | None, str]]:
+        shape = self.shapes.of(place)
+        return ((field.name, field.place if field.place.startswith(UNNAMED_RECORD) else self.of(field.place)) for field in (shape.fields if shape else ()))
 
     def _of_a_record(self, name: str) -> str:
         if len(self.named.get(name, ())) > 1:

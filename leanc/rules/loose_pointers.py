@@ -88,6 +88,10 @@ def _start_of(argument: dict) -> dict:
     return argument
 
 
+def _is_a_cleared_block(call: dict) -> bool:
+    return call["kind"] == CALL and called_function(call) == "calloc"
+
+
 def _is_reached_through_a_pointer(node: dict) -> bool:
     if node["kind"] == SUBSCRIPT or (node["kind"] == UNARY_OPERATOR and node["opcode"] == DEREFERENCE):
         return any(is_a_pointer(part) and without_parentheses(part).get("castKind") != ARRAY_DECAY for part in inner(node))
@@ -238,6 +242,8 @@ class _Code:
         self.origins = Origins(program.graph, types, unit, number, self.functions)
         self.read_members: set[str | None] = set()
         self.not_read: set[int] = set()
+        self.typed_blocks: set[int] = set()
+        self.cleared: set[str] = set()
 
     def _reached(self) -> Iterator[dict]:
         for declaration in self.unit.declarations:
@@ -321,6 +327,11 @@ class _Code:
         elif kind == VAR_DECL:
             for value in start_value(node):
                 self._start(self.origins.variables[node["id"]], value)
+            if self.origins.starts_as_zero(node):
+                self._clear(self.origins.variables[node["id"]], self.origins.type_of(node))
+        elif node.get("castKind") == OTHER_TYPE and is_a_pointer(node) and _is_a_cleared_block(_start_of(node)):
+            self.typed_blocks.add(id(_start_of(node)))
+            self._clear(memory_of(self._handed_over(node)), self._handed_over(node))
         elif kind == COMPOUND_LITERAL:
             self._start(self.origins.literal(node), parts[0])
         elif kind == RETURN and parts and self.carries(parts[0]):
@@ -332,6 +343,16 @@ class _Code:
         elif kind == ATOMIC_ACCESS:
             pointers = list(filter(is_a_pointer, parts))
             self._run_library_code(node, Library(dict.fromkeys(range(len(pointers)), Writes.ONE_UNCHECKED_ELEMENT)), pointers)
+
+    def _clear(self, carrier: str, place: str) -> None:
+        if self.shapes.carries(place):
+            self.graph.add(carrier, (NOTHING,))
+        elif place in BYTES:
+            self.graph.has_cleared_blocks = True
+        elif element(place) not in self.cleared:
+            self.cleared.add(element(place))
+            for member, inside in self.origins.types.members_inside(element(place)):
+                self._clear(member_of(element(place), member), inside)
 
     def _is_chosen_as(self, pointer: tuple[Flow, ...], other: tuple[Flow, ...]) -> None:
         for read in pointer:
@@ -365,6 +386,7 @@ class _Code:
             library = library_function(call)
             if library is not None:
                 self._run_library_code(call, library, arguments)
+            self.graph.has_cleared_blocks |= _is_a_cleared_block(call) and id(call) not in self.typed_blocks
             return
         block = self.origins.named_by(call)
         self.graph.seen_by[result_of(block)] = {self.origins.function}
@@ -377,6 +399,8 @@ class _Code:
         length = None if library.length is None else arguments[library.length]
         for at, writes in library.writes.items():
             self._write(call, arguments[at], writes, length)
+            if writes is Writes.BYTES:
+                self._clear(self._object_of(arguments[at]), self._pointee(arguments[at]))
             if self.shapes.carries(self._handed_over(arguments[at])) and writes not in WRITTEN_BY_LENGTH:
                 held = library.keeps_a_place_of
                 self.graph.add(self._object_of(arguments[at]), (UNKNOWN,) if held is None else self.origins.moved(arguments[held]))
