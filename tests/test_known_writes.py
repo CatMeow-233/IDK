@@ -9,7 +9,7 @@ import pytest
 from known_object_support import cbmc, failed, read_unit
 from known_writes_support import (
     BY_NAME, CUT, EVERY_FORM, FEW_HELPERS, FILES, HELD, HELPERS, KNOWN, OTHER_FILES, REACHED, READING, TYPES, UNKNOWN_DECLARATIONS, UNSEEN, alone,
-    file_of, forms, functions,
+    file_of, forms, functions, with_an_address_as_a_number,
 )
 
 from leanc.backends.cbmc.insertions import PointerChecks
@@ -95,6 +95,7 @@ def test_only_code_that_can_run_has_to_be_known(tmp_path, name):
     assert the_tables_refuse([read_unit(tmp_path, alone(statement, helpers=helpers)).tree]) == may_cut
 
 
+ONE_NAME_BEHIND_VOID = "one name for two records behind void"
 INVENTED = {
     "a node": (NODES, "kind", "InventedExpr"),
     "a conversion": (CONVERSIONS, "castKind", "InventedCast"),
@@ -149,6 +150,16 @@ def test_the_files_of_a_program_are_read_together(tmp_path, name):
     first, is_known = FILES[name]
     units = [read_unit(tmp_path, text).tree for text in (file_of(first), *(file_of(text, with_records=False) for text in OTHER_FILES[name]))]
     assert the_tables_refuse(units) != is_known
+
+
+@pytest.mark.parametrize("change", ["", "at += 4;"])
+def test_a_number_that_holds_an_address_is_followed(tmp_path, change):
+    assert the_tables_refuse([read_unit(tmp_path, with_an_address_as_a_number(change)).tree]) == (change != "")
+
+
+def test_two_records_of_one_name_are_told_apart_in_the_reason(tmp_path):
+    units = [read_unit(tmp_path, text).tree for text in (file_of(FILES[ONE_NAME_BEHIND_VOID][0]), file_of(OTHER_FILES[ONE_NAME_BEHIND_VOID][0], with_records=False))]
+    assert "made for `struct other` is used here as a pointer to another `struct other`" in loose_pointers(units)[0].why
 
 
 def test_a_call_without_its_last_argument_is_no_known_call(tmp_path):

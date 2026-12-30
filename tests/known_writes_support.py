@@ -312,7 +312,6 @@ KNOWN = {
     "an argument of several types": "{ set_any(&one.level); set_any(&one); }",
     "a character of a text": "{ char *at = strstr(one.name, \"a\"), *other = memchr(one.name, 'a', sizeof one.name); if (at) *at = 0; if (other) *other = 0; }",
     "an object of the library": "*__errno_location() = 0;",
-    "a number that holds an address": "{ unsigned long at = (unsigned long)&one; ((struct cell *)at)->level = 1; }",
     "a number that is zero": "{ union kept kept = {&one}; kept.number = 0; kept.number = 0ul; kept.cell = &one; kept.cell->level = 1; }",
     "a pointer that an assumption compares": "{ struct cell *cell = form ? &one : &end; __CPROVER_assume(cell == &one || cell != 0); cell->level = 1; }",
     "an address that is only compared": "{ size *at = &one.level, *behind = &at[1]; if (at != behind) *at = 1; }",
@@ -409,6 +408,10 @@ OTHER_FILES = {
     ),
     "a pointer kept by a file that does not know the record": ("struct other; void keep(struct other **at, struct other *other) { *at = other; }", SETS_ITS_OWN),
 }
+
+
+def with_an_address_as_a_number(change: str) -> str:
+    return f"{DECLARATIONS}struct cell {{ size level, more; }}; int main(void) {{ struct cell one; unsigned long at = (unsigned long)&one; {change} ((struct cell *)at)->level = 1; return 0; }}\n"
 
 
 def forms(statements: dict[str, str]) -> str:

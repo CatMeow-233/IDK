@@ -49,6 +49,11 @@ class Loose(Enum):
     UNKNOWN_RECORD = "Lean C cannot read the members of {wanted}"
     NESTED_TOO_DEEPLY = "an expression is nested too deeply to be read"
 
+    def about(self, made: str, wanted: str) -> str:
+        first, second = shown(made), shown(wanted)
+        is_another = first == second and "{made}" in self.value and second.startswith("`")
+        return self.value.format(made=first, wanted=f"another {second}" if is_another else second)
+
 
 class _Use(NamedTuple):
     flows: tuple[Flow, ...]
@@ -120,7 +125,7 @@ class _Program:
             code.look_at_records(read)
 
     def note(self, loose: Loose, node: dict, made: str = "", wanted: str = "") -> None:
-        self.found[Doubt.about(loose.value.format(made=shown(made), wanted=shown(wanted)), node)] = None
+        self.found[Doubt.about(loose.about(made, wanted), node)] = None
 
     def _is_of_its_type(self, maker: Maker, wanted: str) -> bool:
         place, is_a_variable = maker.place, maker.form is Form.WHOLE
@@ -210,7 +215,7 @@ class _Program:
             laid_over = (pair for pair in combinations(sorted(used), 2) if not (self._is_in(*pair) or self._is_in(*reversed(pair))))
             moved = (pair for pair in product(sorted(used), sorted(lines)) if any(pair[1] in one.steps for one in seen) and not self._is_in(*pair))
             for made, wanted in islice(chain(laid_over, moved), 1):
-                self.found[Doubt(Loose.BLOCK_OF_SEVERAL_TYPES.value.format(made=shown(made), wanted=shown(wanted)), lines[wanted])] = None
+                self.found[Doubt(Loose.BLOCK_OF_SEVERAL_TYPES.about(made, wanted), lines[wanted])] = None
 
     def doubts(self) -> list[Doubt]:
         self._links_calls()
