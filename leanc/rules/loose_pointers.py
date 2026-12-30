@@ -118,7 +118,7 @@ class _Program:
         self.functions_as_values: set[str] = set()
         self.uses: list[_Use] = []
         self.calls: list[_Call] = []
-        self.found: dict[Doubt, None] = {}
+        self.found: set[Doubt] = set()
         files = [TypesOfAFile(unit.declarations, self.shapes, number) for number, unit in enumerate(units)]
         codes = [_Code(self, unit, files[number], number) for number, unit in enumerate(units)]
         self.shapes.numbers_hold_pointers = any([code.makes_a_pointer_of_a_number() for code in codes])
@@ -129,7 +129,7 @@ class _Program:
             code.look_at_records(read)
 
     def note(self, loose: Loose, node: dict, made: str = "", wanted: str = "") -> None:
-        self.found[Doubt.about(loose.about(made, wanted), node)] = None
+        self.found.add(Doubt.about(loose.about(made, wanted), node))
 
     def _is_of_its_type(self, maker: Maker, wanted: str) -> bool:
         place, is_a_variable = maker.place, maker.form is Form.WHOLE
@@ -213,13 +213,13 @@ class _Program:
         return self.shapes.are_one_type(member, place) or self.shapes.is_the_first_member(member, place)
 
     def _look_at_a_block(self, seen: set[_Seen]) -> None:
-        lines = {place: one.line for one in sorted(seen, reverse=True) for place in (*one.steps, one.wanted)}
-        used = {one.wanted for one in seen}
+        used, steps = sorted({one.wanted for one in seen}), sorted(frozenset().union(*(one.steps for one in seen)))
         if any(map(self.shapes.holds_a_pointer, used)):
-            laid_over = (pair for pair in combinations(sorted(used), 2) if not (self._is_in(*pair) or self._is_in(*reversed(pair))))
-            moved = (pair for pair in product(sorted(used), sorted(lines)) if any(pair[1] in one.steps for one in seen) and not self._is_in(*pair))
+            laid_over = (pair for pair in combinations(used, 2) if not (self._is_in(*pair) or self._is_in(*reversed(pair))))
+            moved = (pair for pair in product(used, steps) if not self._is_in(*pair))
             for made, wanted in islice(chain(laid_over, moved), 1):
-                self.found[Doubt(Loose.BLOCK_OF_SEVERAL_TYPES.about(made, wanted), lines[wanted])] = None
+                line = min(one.line for one in seen if wanted in (one.wanted, *one.steps))
+                self.found.add(Doubt(Loose.BLOCK_OF_SEVERAL_TYPES.about(made, wanted), line))
 
     def doubts(self) -> list[Doubt]:
         self._links_calls()
@@ -232,7 +232,7 @@ class _Program:
                 self.note(why, use.node, maker.place, use.wanted)
         for seen in self._blocks_as_used():
             self._look_at_a_block(seen)
-        return sorted(self.found, key=lambda doubt: doubt.why == Loose.MADE_BY_NOTHING_KNOWN.value)
+        return sorted(self.found, key=lambda doubt: (doubt.why == Loose.MADE_BY_NOTHING_KNOWN.value, doubt.place or ("", 0), doubt.why))
 
 
 class _Code:

@@ -160,8 +160,10 @@ class Graph:
 
     def finds_pointers_that_nothing_made(self, used: Iterable[Flow]) -> bool:
         read = {self.find(flow.origin) for flow in chain(used, *self.flows.values()) if not isinstance(flow.origin, Maker)}
-        empty = {carrier: self.has_cleared_blocks and carrier.startswith(PLACES_IN_MEMORY) for carrier in read if not self.makers.get(carrier)}
-        return any([self.add(carrier, (NOTHING if may_be_cleared else UNKNOWN,)) for carrier, may_be_cleared in empty.items()])
+        empty = [carrier for carrier in read if not self.makers.get(carrier)]
+        never_filled = [carrier for carrier in empty if not self.flows.get(carrier)]
+        cleared = {carrier for carrier in never_filled if self.has_cleared_blocks and carrier.startswith(PLACES_IN_MEMORY)}
+        return any([self.add(carrier, (NOTHING if carrier in cleared else UNKNOWN,)) for carrier in never_filled or empty])
 
 
 Reader = Callable[["Origins", dict], Iterable[Flow]]

@@ -312,7 +312,7 @@ KNOWN = {
     "a member of a record of a function that nothing fills": "{ one.level = empty_of(); }",
     "a member that memset() clears": "{ struct slot slot; memset(&slot, 0, sizeof slot); if (slot.as.link) slot.as.link->level = 1; }",
     "a member of a block that a function clears": "{ struct longer *longer = made(sizeof *longer); if (longer && longer->link) longer->link->level = 1; }",
-    "a member of a block that calloc() gives a function": "{ struct longer *longer = zeroed(sizeof *longer); if (longer && longer->link) longer->link->level = 1; }",
+    "a member of a block that calloc() gives a function": "{ struct longer *longer = zeroed(sizeof *longer); struct cell *cell = longer ? longer->link : 0; if (cell) set(&cell->level); }",
     "a command that nothing runs": "{ static const struct { int (*set)(struct front *, int), (*reset)(struct front *, int); } calls = {first_low, first_high}; struct front front = {0}; one.level = calls.set(&front, 1); }",
     "a block of numbers seen as bytes": "{ size *words = malloc(8); unsigned char *bytes = (unsigned char *)words; if (words) { words[1] = 1; bytes[0] = 2; } }",
     "blocks that are kept to be freed": "{ struct cell *cell = noted(sizeof *cell); struct front *front = noted(sizeof *front); if (cell && front) { cell->next = &end; front->first = cell; } free_all(); }",
