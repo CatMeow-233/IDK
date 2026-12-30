@@ -197,6 +197,8 @@ SOMEWHERE = {
     "void f(struct node *b, unsigned long n) { struct node a; memcpy(&a, b, n * sizeof a); }": ("struct node",),
     "void f(struct base *b) { struct derived d; memcpy(&d.base, b, sizeof(struct base)); }": ("struct base",),
     "void f(struct node **a, struct node **b) { push(a, b, sizeof *a); }": ("struct node *",),
+    "void f(struct node **slot, struct node *b) { memcpy(slot, &b, sizeof slot); }": ("struct node *",),
+    "void f(struct node **slot, struct node *b) { memmove((void *)(slot), &b, sizeof(slot)); }": ("struct node *",),
     "typedef void *copier(void *, const void *, unsigned long); copier *f(struct hook *h, struct node *n) { h->with = n; return memcpy; }": ("struct node",),
     "void f(struct node *b, link *c) { struct node a, d[2]; struct { link at; } e; memcpy(&a, b, sizeof(struct node)); memcpy((d), b, sizeof(d));"
     " memcpy((void *)&e.at, c, sizeof e.at); }": (),

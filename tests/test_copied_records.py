@@ -15,6 +15,8 @@ COPIED_TO_ONE_OF_SEVERAL_PLACES = {
     "one of two blocks": f"{TABLE} struct ops *a = malloc(sizeof *a), *b = malloc(sizeof *b); if (!a || !b) return 0; *a = *b = t[0];"
     " memcpy(at ? a : b, &from, sizeof from); if (!at) return 0; int *p = a->cell;",
     "slot of a table": "int *from = &first[1], *t[2] = {first, first}, at = nondet_bool(); memcpy(&t[at], &from, sizeof from); if (!at) return 0; int *p = t[1];",
+    "slot of a table, measured by the pointer to it": "int *from = &first[1], *t[2] = {first, first}, at = nondet_bool(), **slot = &t[at];"
+    " memcpy(slot, &from, sizeof slot); if (!at) return 0; int *p = t[1];",
     "row of a table": "int *from[2] = {&first[1], &first[1]}, *t[2][2] = {{first, first}, {first, first}}, at = nondet_bool();"
     " memcpy(t[at], from, sizeof from); if (!at) return 0; int *p = t[1][1];",
     "helper with void pointers": f"{TABLE} put(&t[at], &from, sizeof from); if (!at) return 0; int *p = t[1].cell;",
