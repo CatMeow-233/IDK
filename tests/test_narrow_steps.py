@@ -50,7 +50,15 @@ UNREAD_STEPS = {
     "switch (rounds) case 0: job.stage++;": 1, "switch (rounds) { case 1: job.stage--; break; default: job.stage++; }": 1, "goto on; on: job.stage++;": 1,
     "(void)job.stage++;": 1, "(void)(job.stage++);": 1, "job.stage++, rounds++;": 1, "rounds = (job.stage++, 5);": 1, "(job.stage++);": 1,
     "({ if (rounds == 0) job.stage++; });": 1, "if (rounds == 0) if (rounds) ; else job.stage++;": 1,
+    "rounds ? job.stage-- : job.stage++;": 1, "(void)(rounds ? job.stage-- : (job.stage++));": 1, "rounds == 0 ? job.stage++ : rounds++;": 1,
+    "for (; rounds < 2; rounds ? job.stage-- : job.stage++, rounds++);": 0, "rounds ? 0 : rounds == 0 ? job.stage++ : 5;": 1,
+    "rounds == 0 && job.stage++;": 1, "rounds || job.stage++;": 1, "rounds == 0 && (rounds || job.stage++);": 1, "(int)job.stage++;": 1,
 }
+READ_STEPS = [
+    "rounds = ({ job.stage++; });", "rounds = ({ on: job.stage++; });", "rounds = (rounds++, job.stage++);", "if (job.stage++) rounds++;",
+    "rounds = rounds ? 1 : job.stage++;", "if (rounds || job.stage++) rounds++;", "rounds = (int)job.stage++;", "job.stage++ ? rounds++ : rounds--;",
+    "job.stage++ && rounds++;", "({ rounds ? 1 : job.stage++; }) ? rounds++ : 0;",
+]
 
 
 def _step(index: int, place: str, declared: str, step: str, before: int, limits: tuple[int, int], *, is_read: bool) -> str:
@@ -140,7 +148,7 @@ def test_a_step_of_an_enum_bit_field_whose_old_value_nobody_reads_does_not_abort
     assert _failures(tmp_path, whole_program(checked_text(tmp_path / "project", text, ())))[0] == []
 
 
-@pytest.mark.parametrize("code", ["rounds = ({ job.stage++; });", "rounds = ({ on: job.stage++; });", "rounds = (rounds++, job.stage++);", "if (job.stage++) rounds++;"])
+@pytest.mark.parametrize("code", READ_STEPS)
 def test_a_step_of_an_enum_bit_field_whose_old_value_is_read_stays_as_written(tmp_path, code):
     text = f'# 1 "{SOURCE}"\nint main(void) {{ int rounds = 0; {ENUM_BIT_FIELD} {code} return rounds; }}\n'
     assert "job.stage++" in whole_program(checked_text(tmp_path / "project", text, ()))

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from leanc.rules.clang_nodes import BINARY_OPERATOR, PARENTHESES, STEPS, UNARY_OPERATOR, evaluated_nodes
+from leanc.rules.clang_nodes import BINARY_OPERATOR, CASTS, PARENTHESES, STEPS, UNARY_OPERATOR, evaluated_nodes
 from leanc.rules.clang_tree import (
     BIT_FIELD_MARK, FIELD_DECL, INT_BITS, IntegerType, Wrap, children, constant_of, end_offset, nodes, source_offset, spelled_type,
     without_parentheses,
@@ -15,7 +15,8 @@ __all__ = ["narrow_steps"]
 
 BLOCK, FOR, IF, DO, STATEMENT_EXPRESSION = "CompoundStmt", "ForStmt", "IfStmt", "DoStmt", "StmtExpr"
 ENDS_WITH_ITS_BODY = frozenset({"WhileStmt", "SwitchStmt"})
-HANDS_ON = frozenset({PARENTHESES, "LabelStmt", "CaseStmt", "DefaultStmt", "AttributedStmt"})
+HANDS_ON = CASTS | {PARENTHESES, "LabelStmt", "CaseStmt", "DefaultStmt", "AttributedStmt"}
+CONDITIONAL, LOGICAL_OPERATORS = "ConditionalOperator", frozenset({"&&", "||"})
 START_STEP_AND_BODY_OF_A_FOR = (0, 3, 4)
 COMMA, WITHOUT_A_VALUE = ",", "ToVoid"
 POINTER = "*"
@@ -30,11 +31,16 @@ def _parts_nobody_reads(node: dict, *, is_read: bool) -> list[dict]:
         return [node["inner"][place] for place in START_STEP_AND_BODY_OF_A_FOR]
     if kind == IF:
         return parts[-2:] if node.get("hasElse") else parts[-1:]
-    if kind == BINARY_OPERATOR and node["opcode"] == COMMA:
-        return parts[:1] if is_read else parts
     if kind == DO:
         return parts[:1]
-    return parts[-1:] if kind in ENDS_WITH_ITS_BODY or (kind in HANDS_ON and not is_read) else []
+    if kind in ENDS_WITH_ITS_BODY:
+        return parts[-1:]
+    is_a_list = kind == BINARY_OPERATOR and node["opcode"] == COMMA
+    if is_read:
+        return parts[:1] if is_a_list else []
+    if is_a_list or kind == CONDITIONAL:
+        return parts[-2:]
+    return parts[-1:] if kind in HANDS_ON or node.get("opcode") in LOGICAL_OPERATORS else []
 
 
 def _steps(code: EvaluatedCode) -> Iterator[tuple[dict, bool]]:
