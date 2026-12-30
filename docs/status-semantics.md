@@ -222,7 +222,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 不開始這種回合：程式碼要由人修改。另外，`inductive` 關卡在修復開始時不是 PASS 時，**任何**回合中 C 程式碼（`inductive.contracts` 以外的
 可編輯檔）與修復開始時不同、而且通過 `inductive` 關卡的候選，在驗證後被拒絕（`INDUCTIVE_CODE_EDIT`）：不接受、不寫回，原始碼
 保存在 `repair/round-<n>/blocked-candidate/` 供人審查；代價是正確的程式碼修正也要由人套用。判定 inductive 證明修復的進展時，
-`inductive` 階段的原因代碼（數字以 `#` 取代、不含行號）與失敗一起比較；修復 prompt 附上失敗的迴圈類別與位置、被拒絕的子句與原因。
+`inductive` 階段的原因代碼（數字以 `#` 取代；不含行號、`way out:` 之後的解決辦法與原生重放所用的輸入）與失敗一起比較；修復 prompt 附上失敗的迴圈類別與位置、被拒絕的子句與原因。
 這些規則只限制修復代理：人寫的、在大尺寸下放棄正確性的程式碼，在弱 harness 下仍可能得到 `VERIFIED_INDUCTIVE`。
 
 ## 原因代碼（`reason_codes`）
