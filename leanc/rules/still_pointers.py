@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, CALL, DEREFERENCE, LOAD, PARAMETER_DECL, REFERENCE, UNARY_OPERATOR, UNEVALUATED, Unit, called_function, inner, is_automatic, nodes,
+    ADDRESS_OF, CALL, DEREFERENCE, LOAD, MEMBER, PARAMETER_DECL, REFERENCE, UNARY_OPERATOR, UNEVALUATED, Unit, called_function, inner, is_automatic, nodes,
 )
-from leanc.rules.clang_tree import INTEGERS, RECORD_DECL, TYPEDEF_DECL, as_written, children, spelled_type, without_parentheses
+from leanc.rules.clang_tree import INTEGERS, as_written, children, spelled_type, without_parentheses
 from leanc.rules.pointer_bytes import COMPARISON, WRITERS, library_name, pointee
 from leanc.rules.pointer_sources import (
     ASSIGNMENT, BLOCK, CASTS_OF_A_POINTER, CONDITIONALS, OTHER_TYPE, STATEMENT_EXPRESSION, is_a_pointer, start_value,
@@ -19,6 +19,7 @@ SIZE, NUMBER, RETURN, NO_CODE, NAMED_FUNCTION = "sizeof", "IntegerLiteral", "Ret
 STATEMENTS_THAT_KEEP_NO_VALUE = frozenset({BLOCK, "IfStmt", "WhileStmt", "DoStmt", "ForStmt"})
 LOOKS_AT_THE_ADDRESS = frozenset({"==", "!=", "<", ">", "<=", ">=", "&&", "||", "!", "PointerToBoolean", "ToVoid"})
 WORKS_ON_A_LENGTH = WRITERS | {COMPARISON}
+NO_PROTOTYPE = "()"
 BYTES_OF_A_NUMBER = {"float": 4, "double": 8, **{name: max(kind.bits // 8, 1) for name, kind in INTEGERS.items()}}
 
 Holder = tuple[int, str | int]
@@ -40,9 +41,12 @@ def _callee(call: dict) -> dict:
     return without_parentheses(inner(pointer)[0]) if pointer.get("castKind") == NAMED_FUNCTION else pointer
 
 
-def _types_declared_in(unit: Unit) -> Counter[str]:
-    declared = (node for node in unit.nodes() if node["kind"] == TYPEDEF_DECL or (node["kind"] == RECORD_DECL and node.get("completeDefinition")))
-    return Counter(f"{node.get('tagUsed', '')} {node.get(NAME_KEY)}".strip() for node in declared)
+def _is_the_place_behind(named: dict, pointer: dict) -> bool:
+    if pointer["kind"] == REFERENCE:
+        behind = _named(*inner(named)) if _is_unary(named, DEREFERENCE) else {}
+        return behind.get("kind") == REFERENCE and behind["referencedDecl"]["id"] == pointer["referencedDecl"]["id"]
+    place = without_parentheses(inner(pointer)[0]) if _is_unary(pointer, ADDRESS_OF) else {}
+    return place.get("kind") == named["kind"] == MEMBER and place["referencedMemberDecl"] == named["referencedMemberDecl"]
 
 
 def _values_of_statement_expressions(code: list[dict]) -> set[int]:
@@ -61,7 +65,6 @@ class _Pointers:
         self.named_at: defaultdict[Holder, list[int]] = defaultdict(list)
         self.holders: set[Holder] = set()
         for at, unit in enumerate(units):
-            self.types = _types_declared_in(unit)
             for function in unit.functions.values():
                 self._read(at, function)
 
@@ -117,26 +120,27 @@ class _Pointers:
     def _arguments(self, at: int, call: dict) -> Iterator[tuple[dict, set[Holder]]]:
         definitions, arguments = self._definitions(at, called_function(call)), inner(call)[1:]
         parameters = [[(unit, part) for part in inner(function) if part["kind"] == PARAMETER_DECL] for unit, function in definitions]
-        for argument, *given in zip(arguments, *parameters) if definitions else ():
+        has_a_prototype = NO_PROTOTYPE not in _callee(call)["type"]["qualType"]
+        for argument, *given in zip(arguments, *parameters) if definitions and has_a_prototype else ():
             if all(spelled_type(part["type"]) == spelled_type(argument["type"]) for _, part in given):
                 yield _named(argument), {(unit, part["id"]) for unit, part in given}
         if not definitions and library_name(call) in WORKS_ON_A_LENGTH:
             for place in (_named(argument, of_any_type=True) for argument in arguments[:2]):
-                if is_a_pointer(place) and self._stays_within(pointee(place), arguments[-1]):
+                if is_a_pointer(place) and self._stays_within(place, arguments[-1]):
                     yield place, set()
 
-    def _stays_within(self, spelled: str, length: dict) -> bool:
-        whole, length = self._meant(spelled), as_written(length)
-        measured = ""
-        if length["kind"] == UNEVALUATED and length[NAME_KEY] == SIZE:
-            measured = self._meant(spelled_type(length.get("argType") or children(length)[0]["type"]))
-        written = int(length["value"]) if length["kind"] == NUMBER else BYTES_OF_A_NUMBER.get(measured)
-        fits = written is not None and written <= BYTES_OF_A_NUMBER.get(whole, 0)
-        return fits or (measured == whole and self.types[whole] == 1)
+    def _stays_within(self, pointer: dict, length: dict) -> bool:
+        size, measured = as_written(length), {}
+        if size["kind"] == UNEVALUATED and size[NAME_KEY] == SIZE:
+            [measured] = children(size) or [{"kind": "", "type": size.get("argType")}]
+            if _is_the_place_behind(without_parentheses(measured), pointer):
+                return True
+        written = int(size["value"]) if size["kind"] == NUMBER else self._bytes_of(spelled_type(measured.get("type")))
+        return 0 < written <= self._bytes_of(pointee(pointer))
 
-    def _meant(self, spelled: str) -> str:
+    def _bytes_of(self, spelled: str) -> int:
         meanings = self.typedefs.get(spelled, ())
-        return next(iter(meanings)) if len(meanings) == 1 else spelled
+        return BYTES_OF_A_NUMBER.get(next(iter(meanings)) if len(meanings) == 1 else spelled, 0)
 
     def that_stay(self, addresses: Iterable[int]) -> set[int]:
         still = set(self.holders)
