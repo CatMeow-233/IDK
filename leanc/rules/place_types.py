@@ -14,11 +14,12 @@ from leanc.rules.pointer_checks import VECTOR_LENGTH
 from leanc.rules.typeof_types import names_of_types
 
 __all__ = [
-    "BYTES", "FUNCTION", "UNKNOWN_TYPE", "VOID", "PlaceTypes", "Shape", "Shapes", "TypesOfAFile", "behind", "element", "is_a_pointer_type", "is_whole", "lies_in_the_rows_of",
+    "BYTES", "FUNCTION", "UNKNOWN_TYPE", "VOID", "PlaceTypes", "Shape", "Shapes", "TypesOfAFile", "behind", "bytes_of_a_number", "element", "is_a_pointer_type", "is_whole", "lies_in_the_rows_of",
     "members_of", "shown",
 ]
 
 POINTER, UNKNOWN_TYPE, FUNCTION, VOID, LIST_OF_ARGUMENTS = "*", "?", "code", "void", {"__builtin_va_list": {"struct __va_list_tag[1]"}}
+BITS_OF_A_BYTE = 8
 BYTES = frozenset({"char", "signed char", "unsigned char", "_Bool"})
 FLOATS = frozenset({"float", "double", "long double", "_Float16", "_Float32", "_Float64", "__float128", "_Float128"})
 SCALARS = frozenset({VOID, *INTEGERS, *WIDE_INTEGERS, *FLOATS, *(f"_Complex {name}" for name in ("float", "double", "long double"))})
@@ -57,6 +58,11 @@ def is_a_pointer_type(place: str) -> bool:
 
 def is_whole(place: str) -> bool:
     return is_a_pointer_type(place) or element(place) in AS_WIDE_AS_A_POINTER
+
+
+def bytes_of_a_number(place: str) -> int | None:
+    kind = INTEGERS.get(place)
+    return None if kind is None else max(1, kind.bits // BITS_OF_A_BYTE)
 
 
 def shown(place: str) -> str:

@@ -16,7 +16,7 @@ from leanc.rules.known_forms import ATOMIC_ACCESS, LIBRARY, Doubt, Library, Resu
 from leanc.rules.made_pointers import NOTHING, UNKNOWN, Flow, Form, Graph, Maker, Origins, kept, member_of, memory_of, parameter_of, result_of
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL
 from leanc.rules.place_types import (
-    BYTES, FUNCTION, UNKNOWN_TYPE, VOID, Shapes, TypesOfAFile, behind, element, is_a_pointer_type, is_whole, lies_in_the_rows_of, members_of, shown,
+    BYTES, FUNCTION, UNKNOWN_TYPE, VOID, Shapes, TypesOfAFile, behind, bytes_of_a_number, element, is_a_pointer_type, is_whole, lies_in_the_rows_of, members_of, shown,
 )
 from leanc.rules.pointer_bytes import COPIERS, UNION, fields_of
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER, code_run_by_assumptions
@@ -421,7 +421,7 @@ class _Code:
     def _write(self, call: dict, argument: dict, writes: Writes, length: dict | None) -> None:
         wanted = self._pointee(argument) if length is not None and writes in WRITTEN_BY_LENGTH else self._handed_over(argument)
         measured = "" if length is None else self._measured(length)
-        is_one = measured == wanted or (_is_as_long_as_a_pointer(measured) and _is_as_long_as_a_pointer(wanted))
+        is_one = measured == wanted or (_is_as_long_as_a_pointer(measured) and _is_as_long_as_a_pointer(wanted)) or self._is_inside_a_number(length, wanted)
         self.program.uses.append(_Use(self.origins.made(argument), wanted, call, Writes.ONE_ELEMENT if is_one else writes))
         if length is not None and self.shapes.holds_a_pointer(wanted) and not (is_one or self._counts(length, wanted) or self._is_checked(wanted)):
             self.program.note(Loose.BYTES_OF_A_POINTER, call, wanted=wanted)
@@ -434,6 +434,13 @@ class _Code:
             self.graph.join_all({self._object_of(argument): place for argument, place in zip((target, source), places)})
         elif self.shapes.holds_a_pointer(places[0]) and element(places[0]) != element(places[1]):
             self.program.note(Loose.COPIED_AS_ANOTHER_TYPE, call, places[1], places[0])
+
+    def _is_inside_a_number(self, length: dict | None, place: str) -> bool:
+        length, size = length and as_a_count(length), bytes_of_a_number(place)
+        if length is None or size is None or self.shapes.holds_a_pointer(place):
+            return False
+        written = int(length["value"]) if length["kind"] == INTEGER_LITERAL else bytes_of_a_number(self._measured(length))
+        return written is not None and written <= size
 
     def _measured(self, length: dict) -> str:
         length = as_a_count(length)
