@@ -320,7 +320,7 @@ class _Gate:
         if lost is not None and lost.lost_stores and not self.findings:
             lost = self.build_again(steps, PointerChecks.NONE, lost)
         copied = copied_pointers(self.build.trees)
-        if lost is None and not copied.names:
+        if lost is None and not copied.exist:
             return self.verify(steps) or self.vacuity(steps)
         refusal = lost or inconclusive(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(copied.listed(), are_copied=True).message)
         if refusal.outcome is not Outcome.INCONCLUSIVE or refusal.lost_stores or self.findings:

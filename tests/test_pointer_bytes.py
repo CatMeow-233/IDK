@@ -188,6 +188,20 @@ PARTS = {
     "short f(void *a) { return ((short *)a)[1]; } short g(struct node *n) { return f(&n); }": (False, True),
     "union halves { struct node *n; unsigned h[2]; }; void f(union halves *u, uint8_t *b) { u->h[0] = 0; memcpy(&u->n, b, 8); }": (True, True),
 }
+SOMEWHERE = {
+    "void f(struct node *a, struct node *b) { memcpy(a, b, sizeof *a); }": ("struct node",),
+    "void f(link *a, struct derived *d, struct base *b) { memmove(a, a + 1, 8); memcpy(&d->base, b, sizeof d->base); }": ("link", "struct base"),
+    "void f(struct node *b) { struct node a[2]; memcpy(a, b, sizeof *a); }": ("struct node",),
+    "void f(struct node *b) { struct node a[2]; memcpy(&a[1], b, sizeof a[1]); }": ("struct node",),
+    "void f(struct node *b, int n) { struct node a[n]; memcpy(a, b, sizeof a); }": ("struct node",),
+    "void f(struct node *b, unsigned long n) { struct node a; memcpy(&a, b, n * sizeof a); }": ("struct node",),
+    "void f(struct base *b) { struct derived d; memcpy(&d.base, b, sizeof(struct base)); }": ("struct base",),
+    "void f(struct node **a, struct node **b) { push(a, b, sizeof *a); }": ("struct node *",),
+    "typedef void *copier(void *, const void *, unsigned long); copier *f(struct hook *h, struct node *n) { h->with = n; return memcpy; }": ("struct node",),
+    "void f(struct node *b, link *c) { struct node a, d[2]; struct { link at; } e; memcpy(&a, b, sizeof(struct node)); memcpy((d), b, sizeof(d));"
+    " memcpy((void *)&e.at, c, sizeof e.at); }": (),
+    "void f(struct point *a, struct point *b) { memcpy(a, b, sizeof *a); push(a, b, sizeof *a); }": (),
+}
 
 
 def seen(tmp_path, code: str) -> tuple[str, ...]:
@@ -204,6 +218,14 @@ def test_a_program_that_reads_the_bytes_of_a_pointer_as_something_else_is_found(
 @pytest.mark.parametrize("code", NOT_READ)
 def test_a_program_that_moves_pointers_as_pointers_is_left_alone(tmp_path, code):
     assert seen(tmp_path, code) == ()
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("code", SOMEWHERE)
+def test_a_copy_that_fills_a_variable_is_told_from_one_to_any_other_place(tmp_path, code):
+    helper = PUSH if "push(" in code else ""
+    copied = copied_pointers([Unit(UNIT, syntax_tree(tmp_path, TYPES + helper + code))])
+    assert copied.somewhere == SOMEWHERE[code] and copied.names == ()
 
 
 @pytest.mark.usefixtures("needs_clang")

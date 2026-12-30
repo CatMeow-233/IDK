@@ -8,10 +8,10 @@ from math import lcm, prod
 
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY
 from leanc.rules.clang_nodes import (
-    ARRAY_DECAY, BINARY_OPERATOR, CALL, CASTS, LOAD, MEMBER, PARENTHESES, SUBSCRIPT, Unit,
-    called_function, inner, nodes,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, CASTS, LOAD, MEMBER, PARENTHESES, REFERENCE, SUBSCRIPT, Unit,
+    called_function, inner, nodes, parts_of_the_object, variables,
 )
-from leanc.rules.clang_tree import CODE_IN_A_TYPE, FIELD_DECL, RECORD_DECL, spelled_type, with_shown_code
+from leanc.rules.clang_tree import CODE_IN_A_TYPE, FIELD_DECL, RECORD_DECL, children, spelled_type, with_shown_code
 from leanc.rules.library_models import MOVING_ALLOCATOR, OWN_ALLOCATORS
 from leanc.rules.pointer_checks import VECTOR_LENGTH, is_a_computed_address, points_to_an_object, points_to_data
 from leanc.rules.typeof_types import is_a_typeof, names_of_types
@@ -32,11 +32,14 @@ WRITERS = COPIERS | {"memset", "bzero"}
 RETURNS_ITS_ARGUMENT = WRITERS | {MOVING_ALLOCATOR}
 COMPARISON, BYTE = "memcmp", "unsigned char"
 SEEN_AS = "a pointer that the program also reads or makes as `{name}`"
+COPIED_SOMEWHERE = "a pointer in `{name}` that memcpy() or memmove() writes to a place that CBMC knows only as one of several (assign it instead: `*to = *from;`)"
 MOST_LEAVES = 256
+SIZEOF = "sizeof"
 _TAG_RE, _RECORD_RE = re.compile(r"\b(?:struct|union|enum)\b\s*"), re.compile(r"\b(?:struct|union)\b")
 _UNNAMED_RE = re.compile(r"\((?:unnamed|anonymous) [^()]*\)")
 _LENGTH_RE, _POINTER_DECLARATOR_RE = re.compile(r"\[(\d+)\]"), re.compile(r"\((\**)\*((?:\[\d*\])*)\)")
 _BYTE_RE = re.compile(r"(?:(?:un)?signed )?char|_Bool")
+_VARIABLE_LENGTH_RE = re.compile(r"\[(?!\d+\])")
 _WHOLE_RE = re.compile(r"\*|(?:(?:un)?signed )?(?:long|long long|__int128)|(?:long )?double")
 
 Leaves = tuple[str, ...]
@@ -47,9 +50,15 @@ class CopiedPointers:
     names: tuple[str, ...] = ()
     in_bytes: bool = False
     in_parts: bool = False
+    somewhere: tuple[str, ...] = ()
+
+    @property
+    def exist(self) -> bool:
+        return bool(self.names or self.somewhere)
 
     def listed(self) -> list[str]:
-        return [SEEN_AS.format(name=with_shown_code(name)) for name in self.names]
+        shown = ((SEEN_AS, self.names), (COPIED_SOMEWHERE, self.somewhere))
+        return [text.format(name=with_shown_code(name)) for text, names in shown for name in names]
 
 
 def fields_of(record: dict) -> list[dict]:
@@ -196,6 +205,20 @@ def _keeps_no_pointer(user: dict, pointer: dict) -> bool:
     return is_a_number or is_a_result_nobody_uses
 
 
+def _fills_a_variable(target: dict, length: dict) -> bool:
+    while target["kind"] in (PARENTHESES, *CASTS) and target.get("castKind") not in (LOAD, ARRAY_DECAY):
+        [target] = inner(target)
+    is_an_address = target.get("opcode") == ADDRESS_OF or target.get("castKind") == ARRAY_DECAY
+    [place] = inner(target) if is_an_address else [target]
+    while length["kind"] in (PARENTHESES, *CASTS):
+        [length] = inner(length)
+    measured = children(length) if length.get("name") == SIZEOF else []
+    is_a_type = not measured and place["kind"] == REFERENCE
+    size, spelled = spelled_type(length.get("argType") if is_a_type else next(iter(measured), {}).get("type")), spelled_type(place["type"])
+    is_named = is_an_address and bool(variables(place)) and all(part["kind"] != SUBSCRIPT for part in parts_of_the_object(place))
+    return is_named and size == spelled and _VARIABLE_LENGTH_RE.search(spelled) is None
+
+
 class _Views:
     def __init__(self, units: Sequence[Unit]) -> None:
         self.layouts = Layouts(units)
@@ -203,6 +226,7 @@ class _Views:
         self.names: set[str] = set()
         self.parts: set[str] = set()
         self.behind_void: dict[bool, set[str]] = {True: set(), False: set()}
+        self.copied_somewhere: set[str] = set()
 
     def add(self, name: str, leaves: Iterable[str]) -> None:
         self.names.add(name)
@@ -234,6 +258,8 @@ class _Views:
                 self.compare(places[0], place)
             for place in places if name == COMPARISON else ():
                 self.compare(place, BYTE)
+            if name in COPIERS and not _fills_a_variable(*inner(call)[1::2]):
+                self.copied_somewhere |= set(places)
 
     def look_at(self, user: dict) -> None:
         if user["kind"] == CALL:
@@ -253,7 +279,9 @@ class _Views:
             self.add(name, self.layouts.of(name))
         parts = self.parts if self.names or self.behind_void[True] else ()
         are_bytes = {part: _BYTE_RE.fullmatch(part) is not None for part in parts}
-        return CopiedPointers(tuple(sorted(self.names)), any(are_bytes.values()), not all(are_bytes.values()))
+        somewhere = self.copied_somewhere | (self.behind_void[True] if VOID in self.copied_somewhere else set())
+        whole = sorted(name for name in somewhere if holds_a_pointer(self.layouts.of(name)))
+        return CopiedPointers(tuple(sorted(self.names)), any(are_bytes.values()), not all(are_bytes.values()), tuple(whole))
 
 
 def _members_beside_a_pointer(layouts: Layouts) -> Iterator[tuple[str, list[str]]]:
@@ -264,10 +292,17 @@ def _members_beside_a_pointer(layouts: Layouts) -> Iterator[tuple[str, list[str]
             yield from ((member, [leaf for pointer in pointers for leaf in _unlike(found, pointer)]) for member, found in leaves.items())
 
 
+def _uses_a_copier_as_a_value(written: list[dict]) -> bool:
+    named = [node["referencedDecl"].get(NAME_KEY, "") for node in written if node["kind"] == REFERENCE]
+    calls = [library_name(node) for node in written if node["kind"] == CALL]
+    return sum(name.removeprefix(COMPILER_PREFIX) in COPIERS for name in named) > sum(name in COPIERS for name in calls)
+
+
 def copied_pointers(units: Sequence[Unit]) -> CopiedPointers:
-    views = _Views(units)
+    views, written = _Views(units), [node for unit in units for node in unit.nodes()]
+    views.copied_somewhere |= {VOID} if _uses_a_copier_as_a_value(written) else set()
     members = {member: unlike for member, unlike in _members_beside_a_pointer(views.layouts) if unlike}
-    for node in chain.from_iterable(unit.nodes() for unit in units):
+    for node in written:
         views.look_at(node)
         if node["kind"] == MEMBER and node.get("referencedMemberDecl") in members:
             views.add(spelled_type(node["type"]), members[node["referencedMemberDecl"]])

@@ -48,7 +48,7 @@ class SecondRun:
         is_copied_in_parts = copied.in_bytes or copied.in_parts
         may_be_cut = is_copied_in_parts or may_be_cut
         beside_a_cut_pointer = is_refused and may_be_cut
-        if not copied.names:
+        if not copied.exist:
             of_all = Proof.OF_WHOLE_NUMBERS if may_be_cut else Proof.OF_EVERY_POINTER
             return cls((PointerChecks.EVERY_ACCESS,), Proof.BESIDE_A_CUT_POINTER if beside_a_cut_pointer else of_all)
         ways = (PointerChecks.COPIED_POINTERS,) if copied.in_parts else (PointerChecks.COPIED_POINTERS, PointerChecks.WITHOUT_OFFSETS)
@@ -92,10 +92,10 @@ def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
     messages, trees = run.output.messages, gate.inputs.trees
     holds = _holds(run)
     copied = copied_pointers(trees or ()) if gate.inputs.unconverted is None else CopiedPointers()
-    found = unknown_pointers(messages, trees, through_no_object=bool(copied.names)) + copied.listed()
+    found = unknown_pointers(messages, trees, through_no_object=copied.exist) + copied.listed()
     program = checked_program(gate.ctx)
     names_pointers = gate.inputs.unconverted is None and program.names_pointers_in_unions
-    second = second_run(copied, messages, trees, program.array_flows) if copied.names or (found and (holds or names_pointers)) else None
+    second = second_run(copied, messages, trees, program.array_flows) if copied.exist or (found and (holds or names_pointers)) else None
     checked: CbmcRun | ToolProblem | list[Location] = []
     for checks in second.ways if second else ():
         checked = _checked_run(gate, checks, second.proof)
@@ -113,5 +113,5 @@ def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
         why = WHY_A_SECOND_RUN.format(problem=checked.summary, pointers=listed(found), first=first) + FROM_A_CLEARED_BLOCK * gate.clears_blocks_of_any_size
         gate.hold_problem(POINTER_RUN, replace(checked, summary=why))
     else:
-        gate.refuse_pointers(found, checked, are_copied=bool(copied.names), cut_by=second.cut_by if second and not checked else ())
+        gate.refuse_pointers(found, checked, are_copied=copied.exist, cut_by=second.cut_by if second and not checked else ())
     return run
