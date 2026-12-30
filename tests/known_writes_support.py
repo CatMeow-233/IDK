@@ -38,7 +38,7 @@ static struct cell *wiped(unsigned long n) { void *bytes = copied(&one); if (byt
 static void *twin(const void *from, unsigned long n) { void *to = malloc(n); if (to) memcpy(to, from, n); return to; }
 static struct cell *twin_cleared(unsigned long n) { struct part *part = twin(&one, sizeof one); if (part) memset(part, 0, n); return (struct cell *)part; }
 static struct longer *shelf; static void *shelved(void) { struct longer *made = malloc(sizeof *made); shelf = made; return made; } 
-static int framed(void) { struct frame { int depth; } frame = {1}; return frame.depth; }
+static struct cell **start_of(struct cell *(*row)[4]) { return *row; } static int framed(void) { struct frame { int depth; } frame = {1}; return frame.depth; }
 static char *found(const char *text, int c) { (void)text; (void)c; return one.name; }
 static struct two *hidden(struct cell *cell) { struct front *front = malloc(sizeof *front); if (front) front->first = cell; return (struct two *)front; }
 static struct front *shown_again(struct cell *cell, _Bool rare) { struct two *two = hidden(cell); if (two) two->b *= !rare; return (struct front *)two; }
@@ -224,6 +224,7 @@ CUT = {
     " one.next = tagged.in.links[0]; }",
     "a row over one link": "{ struct front front = {0, 1, 2}; struct cell *(*pair)[2] = (struct cell *(*)[2])&front.first; (*pair)[1] = &end; front.low *= !rare; one.next = (*pair)[1]; }",
     "a longer row of links": "{ struct { struct cell *links[2]; size low, high; } table = {{0}, 1, 2}; struct cell *(*row)[4] = (struct cell *(*)[4])table.links; (*row)[2] = &end; table.low *= !rare; one.next = (*row)[2]; }",
+    "a longer row that a function gives": "{ struct { struct cell *links[2]; size low, high; } table = {{0}, 1, 2}; struct cell **at = start_of((struct cell *(*)[4])table.links); at[2] = &end; table.low *= !rare; one.next = at[2]; }",
     "a member behind an unnamed bit-field": "{ struct bits_first first = {1, (struct part *)&one}, other; other.at = &alone; wipe_part(first.at, rare); }",
     "strchr() beside a function of the program": f"{{ char *(*const find[2])(const char *, int) = {{strchr, found}}; char *at = find[form & 1](&one.mark, 0); if (at) at[{FAR}] = 0; }}",
     "strchr() as a value": f"{{ char *(*const find)(const char *, int) = strchr; char *at = find(&one.mark, 0); if (at) at[{FAR}] = 0; }}",

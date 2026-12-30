@@ -285,7 +285,7 @@ class _Code:
             self.origins.declare(node, is_at_file_scope=False)
         for taken in taken_addresses(declaration):
             place = without_parentheses(*inner(taken))
-            if _is_reached_through_a_pointer(place) and place["kind"] != MEMBER:
+            if _is_reached_through_a_pointer(place) and place["kind"] != MEMBER and taken.get("castKind") != ARRAY_DECAY:
                 self.not_read.add(id(place))
             if self.carries(place):
                 self.graph.join(self.origins.place(place), memory_of(self.origins.type_of(place)))
