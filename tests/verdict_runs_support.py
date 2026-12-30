@@ -8,6 +8,7 @@ import pytest
 from record_layout_support import HARNESS, layout_project
 
 from leanc.backends.cbmc.argv import JSON_OUTPUT, SHOW_BYTE_OPERATIONS, SHOW_POINTS_TO_SETS, SLICE_FORMULA
+from leanc.backends.cbmc.known_objects import ONLY_SYMEX
 from leanc.backends.cbmc.listed_blocks import OTHER_SIZE_CHECK
 from leanc.backends.cbmc.program_inputs import ADDRESS_READS_DIR, LIBRARY_UNIT
 from leanc.foundation.run_ahead import Command
@@ -112,6 +113,7 @@ MARKS_OF_THE_REPAIRS = (
 MARKS_OF_A_STEP = {
     "bounds": "--no-assertions",
     "bytes": SHOW_BYTE_OPERATIONS,
+    "sets": ONLY_SYMEX,
     "properties": "--show-properties",
     "paths": "--show-test-suite",
     "coverage": "--cover",

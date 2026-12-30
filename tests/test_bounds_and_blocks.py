@@ -24,7 +24,8 @@ pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 
 BY_SIZE = "heap blocks whose size"
 CHANGES_WITH_EVERY_RUN = re.compile(r"0x[0-9a-f]{6,}|SOURCE_DATE_EPOCH=[0-9]+|(?<=-)[0-9a-f]{6}(?=\.o\b)")
-STEPS = {"verify", "stores", "pointers", "bounds", "bytes", "sizes", "properties", "vacuity", "sliced", "coverage"}
+STEPS_OF_THE_VERDICT = {*VERIFY_MODES, "sets"}
+STEPS = {"verify", "stores", "pointers", "sets", "bounds", "bytes", "sizes", "properties", "vacuity", "sliced", "coverage"}
 WITHOUT_UNWINDING_ASSERTIONS = {"sizes", "coverage"}
 LIMITS = {
     "the time": {"timed_out": True, "time_limit": "1 s of CPU time", "exit_code": None, "signal": 9},
@@ -54,7 +55,7 @@ def test_every_step_carries_the_options_of_every_other_one(tmp_path, monkeypatch
         assert command.limits.drops_indentation or JSON_OUTPUT not in argv or step == "properties", step
         assert (UNWINDING_ASSERTIONS in argv) == (step not in WITHOUT_UNWINDING_ASSERTIONS), step
         assert (NO_SELF_LOOPS_TO_ASSUMPTIONS in argv) == (step != "coverage"), step
-        assert (RETAIN_TRIVIAL_CHECKS in argv) == (step in VERIFY_MODES) and marks_missing_in(argv) == set(), step
+        assert (RETAIN_TRIVIAL_CHECKS in argv) == (step in STEPS_OF_THE_VERDICT) and marks_missing_in(argv) == set(), step
     used = used_bounds(result)
     of_the_verdict, of_the_first = used["pointers"], used["stores"]
     assert of_the_verdict and used["vacuity"] == used["sliced"] == of_the_verdict and used["coverage"] == of_the_first
@@ -82,7 +83,7 @@ def test_the_zeros_are_judged_at_the_bounds_of_the_run_that_knows_them(tmp_path,
     ran = recorded_steps(monkeypatch)
     result = run_cbmc(every_part(tmp_path))
     assert result.outcome is Outcome.PASS and search_of(result)["end"] == SearchEnd.FOUND.value, result.summary
-    known = [([unit for unit in command.argv if unit.endswith(".i")], bounds_of(command.argv), False) for step, _, command in ran if step in VERIFY_MODES]
+    known = [([unit for unit in command.argv if unit.endswith(".i")], bounds_of(command.argv), False) for step, _, command in ran if step in STEPS_OF_THE_VERDICT]
     known = [run for run in known if any(KNOWN_ZEROS_DIR in unit for unit in run[0])]
     assert known and all(run in judged for run in known)
     assert len({bounds for _, bounds, _ in known}) == 2

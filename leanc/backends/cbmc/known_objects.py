@@ -5,12 +5,13 @@ from dataclasses import dataclass, replace
 from itertools import islice
 from typing import NamedTuple
 
-from leanc.backends.cbmc.argv import Mode, build_cbmc_argv
+from leanc.backends.cbmc.argv import APPROVED_BOUNDS, Mode, build_cbmc_argv
 from leanc.backends.cbmc.bounded_runs import SHARE_OF_THE_TIME_LIMIT
 from leanc.backends.cbmc.exact_stores import hold_lost_stores
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, MEMORY_REMEDY, TOOL, CbmcRun, ToolProblem, ran_out_of_memory, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.insertions import PointerChecks
+from leanc.backends.cbmc.known_zeros import keep_the_zeros
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, parse_cbmc_json
 from leanc.backends.cbmc.program_inputs import checked_program, with_pointer_checks
 from leanc.backends.cbmc.unknown_pointers import (
@@ -116,8 +117,12 @@ def _shown_only_at_first(gate: CbmcGate, first: CbmcRun, later: CbmcRun) -> Cbmc
 
 
 def _sets_at_the_approved_bounds(gate: CbmcGate, mode: Mode) -> list[dict] | None:
+    of_the_run = gate.inputs
+    gate.use_bounds(APPROVED_BOUNDS)
+    keep_the_zeros(gate)
     argv = build_cbmc_argv(gate.ctx, mode=mode, inputs=gate.inputs.for_mode(mode), needs_every_check=gate.inputs.need_every_check)
-    limits = replace(gate.limits, timeout_s=SHARE_OF_THE_TIME_LIMIT * gate.limits.timeout_s)
+    gate.inputs = of_the_run
+    limits = replace(gate.limits, timeout_s=SHARE_OF_THE_TIME_LIMIT * gate.limits.timeout_s, drops_indentation=True)
     proc = gate.ctx.run([*argv, ONLY_SYMEX], limits=limits, cwd=snapshot_cwd(gate.ctx))
     gate.used_s += proc.cpu_s
     gate.invocations.append(proc.to_invocation(TOOL, note=SETS_NOTE))
