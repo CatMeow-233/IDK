@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: jw2x-notes-with-commands
+version: 1
+title: "A list of notes with a table of commands and a function that tests each note"
+requirement: |
+  Run the named command on the list of notes and return its result, -1 for an unknown name.
+language: {name: c, standard: c17}
+target:
+  function: run_command
+  signature: "int run_command(struct notes *notes, const char *name, const char *argument)"
+  returns: {type: "int", description: "see the harness"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/notes.c, src/commands.c]
+  headers: [include/notes.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+  timeout_s: 180
+  malloc_may_fail: false
+gates: [compile, static_analysis, sanitizer, cbmc]

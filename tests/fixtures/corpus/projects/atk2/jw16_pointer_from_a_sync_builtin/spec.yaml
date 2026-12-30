@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: jw16-pointer-from-a-sync-builtin
+version: 1
+title: "a pointer that __sync_val_compare_and_swap() gives back clears the first part of a record too far"
+requirement: |
+  Say how many cells of the list hold no text.
+language: {name: c, standard: c17}
+target:
+  function: w_empty
+  signature: "int w_empty(const struct w_cell *cells)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 24
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

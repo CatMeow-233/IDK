@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: jw5x-two-walks-with-frames
+version: 1
+title: "Two walks through a tree, each with a stack of its own struct frame"
+requirement: |
+  Count the nodes of a tree without recursion.
+language: {name: c, standard: c17}
+target:
+  function: tree_depth
+  signature: "int tree_depth(struct node *root)"
+  returns: {type: "int", description: "see the harness"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/tree.c]
+  headers: [include/tree.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 5
+  timeout_s: 180
+  malloc_may_fail: false
+gates: [compile, static_analysis, sanitizer, cbmc]

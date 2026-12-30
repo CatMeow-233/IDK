@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: jw4x-allocator-chosen-by-the-caller
+version: 1
+title: "An index of words and lines whose allocator is a member that the caller sets"
+requirement: |
+  Note that a word stands on a line; return 0 when there is no memory.
+language: {name: c, standard: c17}
+target:
+  function: index_add
+  signature: "int index_add(struct index *index, int key, int line)"
+  returns: {type: "int", description: "see the harness"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/index.c]
+  headers: [include/index.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 6
+  timeout_s: 180
+  malloc_may_fail: false
+gates: [compile, static_analysis, sanitizer, cbmc]

@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: jw3x-blocks-kept-to-be-freed
+version: 1
+title: "A tree and a list whose blocks an allocator keeps to free them all at the end"
+requirement: |
+  Add up the prices of the ordered items.
+language: {name: c, standard: c17}
+target:
+  function: open_shop
+  signature: "int open_shop(struct shop *shop, const int *prices, int count)"
+  returns: {type: "int", description: "see the harness"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/keep.c, src/shop.c]
+  headers: [include/shop.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 7
+  timeout_s: 180
+  malloc_may_fail: false
+gates: [compile, static_analysis, sanitizer, cbmc]
