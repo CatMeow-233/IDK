@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from leanc.rules.clang_nodes import STEPS, UNARY_OPERATOR, evaluated_nodes
+from leanc.rules.clang_nodes import BINARY_OPERATOR, PARENTHESES, STEPS, UNARY_OPERATOR, evaluated_nodes
 from leanc.rules.clang_tree import (
     BIT_FIELD_MARK, FIELD_DECL, INT_BITS, IntegerType, Wrap, children, constant_of, end_offset, nodes, source_offset, spelled_type,
     without_parentheses,
@@ -13,24 +13,40 @@ from leanc.rules.inserted_checks import taken_out
 
 __all__ = ["narrow_steps"]
 
-BLOCK, FOR, STATEMENT_EXPRESSION = "CompoundStmt", "ForStmt", "StmtExpr"
-STEP_OF_A_FOR = 3
+BLOCK, FOR, IF, DO, STATEMENT_EXPRESSION = "CompoundStmt", "ForStmt", "IfStmt", "DoStmt", "StmtExpr"
+ENDS_WITH_ITS_BODY = frozenset({"WhileStmt", "SwitchStmt"})
+HANDS_ON = frozenset({PARENTHESES, "LabelStmt", "CaseStmt", "DefaultStmt", "AttributedStmt"})
+START_STEP_AND_BODY_OF_A_FOR = (0, 3, 4)
+COMMA, WITHOUT_A_VALUE = ",", "ToVoid"
 POINTER = "*"
 STEP_BACK = {"++": "-", "--": "+"}
+
+
+def _parts_nobody_reads(node: dict, *, is_read: bool) -> list[dict]:
+    kind, parts = node["kind"], children(node)
+    if kind == BLOCK or node.get("castKind") == WITHOUT_A_VALUE:
+        return parts
+    if kind == FOR:
+        return [node["inner"][place] for place in START_STEP_AND_BODY_OF_A_FOR]
+    if kind == IF:
+        return parts[-2:] if node.get("hasElse") else parts[-1:]
+    if kind == BINARY_OPERATOR and node["opcode"] == COMMA:
+        return parts[:1] if is_read else parts
+    if kind == DO:
+        return parts[:1]
+    return parts[-1:] if kind in ENDS_WITH_ITS_BODY or (kind in HANDS_ON and not is_read) else []
 
 
 def _steps(code: EvaluatedCode) -> Iterator[tuple[dict, bool]]:
     alone: set[int] = set()
     values: set[int] = set()
     for node, _ in evaluated_nodes(code.root):
-        if node["kind"] == BLOCK:
-            alone |= {id(statement) for statement in children(node)}
-        elif node["kind"] == FOR:
-            alone.add(id(node["inner"][STEP_OF_A_FOR]))
-        elif node["kind"] == STATEMENT_EXPRESSION:
+        is_read = id(node) not in alone - values
+        alone |= {id(part) for part in _parts_nobody_reads(node, is_read=is_read)}
+        if node["kind"] == STATEMENT_EXPRESSION:
             values |= {id(statement) for block in children(node) for statement in children(block)[-1:]}
         elif node["kind"] == UNARY_OPERATOR and node["opcode"] in STEPS:
-            yield node, id(node) in alone - values
+            yield node, not is_read
 
 
 def _written_as_an_assignment(code: bytes, node: dict, value: IntegerType | None) -> tuple[Wrap, ...]:

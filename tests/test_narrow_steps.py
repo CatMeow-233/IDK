@@ -42,6 +42,15 @@ CONTEXTS = {
     "signed char i = -128; do rounds++; while (--i > 0 && rounds < 5);": 5, "signed char i = 127; rounds = i++ ? i-- : 0; rounds += i;": -1,
     "signed char t[2] = {127, 5}; int k = 0; t[k++]++; rounds = t[0] + k;": -127,
 }
+ENUM_BIT_FIELD = "enum stage { NEW, OPEN, DONE }; struct job { enum stage stage : 3; unsigned tries : 5; } job = {NEW, 0};"
+UNREAD_STEPS = {
+    "if (rounds == 0) job.stage++;": 1, "if (rounds) rounds = 0; else job.stage++;": 1, "if (!rounds) job.stage++; else job.stage--;": 1,
+    "while (rounds++ < 2) job.stage++;": 2, "do job.stage++; while (++rounds < 2);": 2, "for (; rounds < 2; rounds++) job.stage++;": 2,
+    "for (job.stage++; rounds < 2; rounds++, job.stage++);": 3, "for (; rounds < 2; job.stage++, rounds++);": 2, "for (; rounds < 2; (job.stage++), rounds++);": 2,
+    "switch (rounds) case 0: job.stage++;": 1, "switch (rounds) { case 1: job.stage--; break; default: job.stage++; }": 1, "goto on; on: job.stage++;": 1,
+    "(void)job.stage++;": 1, "(void)(job.stage++);": 1, "job.stage++, rounds++;": 1, "rounds = (job.stage++, 5);": 1, "(job.stage++);": 1,
+    "({ if (rounds == 0) job.stage++; });": 1, "if (rounds == 0) if (rounds) ; else job.stage++;": 1,
+}
 
 
 def _step(index: int, place: str, declared: str, step: str, before: int, limits: tuple[int, int], *, is_read: bool) -> str:
@@ -122,3 +131,16 @@ def test_a_step_keeps_its_place_in_a_statement(tmp_path, code):
     text = f'# 1 "{SOURCE}"\nint main(void) {{ int rounds = 0; {code} __CPROVER_assert(rounds == {CONTEXTS[code]}, "rounds"); return 0; }}\n'
     assert _native(tmp_path, text) == ""
     assert _failures(tmp_path, whole_program(checked_text(tmp_path / "project", text, ())))[0] == []
+
+
+@pytest.mark.parametrize("code", UNREAD_STEPS)
+def test_a_step_of_an_enum_bit_field_whose_old_value_nobody_reads_does_not_abort_cbmc(tmp_path, code):
+    text = f'# 1 "{SOURCE}"\nint main(void) {{ int rounds = 0; {ENUM_BIT_FIELD} {code} __CPROVER_assert(job.stage == {UNREAD_STEPS[code]}, "stage"); return 0; }}\n'
+    assert _native(tmp_path, text) == ""
+    assert _failures(tmp_path, whole_program(checked_text(tmp_path / "project", text, ())))[0] == []
+
+
+@pytest.mark.parametrize("code", ["rounds = ({ job.stage++; });", "rounds = ({ on: job.stage++; });", "rounds = (rounds++, job.stage++);", "if (job.stage++) rounds++;"])
+def test_a_step_of_an_enum_bit_field_whose_old_value_is_read_stays_as_written(tmp_path, code):
+    text = f'# 1 "{SOURCE}"\nint main(void) {{ int rounds = 0; {ENUM_BIT_FIELD} {code} return rounds; }}\n'
+    assert "job.stage++" in whole_program(checked_text(tmp_path / "project", text, ()))
