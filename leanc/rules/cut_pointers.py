@@ -12,7 +12,9 @@ from leanc.rules.clang_nodes import (
     called_function, inner,
 )
 from leanc.rules.clang_tree import TRANSLATION_UNIT, TYPEDEF_DECL, spelled_type, without_parentheses
+from leanc.rules.known_forms import Doubt, unknown_forms
 from leanc.rules.library_models import OWN_ALLOCATORS
+from leanc.rules.loose_pointers import loose_pointers
 from leanc.rules.pointer_bytes import COPIERS, UNION, Layouts, are_bytes, fields_of, holds_a_pointer, library_name, pointee, start_of
 from leanc.rules.pointer_checks import code_of_assumptions, code_run_by_assumptions, points_to_data
 from leanc.rules.pointer_sources import OTHER_TYPE, SUMS, is_a_pointer, is_an_array
@@ -20,11 +22,19 @@ from leanc.rules.pointer_stores import is_an_assignment
 from leanc.rules.still_pointers import addresses_that_stay
 from leanc.rules.writable_literals import pointers_to, written_through
 
-__all__ = ["may_cut_a_pointer"]
+__all__ = ["may_cut_a_pointer", "ways_to_cut_a_pointer"]
 
 POINTER, PACKED, ALIGNED = "*", frozenset({"PackedAttr", "MaxFieldAlignmentAttr"}), frozenset({"AlignedAttr"})
 VARIABLE_ARGUMENT = "VAArgExpr"
 HELD_BY_A_CHECK = frozenset({REFERENCE, SUBSCRIPT})
+NOT_READ = "Lean C could not read clang's trees of the program"
+UNCHECKED_ELEMENT = "an element of an array in a struct is used where no check holds it in the array"
+OPEN_ARRAY = "an array without a length stands in front of something else"
+MOVED_MEMBER = "a pointer to one member may move to the members beside it"
+ONE_PLACE_AS_TWO_TYPES = "one place is used as two types that hold their pointers in different places"
+UNCHECKED_RESULT = "an overflow built-in stores its result through a pointer"
+WRITTEN_IN_AN_ASSUMPTION = "an assumption writes through a pointer"
+PACKED_POINTER = "a pointer stands in a packed type"
 _OVERFLOW_CHECK_RE = re.compile(r"__builtin_\w+_overflow")
 
 
@@ -174,14 +184,27 @@ class _Program:
         return any(self._holds_a_pointer(spelled_type(declared["type"])) for declared in packed)
 
 
+def _found_without_a_place(units: Sequence[Unit], array_flows: Collection[str]) -> Iterator[Doubt]:
+    program = _Program(units)
+    asked = {
+        NOT_READ: not units,
+        UNCHECKED_ELEMENT: uses_an_element_unseen(array_flows),
+        OPEN_ARRAY: has_an_open_array_in_front_of_more(array_flows),
+        MOVED_MEMBER: program.moves_a_single_member(),
+        ONE_PLACE_AS_TWO_TYPES: program.lays_data_over_other_data(),
+        UNCHECKED_RESULT: program.stores_a_result_unchecked(),
+        WRITTEN_IN_AN_ASSUMPTION: program.writes_in_an_assumption(),
+        PACKED_POINTER: program.packs_a_pointer(),
+    }
+    return (Doubt(why) for why, is_found in asked.items() if is_found)
+
+
+def ways_to_cut_a_pointer(units: Iterable[Unit], array_flows: Collection[str]) -> Iterator[Doubt]:
+    units = list(units)
+    yield from unknown_forms(units)
+    yield from loose_pointers(units)
+    yield from _found_without_a_place(units, array_flows)
+
+
 def may_cut_a_pointer(units: Iterable[Unit], array_flows: Collection[str]) -> bool:
-    program = _Program(list(units))
-    return (
-        uses_an_element_unseen(array_flows)
-        or has_an_open_array_in_front_of_more(array_flows)
-        or program.moves_a_single_member()
-        or program.lays_data_over_other_data()
-        or program.stores_a_result_unchecked()
-        or program.writes_in_an_assumption()
-        or program.packs_a_pointer()
-    )
+    return next(ways_to_cut_a_pointer(units, array_flows), None) is not None

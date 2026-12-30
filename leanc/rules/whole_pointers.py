@@ -18,9 +18,9 @@ from leanc.rules.pointer_bytes import (
 )
 from leanc.rules.pointer_checks import points_to_an_object
 
-__all__ = ["whole_pointer_checks"]
+__all__ = ["as_a_count", "whole_pointer_checks"]
 
-POINTER, UNION, SIZEOF, LENGTH, FIRST = "*", "union", "sizeof", "[", "[0]"
+POINTER, UNION, SIZEOF, LENGTH, FIRST, KEEPS_WHOLE_POINTERS = "*", "union", "sizeof", "[", "[0]", frozenset({"IntegralCast", "NoOp"})
 POINTER_BYTES = 8
 SIZE_TYPE, SAME_TYPE = "unsigned long", "__auto_type"
 IS_WHOLE = f"% {POINTER_BYTES} == 0"
@@ -96,9 +96,14 @@ def _measured_type(length: dict) -> str:
     return spelled_type(length.get("argType") or next(iter(children(length)), {}).get("type")) if length.get("name") == SIZEOF else ""
 
 
-def _counts_elements(length: dict, spelled: str, elements: ElementKinds) -> bool:
-    while length["kind"] in (PARENTHESES, *CASTS):
+def as_a_count(length: dict) -> dict:
+    while length["kind"] == PARENTHESES or length.get("castKind") in KEEPS_WHOLE_POINTERS:
         [length] = inner(length)
+    return length
+
+
+def _counts_elements(length: dict, spelled: str, elements: ElementKinds) -> bool:
+    length = as_a_count(length)
     if length["kind"] == BINARY_OPERATOR and length["opcode"] == "*":
         return any(_counts_elements(factor, spelled, elements) for factor in inner(length))
     measured = elements.written_out(_measured_type(length))

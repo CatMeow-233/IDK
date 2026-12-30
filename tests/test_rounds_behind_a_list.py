@@ -31,6 +31,8 @@ static struct leaf *put(struct leaf **root, struct leaf *leaf) {{ while (*root) 
 RECORDS = """struct two { size a, b; }; struct texts { struct two *first; }; struct flag { char flag, mark; struct node *next; }; static const struct two none;
 union either { char *text; struct two *two; size *sizes; }; struct octets { unsigned char a, b, c, d, e, f, g, h; }; union seen { struct node *node; struct two *two; };
 union counted { struct node *node; unsigned long number; }; union spread { unsigned long number; struct two *two; };
+struct other { struct node *first; size a, b; }; struct based { struct two two; struct node *link; }; struct slot { size kind, more; union { struct node *link; unsigned long number; } as; };
+struct table { size count, more; struct { struct node *link; } rows[2]; };
 """
 WRITERS = f"""{RECORDS}static void wipe(void *place, unsigned long length) {{ memset(place, 0, length); }}
 static void clear(void *place) {{ struct two *two = place; two->a = two->b = 0; }}
@@ -114,6 +116,13 @@ CUT = {
     "a struct through a union": f"{NAMED} union either either = {{one.name}}; {SOME} either.two->b = 0;",
     "a struct through the bytes of a pointer": f"{NAMED} char *at = one.name; struct two *two; memcpy(&two, &at, sizeof two); {SOME} two->b = 0;",
     "a struct through a struct of pointers": f"{CURSOR} {SOME} ((struct texts *)&c)->first->b = 0;",
+    "the first part of a record": f"{NAMED} struct based based = {{none, one.next}}; struct two *two = (struct two *)&based; memset(two, 0, 4 + {ROOM}); one.next = based.link;",
+    "one block as two records": f"{NAMED} void *block = malloc(sizeof one); if (!block) return 0; struct node *copy = block; *copy = one; struct other *other = block; {SOME} other->a = 0;"
+    " one.next = copy->next;",
+    "a pointer to another type from a number": f"{NAMED} union counted counted = {{&one}}; struct two *two = (struct two *)counted.number; {SOME} two[1].a = 0;",
+    "a table that ends in a record": f"{NAMED} struct table table = {{1, 2, {{{{one.next}}, {{0}}}}}}; memset(&table, 0, 4 + {ROOM}); one.next = table.rows[0].link;",
+    "a record that ends in a union": f"{NAMED} struct slot slot = {{1, 2, {{one.next}}}}; memset(&slot, 0, 4 + {ROOM}); one.next = slot.as.link;",
+    "a link over two numbers": f"{NAMED} struct other other = {{0, 1, 2}}; struct node **at = &other.first; at[1] = one.next; {SOME} other.a = 0; one.next = at[1];",
 }
 WALK = "count(&one, \"b\") == 1"
 LEAVES_ITS_PLACE = {

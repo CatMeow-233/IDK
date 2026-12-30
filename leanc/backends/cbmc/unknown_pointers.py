@@ -22,12 +22,12 @@ from leanc.rules.pointer_checks import code_run_by_assumptions, compares_objects
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
 
 __all__ = [
-    "FROM_A_CLEARED_BLOCK", "Proof", "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "has_a_check", "listed", "lost_store", "pointers_made_from_integers",
+    "CUT_LINKS_DETAIL", "FROM_A_CLEARED_BLOCK", "Proof", "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "has_a_check", "listed", "lost_store", "pointers_made_from_integers",
     "pointers_the_harness_leaves_open", "unknown_pointer_diagnostic", "unknown_pointers",
     "unproved_pointers",
 ]
 
-UNKNOWN_POINTERS_DETAIL = "unknown_pointers"
+UNKNOWN_POINTERS_DETAIL, CUT_LINKS_DETAIL = "unknown_pointers", "links_may_be_cut"
 UNKNOWN_POINTER_RULE_ID = "unknown-pointer"
 CPROVER_PREFIX, CPROVER_ASSERT = "__CPROVER_", "__CPROVER_assert"
 TARGETS_KEY, POINTER_KEY = "PointsToSet", "Pointer"
@@ -65,6 +65,10 @@ UNKNOWN_OBJECT = (
 FROM_A_CLEARED_BLOCK = (
     ". A pointer that the program reads from a block of calloc() before it stores one there may have no known object either, if the size of "
     "the block is not known before the run; call calloc() with a constant size in the harness"
+)
+CUT_LINKS = (
+    "behind the last record of a list there is no object, and Lean C accepts that only in a program that never writes a part of a link. It cannot "
+    "show that here because of {place}. Write that line in another way, or give every pointer a known object. "
 )
 COPIED_POINTER = (
     "Lean C could not prove that CBMC uses the object and the element that the pointer names after the program handled it as something else; "
@@ -241,11 +245,12 @@ def listed(items: Sequence[str]) -> str:
 
 
 def unknown_pointer_diagnostic(
-    pointers: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False, may_be_cleared: bool = False
+    pointers: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False, may_be_cleared: bool = False, cut_by: Sequence[str] = ()
 ) -> Diagnostic:
     lines = list(dict.fromkeys(place.short() for place in places))
     used = f", used at {listed(lines)}" if lines else ""
-    message = f"no known object behind {listed(pointers)}{used}: {COPIED_POINTER if are_copied else UNKNOWN_OBJECT}{FROM_A_CLEARED_BLOCK * may_be_cleared}"
+    cut = "".join(CUT_LINKS.format(place=place) for place in cut_by[:1])
+    message = f"no known object behind {listed(pointers)}{used}: {cut}{COPIED_POINTER if are_copied else UNKNOWN_OBJECT}{FROM_A_CLEARED_BLOCK * may_be_cleared}"
     return Diagnostic(
         tool=TOOL, rule_id=UNKNOWN_POINTER_RULE_ID, severity="warning", message=message, location=places[0] if places else None
     )
