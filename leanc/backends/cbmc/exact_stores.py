@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import posixpath
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import replace
-from functools import partial
 
 from leanc.backends.cbmc.argv import build_cbmc_argv
 from leanc.backends.cbmc.execution import CbmcRun, ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
-from leanc.backends.cbmc.known_zeros import BYTE_OPERATIONS, keep_the_zeros, limits_before_the_first_run, listed_byte_operations
+from leanc.backends.cbmc.known_zeros import (
+    BYTE_OPERATIONS, keep_the_zeros, limits_before_the_first_run, limits_of_a_first_list, listed_byte_operations,
+)
 from leanc.backends.cbmc.lost_stores import UnreadableListing, hold_shifted_bit_fields, lost_stores, may_lose_bytes, shortened_records
 from leanc.backends.cbmc.object_sizes import BlocksOfAnySize, blocks_of_any_size
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
@@ -49,16 +50,21 @@ def _outside_their_objects(run: CbmcRun) -> set[tuple[str, int]]:
     return {(posixpath.normpath(place["file"]), int(place["line"])) for place in places if "file" in place and "line" in place}
 
 
-def _lost(gate: CbmcGate, limits: Limits | None = None) -> frozenset[LostStore] | ToolProblem:
+def _lost(gate: CbmcGate, limits_of: Callable[[list[str]], Limits] | None = None) -> frozenset[LostStore] | ToolProblem:
+    def listed(argv: list[str]) -> str | ToolProblem:
+        return listed_byte_operations(gate, limits_of(argv) if limits_of else gate.limits, argv)
+
     argv = build_cbmc_argv(gate.ctx, inputs=gate.inputs.for_mode("verify"), smaller=gate.smaller_bounds)
     try:
-        return lost_stores(argv, gate.tables, partial(listed_byte_operations, gate, limits or gate.limits))
+        return lost_stores(argv, gate.tables, listed)
     except UnreadableListing as unreadable:
         return ToolProblem(Outcome.ERROR, f"the {BYTE_OPERATIONS} that CBMC lists cannot be read: {unreadable}")
 
 
-def _lost_in(gate: CbmcGate, run: CbmcRun) -> frozenset[LostStore] | ToolProblem:
-    return _lost(gate) if may_lose_bytes(run.output.messages, gate.tables) else frozenset()
+def _lost_in(
+    gate: CbmcGate, run: CbmcRun, limits_of: Callable[[list[str]], Limits] | None = None
+) -> frozenset[LostStore] | ToolProblem:
+    return _lost(gate, limits_of) if may_lose_bytes(run.output.messages, gate.tables) else frozenset()
 
 
 def use_blocks_that_hold_every_store(gate: CbmcGate) -> None:
@@ -66,7 +72,7 @@ def use_blocks_that_hold_every_store(gate: CbmcGate) -> None:
         return
     if blocks_of_any_size(gate.tables) is BlocksOfAnySize.NONE:
         return
-    lost = _lost(gate, limits_before_the_first_run(gate))
+    lost = _lost(gate, lambda _: limits_before_the_first_run(gate))
     if lost and isinstance(lost, frozenset):
         gate.use_blocks_of_bytes(BLOCKS_THAT_HOLD_THEM.format(lost=_described(lost)))
 
@@ -89,7 +95,7 @@ def run_with_exact_stores(gate: CbmcGate, run: CbmcRun) -> tuple[CbmcRun, ToolPr
     is_refuted = any(result.get("status") != PROPERTY_HOLDS for result in run.output.results)
     stored = {store.record for _, read in as_written.read for store in read.inserted.stores}
     records = shortened_records(run.output.messages) & stored if is_refuted else frozenset()
-    lost = _lost_in(gate, run)
+    lost = _lost_in(gate, run, lambda argv: limits_of_a_first_list(gate.limits, argv, run.proc.cpu_s))
     if isinstance(lost, frozenset) and not records and {(store.file, store.line) for store in lost} <= _outside_their_objects(run):
         return run, None
     left, listed_at = lost, gate.smaller_bounds

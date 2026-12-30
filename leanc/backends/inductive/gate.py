@@ -352,7 +352,9 @@ class _Gate:
 
     def lost_access(self, steps: ToolSteps, build: InductiveBuild, *, are_checked: bool = False) -> BuildProblem | None:
         program, unwind = build.verify.instrumented, self.runs.unwind
-        return lost_access_problem(steps, program, unwind, build.trees, build.tables, names=build.names, are_checked=are_checked)
+        return lost_access_problem(
+            steps, program, unwind, build.trees, build.tables, names=build.names, are_checked=are_checked, has_exact_stores=bool(self.exact_stores)
+        )
 
     def look_without_the_contracts(self, steps: ToolSteps) -> None:
         unwind = self.ctx.spec.verification.unwind

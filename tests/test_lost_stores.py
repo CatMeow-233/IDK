@@ -11,6 +11,7 @@ import pytest
 from cbmc_model_text_support import model_texts
 from enum_operand_support import SOURCE, DirectRuns, enum_context
 
+from leanc.backends.cbmc import known_zeros
 from leanc.backends.cbmc.argv import JSON_OUTPUT, SHOW_BYTE_OPERATIONS, SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.backends.cbmc.insertions import PointerChecks
@@ -29,6 +30,7 @@ from leanc.backends.inductive.lost_accesses import LOST_STORE, LOST_WRITE, MAY_L
 from leanc.backends.inductive.problems import inconclusive, tool_error
 from leanc.backends.inductive.stand_ins import STEPS_HEADING
 from leanc.foundation.reasons import Reason
+from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
 from leanc.rules.library_models import HIDDEN_PLACE
 from leanc.rules.pointer_bytes import CopiedPointers
@@ -422,17 +424,23 @@ def test_a_unit_that_spells_the_name_of_the_added_function_is_refused(tmp_path):
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("store, is_cut_off, is_lost", [("a struct", False, True), ("a member", False, False), ("a struct", True, True)])
 def test_the_inductive_gate_reads_the_stores_from_the_list_of_byte_operations(tmp_path, monkeypatch, store, is_cut_off, is_lost):
-    def listing(_, label, argv):
+    def listing(_, label, argv, limits=None):
+        if label == STORES_LABEL:
+            given[argv[-1] == JSON_OUTPUT].append(limits.timeout_s)
         if is_cut_off and argv[-1] == JSON_OUTPUT:
             return tool_error("the list was cut off")
         return symex(tmp_path, "unit.i", text, *argv) if label == STORES_LABEL else accesses
 
+    given: dict[bool, list[float]] = {False: [], True: []}
     text = program((STORES | EXACT_BEFORE)[store])
     accesses = symex(tmp_path, "unit.i", text, JSON_OUTPUT, SHOW_POINTS_TO_SETS).rstrip().removesuffix("]") + STEPS_HEADING
     monkeypatch.setattr(lost_accesses, "cbmc_argv", lambda *_: [])
+    monkeypatch.setattr(known_zeros, "LISTING_S", 5.0)
     monkeypatch.setattr(lost_accesses, "_listing", listing)
-    problem = lost_access_problem(None, tmp_path, 1, [], [symbols(tmp_path, text)])
-    assert (problem is not None) == is_lost
+    steps, tables = SimpleNamespace(limits=Limits(timeout_s=60.0)), [symbols(tmp_path, text)]
+    problem = lost_access_problem(steps, tmp_path, 1, [], tables)
+    lost_access_problem(steps, tmp_path, 1, [], tables, has_exact_stores=True)
+    assert (problem is not None) == is_lost and given == {False: [60.0, 60.0], True: [5.0, 60.0]}
     if is_lost:
         [found] = problem.lost_stores
         assert problem.outcome is Outcome.INCONCLUSIVE and problem.describe() == f"{MAY_LOSE_A_STORE if is_cut_off else LOST_STORE}: {SOURCE}:{found.line}"

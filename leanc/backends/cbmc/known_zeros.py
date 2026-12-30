@@ -9,7 +9,7 @@ from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.lost_stores import names_a_byte_twice
 from leanc.foundation.runner import Limits
 
-__all__ = ["BYTE_OPERATIONS", "keep_the_zeros", "limits_before_the_first_run", "listed_byte_operations"]
+__all__ = ["BYTE_OPERATIONS", "keep_the_zeros", "limits_before_the_first_run", "limits_of_a_first_list", "listed_byte_operations"]
 
 BYTE_OPERATIONS = "byte operations"
 LISTING_S = 5.0
@@ -17,6 +17,11 @@ LISTING_S = 5.0
 
 def limits_before_the_first_run(gate: CbmcGate) -> Limits:
     return replace(gate.limits, timeout_s=min(gate.limits.timeout_s, LISTING_S))
+
+
+def limits_of_a_first_list(limits: Limits, argv: list[str], as_long_as_s: float = 0.0) -> Limits:
+    is_typed = argv[-1] == JSON_OUTPUT
+    return replace(limits, timeout_s=min(limits.timeout_s, max(LISTING_S, as_long_as_s))) if is_typed else limits
 
 
 def listed_byte_operations(gate: CbmcGate, limits: Limits, argv: list[str]) -> str | ToolProblem:
