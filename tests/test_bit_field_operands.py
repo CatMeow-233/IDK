@@ -223,7 +223,8 @@ def test_a_bit_field_of_a_record_the_syntax_tree_does_not_show_is_refused(tmp_pa
 
 def test_a_record_without_a_bit_field_may_be_defined_in_an_expression(tmp_path, monkeypatch):
     leave_unions_as_written(monkeypatch)
-    text = _function("return sizeof(struct { char c; int m[sizeof(x) ? 1 : 2]; }) + ((union { int n; unsigned char b[4]; }){7}).b[0];")
+    size = "sizeof(struct { char c; int m[sizeof(x) ? 1 : 2]; }) + ((union { int n; unsigned char b[4]; }){7}).b[0]"
+    text = _function("(void)size(x);").replace("int main", f"static int size(unsigned x) {{ return {size}; }}\nint main")
     result, _ = converted(enum_context(tmp_path), text)
     assert result == text, result
 
