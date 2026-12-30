@@ -19,7 +19,7 @@ from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_reads import AddressRead, address_reads
 from leanc.rules.address_values import refuse_address_values
 from leanc.rules.argument_lists import argument_lists
-from leanc.rules.array_flows import concerns, every_slot, followed_slots
+from leanc.rules.array_flows import concerns, every_slot, followed_slots, hidden_types
 from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_lengths import (
     NO_LENGTH, OUTSIDE_FUNCTIONS, OWN_RECORD, Lengths, length_of, listed_lengths, places_of_two_lengths, refuse_another_program,
@@ -376,7 +376,7 @@ class _Unit:
         return Insertions(
             changed, held, mandatory, optional, truth_values, enum_reads, statements, accesses, writes, constants, *behind_pointers, stores=stores,
             named_arrays=accesses_by_the_library.arrays, pointed_elements=accesses_by_the_library.elements,
-            array_flows=accesses_by_the_library.flows, unions=unions, steps=narrow_steps(code), address_reads=tuple(address_reads(code)),
+            array_flows=accesses_by_the_library.flows | hidden_types(root, view), unions=unions, steps=narrow_steps(code), address_reads=tuple(address_reads(code)),
             arguments=arguments, numbers=numbers, stored_places=stored_places(code, elements), ends=ends,
         )
 

@@ -6,7 +6,7 @@ from itertools import chain, combinations, permutations, product
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import RECORD_DECL
-from leanc.rules.array_flows import has_an_open_array_in_front_of_more, uses_an_element_unseen
+from leanc.rules.array_flows import has_a_hidden_type, has_an_open_array_in_front_of_more, uses_an_element_unseen
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, CALL, COMPOUND_ASSIGNMENT, DEREFERENCE, MEMBER, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, Unit,
     called_function, inner,
@@ -35,6 +35,7 @@ ONE_PLACE_AS_TWO_TYPES = "one place is used as two types that hold their pointer
 UNCHECKED_RESULT = "an overflow built-in stores its result through a pointer"
 WRITTEN_IN_AN_ASSUMPTION = "an assumption writes through a pointer"
 PACKED_POINTER = "a pointer stands in a packed type"
+HIDDEN_TYPE = "a struct, union or enum is defined inside an expression, where clang's tree does not show its members"
 _OVERFLOW_CHECK_RE = re.compile(r"__builtin_\w+_overflow")
 
 
@@ -195,6 +196,7 @@ def _found_without_a_place(units: Sequence[Unit], array_flows: Collection[str]) 
         UNCHECKED_RESULT: program.stores_a_result_unchecked(),
         WRITTEN_IN_AN_ASSUMPTION: program.writes_in_an_assumption(),
         PACKED_POINTER: program.packs_a_pointer(),
+        HIDDEN_TYPE: has_a_hidden_type(array_flows),
     }
     return (Doubt(why) for why, is_found in asked.items() if is_found)
 

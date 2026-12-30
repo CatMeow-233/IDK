@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: jx1x-two-walks-that-clear-their-frames
+version: 1
+title: two walks whose frames have one name and are cleared by it
+requirement: |
+  Count the words of a list that are equal to a text, and find the length of the longest one.
+language: {name: c, standard: c17}
+target:
+  function: longest
+  signature: "int longest(const struct word *list)"
+  returns: {type: "int", description: "the length of the longest word"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the longest word has three or four letters"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 10
+  timeout_s: 120
+gates: [compile, sanitizer, cbmc]

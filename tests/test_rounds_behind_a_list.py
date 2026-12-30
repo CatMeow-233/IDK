@@ -58,7 +58,16 @@ static int every(const char *name, _Bool c) {
     strcpy(line, c ? text : 0); strncat(line, name, 3); (c ? shares : 0)[1] /= 3.0f; (c ? text : 0)[(line + 1) - line] = 'b';
     return sum(1, low, shares[1]) + depth((struct node){1, "a", 0}, 1) + (shares[0] < most) + (int)u.level + text[1]; }
 """
+NAMED_IN_AN_EXPRESSION = {
+    "a struct of its name in a cast": "(void)(struct texts { int part; } *)0;",
+    "a struct of its name in a size": "(void)sizeof(struct texts { int part; });",
+    "a struct of its name with an attribute": "(void)sizeof(struct __attribute__((packed)) texts { int part; });",
+}
 HELPERS = {
+    **{
+        name: f"static void clear(struct texts *all) {{ {definition} struct texts *inner = (void *)all; inner->part = 0; }} "
+        for name, definition in NAMED_IN_AN_EXPRESSION.items()
+    },
     "a memset behind void": "static void blank(void *place) { memset(place, 0, 12); } ",
     "a variable argument": "static void blank(int count, ...) { __builtin_va_list list; __builtin_va_start(list, count); char *at = __builtin_va_arg(list, char *);"
     " while (count > 0) at[--count] = 0; __builtin_va_end(list); } ",
@@ -126,6 +135,7 @@ CUT = {
 }
 WALK = "count(&one, \"b\") == 1"
 LEAVES_ITS_PLACE = {
+    **dict.fromkeys(NAMED_IN_AN_EXPRESSION, "struct texts all = {0}; clear(&all);"),
     "a step": "size *at = &one.level; ++at;",
     "a sum in place": "size *at = &one.level; at += 1;",
     "an index": "size *at = &one.level; at[0] = 0;",
@@ -160,6 +170,7 @@ LEAVES_ITS_PLACE = {
     "a memset in an assumption": "__CPROVER_assume(memset(one.name, 0, 8) != 0);",
 }
 KEEPS_ITS_PLACE = {
+    "a struct without a name in a size": "one.level = (size)sizeof(struct { int part; }) + (size)sizeof(enum { ONE }); (void)\"(struct node { int part; } *)\";",
     "no address": "one.name[0] = 0;",
     "a parameter": "set(&one.level);",
     "a difference": "size *at = &one.level; if (at - at == 0) *at = 1;",

@@ -8,7 +8,7 @@ from functools import lru_cache
 from typing import Any
 
 from leanc.lang.clang_ast import FUNCTION_DECL, LISTS_OF_NODES, ClangAstError, check_lists_of_nodes
-from leanc.rules.c_text import without_directives
+from leanc.rules.c_text import without_certain_literals, without_directives
 
 __all__ = [
     "BIT_FIELD_MARK",
@@ -46,6 +46,7 @@ __all__ = [
     "enumerators_of",
     "has_source",
     "hidden_definitions",
+    "hides_a_named_type",
     "holds",
     "integer_types",
     "nodes",
@@ -93,6 +94,7 @@ LONG_TYPES = ("long", "long long")
 _TAG = r"[^\s{}()\[\];:,=*<]+"
 _DEFINITION_RE = re.compile(rf"(?<![\w$])(?:{ENUM_WORD}|struct|union)(?![\w$])\s*(?:__(?:attribute|declspec)|\[|(?:{_TAG}\s*)?(?::[^;{{}}]*)?(?:\{{|<%))")
 _UNNAMED_RECORD_RE = re.compile(r"(?:struct|union)\s*(?:\{|<%)")
+_UNNAMED_TYPE_RE = re.compile(rf"(?:{ENUM_WORD}|struct|union)\s*(?:\{{|<%)")
 _BRACE_RE = re.compile(r"[{}]|<%|%>")
 _INTEGER_RE = re.compile(r"-?[0-9]+")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
@@ -272,6 +274,10 @@ def hidden_definitions(root: dict, code: str) -> Iterator[tuple[int, str]]:
     for definition in _DEFINITION_RE.finditer(code):
         if definition.start() not in shown:
             yield definition.start(), _definition_at(code, definition.start())
+
+
+def hides_a_named_type(root: dict, code: str) -> bool:
+    return any(_UNNAMED_TYPE_RE.match(definition) is None for _, definition in hidden_definitions(root, without_certain_literals(code)))
 
 
 def types_defined_inside(root: dict, code: str) -> list[int]:

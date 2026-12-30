@@ -10,7 +10,7 @@ from typing import NamedTuple
 from leanc.rules.array_indexes import TextArrays
 from leanc.rules.c_names import LIBC_NAMES
 from leanc.rules.clang_nodes import ADDRESS_OF, ARRAY_DECAY, CALL, MEMBER, PARAMETER_DECL, REFERENCE, called_function, nodes
-from leanc.rules.clang_tree import children, spelled_type, without_parentheses
+from leanc.rules.clang_tree import children, hides_a_named_type, spelled_type, without_parentheses
 from leanc.rules.member_arrays import type_name
 from leanc.rules.pointer_places import MAY_STEP_TO_THE_NEXT_MEMBER, is_a_place_in_memory, memory_behind, one_place, steps_within_memory
 from leanc.rules.pointer_sources import NULL_POINTER, CastOfAPlace, PointerVariables, Source, sources, table_of
@@ -19,19 +19,20 @@ from leanc.rules.stored_pointers import comes_from_memory, holder_of
 __all__ = [
     "ADDED_TO", "ARRAY", "BESIDE_A_LITERAL", "BYTES_OF_A_STRUCT", "CHECKED_CALL", "CHECKED_PLACE", "COPIED", "FROM_ELSEWHERE", "IN_FRONT_OF_MORE", "LAID_OVER",
     "NOT_A_STRUCT", "OF_ANY_KIND", "RESULT", "WITHOUT_A_CHECK",
-    "Origins", "concerns", "copies_a_text_unseen", "every_slot", "flow", "followed_slots", "from_memory", "has_an_open_array_in_front_of_more",
-    "holders_of", "is_an_open_array", "is_from_memory", "lengths_of_arrays", "longest_array", "number_of", "of_the_length", "open_array_of", "slot", "through_a_pointer", "uses_an_element_unseen",
+    "Origins", "concerns", "copies_a_text_unseen", "every_slot", "flow", "followed_slots", "from_memory", "has_a_hidden_type", "has_an_open_array_in_front_of_more",
+    "hidden_types", "holders_of", "is_an_open_array", "is_from_memory", "lengths_of_arrays", "longest_array", "number_of", "of_the_length", "open_array_of", "slot", "through_a_pointer", "uses_an_element_unseen",
 ]
 
 ARRAY, CHECKED_PLACE, CHECKED_CALL, RESULT = "an array", "a checked place", "a checked call", "result"
 BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS = "a struct or a row as bytes", "a text that strcat() or strncat() reads", "the lengths of the arrays"
 SEEN_AS_BYTES = "a longer place as bytes"
+HIDDEN_TYPE = "a type that clang's tree does not show"
 FROM_ELSEWHERE, LAID_OVER = "a pointer from elsewhere", "an array of a struct laid over another array"
 COPIED, WITHOUT_A_CHECK = "a text that strcpy(), strncpy(), strcat() or strncat() copies", "a text of an assumption"
 OPEN_ARRAY, IN_FRONT_OF_MORE, BESIDE_A_LITERAL = "the open array of ", "a struct in front of other data", "a place beside a compound literal"
 NO_SLOTS = {
     ARRAY, CHECKED_PLACE, CHECKED_CALL, BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS, FROM_ELSEWHERE, LAID_OVER, IN_FRONT_OF_MORE, COPIED, WITHOUT_A_CHECK,
-    BESIDE_A_LITERAL, SEEN_AS_BYTES,
+    BESIDE_A_LITERAL, SEEN_AS_BYTES, HIDDEN_TYPE,
 }
 TO, AS_A_HOLDER, DIGITS_OF_A_NUMBER, BEGIN_OF_THE_LENGTHS = " -> ", " as a holder", 16, "["
 ANYTHING, OF_ANY_KIND, NOT_A_STRUCT, IN_FRONT_OF_IT = "void", "0", "1", " + 1"
@@ -140,6 +141,14 @@ def uses_an_element_unseen(flows: Collection[str]) -> bool:
 
 def has_an_open_array_in_front_of_more(flows: Collection[str]) -> bool:
     return any(origin == IN_FRONT_OF_MORE for origin, _ in _steps(flows))
+
+
+def hidden_types(root: dict, code: str) -> frozenset[str]:
+    return frozenset({flow(HIDDEN_TYPE, HIDDEN_TYPE)} if hides_a_named_type(root, code) else ())
+
+
+def has_a_hidden_type(flows: Collection[str]) -> bool:
+    return any(origin == HIDDEN_TYPE for origin, _ in _steps(flows))
 
 
 def every_slot(flows: Collection[str]) -> frozenset[str]:

@@ -69,7 +69,19 @@ static void clear(void *place, unsigned long n) { memset((char *)place, 0, n); }
 static void add(char *place, unsigned long n) { place += 0; n++; memset(place, 0, n); }
 """
 PLACES = "struct held held = {1, first, {2, {first}}}, kept = held, rows[2] = {held, held}; struct { int a, b; } numbers; union either either; int *from = &first[1], *to = first, *one[1] = {first}, *other[1] = {second}, *places[3] = {first, first, first}, *others[3] = {second, second, second}; unsigned low; int k = nondet_int();"
+SHORT = "struct held { int used, more, part; }"
 COPIED_LENGTHS = {
+    f"{{ {SHORT}; memset(&held, 0, sizeof(struct held)); }}": True,
+    f"{{ {SHORT} part = {{0}}; memcpy(&held, &part, sizeof part); }}": True,
+    f"{{ {SHORT}; copy(&held, &kept, sizeof(struct held)); }}": True,
+    f"(void)({SHORT} *)0; memset(&held, 0, sizeof(struct held));": True,
+    f"(void)sizeof({SHORT}); memcpy(&held, &kept, (sizeof(struct held)) * 1);": True,
+    f"(void)_Alignof({SHORT}); struct held part = {{0}}; memcpy(&held, &part, sizeof part);": True,
+    f"(void)({SHORT} *)0; memcpy(rows, &rows[1], sizeof(struct held[1]));": True,
+    f"{{ {SHORT} own = {{1, 2, 3}}, other = own; memcpy(&own, &other, sizeof(struct held)); memset(&own, 0, sizeof own); }}": False,
+    "{ struct held { int used, *cell; } own = {1, first}, other = own; memcpy(&own, &other, sizeof own); memset(&own, 0, sizeof(struct held)); }": False,
+    f"memset(rows, 0, sizeof rows); memset(&held, 0, sizeof(struct held)); {{ {SHORT}; memset(rows, 0, sizeof rows); }}": False,
+    "(void)sizeof(struct fresh { int part; }); memset(&held, 0, sizeof(struct held)); memcpy(rows, &kept, 1 * sizeof kept);": False,
     "memcpy(&to, &from, sizeof *to);": True,
     "memmove(places, places + 1, k == 1 ? 4 : 8);": True,
     "memcpy((void *)places, (const void *)others, sizeof *places * 2 - 1);": True,

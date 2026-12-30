@@ -9,7 +9,7 @@ from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY
 from leanc.rules.clang_nodes import (
     BINARY_OPERATOR, CALL, CASTS, LOAD, PARAMETER_DECL, PARENTHESES, REFERENCE, evaluated_nodes, inner, nodes,
 )
-from leanc.rules.clang_tree import Wrap, children, end_offset, source_offset, spelled_type
+from leanc.rules.clang_tree import Wrap, children, end_offset, hides_a_named_type, source_offset, spelled_type
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, CUT_POINTER, checked_value, copied
 from leanc.rules.member_arrays import ElementKinds
@@ -102,12 +102,13 @@ def as_a_count(length: dict) -> dict:
     return length
 
 
-def _counts_elements(length: dict, spelled: str, elements: ElementKinds) -> bool:
+def _size_that_counts(length: dict, spelled: str, elements: ElementKinds) -> dict | None:
     length = as_a_count(length)
     if length["kind"] == BINARY_OPERATOR and length["opcode"] == "*":
-        return any(_counts_elements(factor, spelled, elements) for factor in inner(length))
+        return next(filter(None, (_size_that_counts(factor, spelled, elements) for factor in inner(length))), None)
     measured = elements.written_out(_measured_type(length))
-    return measured == spelled or measured.startswith(f"{spelled}{LENGTH}") or (POINTER in spelled and POINTER in measured)
+    counts = measured == spelled or measured.startswith(f"{spelled}{LENGTH}") or (POINTER in spelled and POINTER in measured)
+    return length if counts else None
 
 
 def _is_another_kind(element: str, is_another: str) -> str:
@@ -139,9 +140,19 @@ class _Checks:
     data: bytes
     elements: ElementKinds
     records: Records
+    hides_a_type: bool
+
+    def code(self, node: dict) -> str:
+        return " ".join(self.data[source_offset(node) : end_offset(node)].decode("utf-8").split())
 
     def element(self, pointer: dict) -> str:
-        return f"*({' '.join(self.data[source_offset(pointer) : end_offset(pointer)].decode('utf-8').split())})"
+        return f"*({self.code(pointer)})"
+
+    def may_name_two_types(self, spelled: str) -> bool:
+        definitions = self.records.get(record_name(spelled), [])
+        members = [self.elements.written_out(spelled_type(field["type"])) for record in definitions for field in fields_of(record)]
+        holds_a_pointer = any(POINTER in member or self.elements.is_unknown(member) or record_name(member) in self.records for member in members)
+        return POINTER not in spelled and (self.hides_a_type or (len(definitions) > 1 and holds_a_pointer))
 
     def unless(self, starts: list[dict], types: list[str], is_another: str) -> str:
         return "".join(_is_another_kind(self.element(start), is_another) for start, spelled in zip(starts, types) if self.elements.is_unknown(spelled))
@@ -150,7 +161,11 @@ class _Checks:
         starts = list(map(start_of, places))
         types, unknown = [self.elements.written_out(pointee(start)) for start in starts], self.elements.is_unknown
         moved = [place for place, start in zip(places, starts) if _is_moved_by_bytes(place, pointee(start))]
-        if _counts_elements(length, types[0], self.elements) and not (moved or unknown(types[0])):
+        size = _size_that_counts(length, types[0], self.elements)
+        if size is not None and not (moved or unknown(types[0])):
+            if self.may_name_two_types(types[0]):
+                one = copied(f"sizeof({self.element(starts[0])})")
+                yield checked_value(length, SIZE_TYPE, f"{copied(self.code(size))} % {one} == 0", CUT_POINTER)
             return
         if all(POINTER in spelled or unknown(spelled) for spelled in types):
             other = self.unless(starts, types, IS_NO_POINTER)
@@ -167,7 +182,9 @@ class _Checks:
 
 def whole_pointer_checks(code: EvaluatedCode, elements: ElementKinds) -> tuple[Wrap, ...]:
     root = code.root
-    writers, checks = {**LIBRARY, **_writers_of_the_project(root)}, _Checks(code.text.encode("utf-8"), elements, records_by_name([inner(root)]))
+    writers, checks = {**LIBRARY, **_writers_of_the_project(root)}, _Checks(
+        code.text.encode("utf-8"), elements, records_by_name([inner(root)]), hides_a_named_type(root, code.text)
+    )
     found: list[Wrap] = []
     for call, is_constant in evaluated_nodes(root):
         writer = None if is_constant else _writer(call, writers)
