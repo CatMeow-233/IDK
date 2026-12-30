@@ -19,6 +19,7 @@ from leanc.backends.cbmc.findings import (
     ViolationFindings,
     compare_with_the_compiled_program,
     counterexample_verdict,
+    ends_at_a_limit,
     insufficient_unwind_text,
     misreading_problems,
     model_gap_reasons,
@@ -422,8 +423,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         if unexplained:
             return undecided_verdict(gate, tally, verify_run)
 
+    leaves_vacuity_open = gate.stops_at_a_refused_call or ends_at_a_limit(gate, tally.violated)
     vacuity_problem, vacuity_reasons = (
-        (None, []) if gate.stops_at_a_refused_call else check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_text))
+        (None, []) if leaves_vacuity_open else check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_text))
     )
     inconclusive = model_gap_reasons(gate, split) + ([unwind_text] if unwind_text else []) + vacuity_reasons
     if vacuity_problem is not None:

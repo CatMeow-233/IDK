@@ -11,7 +11,9 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.evaluation_order import open_order
 from leanc.backends.cbmc.findings import HOW_TO_STAY_WITHIN_THE_LIMIT
 from leanc.backends.cbmc.insertions import PointerChecks
+from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
+from leanc.pipeline.reason_codes import stage_reason_codes
 from leanc.rules.argument_lists import LIST_NAMED_WITH_EFFECTS, LIST_USED_AGAIN, STARTS_BEHIND_NO_NAME, STARTS_ELSEWHERE, USED_AS_A_POINTER
 from leanc.rules.inserted_checks import OTHER_ARGUMENT
 from leanc.rules.variable_arguments import PASSED_IN_AN_UNKNOWN_WAY, TWO_LISTS_OF_PARAMETERS
@@ -299,4 +301,5 @@ def test_the_gate_passes_the_right_function_and_names_the_way_out_of_the_wrong_o
     [failure] = [failure for failure in wrong.failures if failure.description == OTHER_ARGUMENT]
     assert failure.location.file == SOURCE_FILE and "write (float)va_arg(ap, double)" in failure.explanation
     again = run_cbmc(layout_project(tmp_path / "again", source=source.replace("(void)all;", "all += w_all(0, list);"), harness=HARNESS))
+    assert again.failures == [] and [code.code for code in stage_reason_codes(again)] == [Reason.GATE_INCONCLUSIVE]
     assert again.outcome is Outcome.INCONCLUSIVE and f"{LIST_USED_AGAIN}; {HOW_TO_STAY_WITHIN_THE_LIMIT[LIST_USED_AGAIN]}" in again.summary

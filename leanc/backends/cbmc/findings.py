@@ -89,6 +89,7 @@ WAYS_OUT = {
     "or let the harness assume that this path is not taken",
 }
 DEPENDS_ON_A_VALUE = frozenset({UNSURE_QUOTIENT, MISSING_RETURN})
+PROBES_BEHIND_A_LIMIT = "the vacuity probes were not judged: executions end at the check of the va_list, so a probe behind it cannot be reached"
 FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"
 COUNTEREXAMPLES_NATIVELY = "counterexamples_natively"
 FAILS_NATIVELY = " The compiled program fails with these inputs too."
@@ -154,6 +155,13 @@ def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
             gate.record_unit_problem(location.file if location else None, reason)
         gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id=rule_id, severity="warning", message=reason, location=location))
     return real
+
+
+def ends_at_a_limit(gate: CbmcGate, violated: list[dict]) -> bool:
+    ends = any(result.get("description") == LIST_USED_AGAIN for result in violated)
+    if ends:
+        gate.note(PROBES_BEHIND_A_LIMIT)
+    return ends
 
 
 def _named(result: dict) -> str:

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_RULE_ID
+from leanc.backends.counterexample.properties import LIMIT_CLASS
 from leanc.backends.wp.compile_flags import unapplied_compile_flags
 from leanc.foundation.models import FailureReport, Location, ReasonCode, StageReasonCode, StageResult
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, Status, is_success
+from leanc.rules.inserted_checks import MISSING_RETURN, PROPERTY_CLASS_OF_INSERTED_CHECKS
 
 SPEC_STAGE = "spec"
 BOUNDED_GATE = "cbmc"
@@ -35,6 +37,7 @@ PROJECT_TEXT_DETAIL = "project_text"
 TEXT_PROBLEMS_KEY = "problems"
 ASSIGNED_CONDITIONS_DETAIL = "assigned_conditions"
 MODEL_VERDICT_DETAIL = "frama_c_model_verdict"
+RULES_BESIDE_ANOTHER_REASON = frozenset({LIMIT_CLASS, PROPERTY_CLASS_OF_INSERTED_CHECKS[MISSING_RETURN]})
 MODEL_ONLY_PREFIX = "compile.flags not applied by Frama-C: "
 
 
@@ -93,8 +96,8 @@ def _refused_library_codes(stage: StageResult) -> list[ReasonCode]:
     ]
 
 
-def _evaluation_order_codes(stage: StageResult) -> list[ReasonCode]:
-    found = (item for item in stage.diagnostics if item.rule_id == EVALUATION_ORDER_RULE_ID)
+def _codes_of_rules(stage: StageResult, rules: Collection[str]) -> list[ReasonCode]:
+    found = (item for item in stage.diagnostics if item.rule_id in rules)
     return [ReasonCode(code=Reason.GATE_INCONCLUSIVE, stage=stage.stage, location=item.location, detail=item.message) for item in found]
 
 
@@ -141,7 +144,7 @@ def _derived_codes(stage: StageResult) -> list[ReasonCode]:
         + _vacuity_codes(stage)
         + _callee_codes(stage)
         + _refused_library_codes(stage)
-        + _evaluation_order_codes(stage)
+        + _codes_of_rules(stage, {EVALUATION_ORDER_RULE_ID})
         + _project_text_codes(stage)
         + _assigned_condition_codes(stage)
         + _model_only_codes(stage)
@@ -164,7 +167,7 @@ def stage_reason_codes(stage: StageResult) -> list[ReasonCode]:
         return []
     specific = _specific_codes(stage)
     if stage.outcome is Outcome.INCONCLUSIVE and specific:
-        return specific
+        return specific + _codes_of_rules(stage, RULES_BESIDE_ANOTHER_REASON)
     return [_code(REASON_OF_OUTCOME[stage.outcome], stage, stage.summary), *specific]
 
 
