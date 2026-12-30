@@ -9,9 +9,9 @@ from math import lcm, prod
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, CASTS, LOAD, MEMBER, PARENTHESES, REFERENCE, SUBSCRIPT, Unit,
-    called_function, inner, nodes, parts_of_the_object, variables,
+    called_function, inner, parts_of_the_object, variables,
 )
-from leanc.rules.clang_tree import CODE_IN_A_TYPE, FIELD_DECL, RECORD_DECL, children, spelled_type, with_shown_code
+from leanc.rules.clang_tree import CODE_IN_A_TYPE, FIELD_DECL, RECORD_DECL, children, nodes, spelled_type, with_shown_code
 from leanc.rules.library_models import MOVING_ALLOCATOR, OWN_ALLOCATORS
 from leanc.rules.pointer_checks import VECTOR_LENGTH, is_a_computed_address, points_to_an_object, points_to_data
 from leanc.rules.typeof_types import is_a_typeof, names_of_types
@@ -82,7 +82,7 @@ def _named_records(siblings: Sequence[dict]) -> Iterator[tuple[str, dict]]:
 def records_by_name(units: Iterable[list[dict]]) -> dict[str, list[dict]]:
     records: dict[str, list[dict]] = {}
     for declarations in units:
-        for siblings in chain([declarations], map(inner, chain.from_iterable(map(nodes, declarations)))):
+        for siblings in chain([declarations], map(children, chain.from_iterable(map(nodes, declarations)))):
             for name, record in _named_records(siblings):
                 records.setdefault(name, []).append(record)
     return records

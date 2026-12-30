@@ -78,6 +78,7 @@ COPIED_LENGTHS = {
     f"(void)sizeof({SHORT}); memcpy(&held, &kept, (sizeof(struct held)) * 1);": True,
     f"(void)_Alignof({SHORT}); struct held part = {{0}}; memcpy(&held, &part, sizeof part);": True,
     f"(void)({SHORT} *)0; memcpy(rows, &rows[1], sizeof(struct held[1]));": True,
+    f"memcpy(&held, &kept, sizeof(({{ {SHORT} part = {{0}}; part; }})));": True,
     f"{{ {SHORT} own = {{1, 2, 3}}, other = own; memcpy(&own, &other, sizeof(struct held)); memset(&own, 0, sizeof own); }}": False,
     "{ struct held { int used, *cell; } own = {1, first}, other = own; memcpy(&own, &other, sizeof own); memset(&own, 0, sizeof(struct held)); }": False,
     f"memset(rows, 0, sizeof rows); memset(&held, 0, sizeof(struct held)); {{ {SHORT}; memset(rows, 0, sizeof rows); }}": False,

@@ -8,7 +8,7 @@ from leanc.rules.clang_nodes import (
     ADDRESS_OF, CALL, DEREFERENCE, LOAD, MEMBER, PARAMETER_DECL, REFERENCE, UNARY_OPERATOR, UNEVALUATED, Unit, called_function, inner, is_automatic, nodes,
 )
 from leanc.rules.clang_tree import INTEGERS, as_written, children, spelled_type, without_parentheses
-from leanc.rules.pointer_bytes import COMPARISON, WRITERS, library_name, pointee
+from leanc.rules.pointer_bytes import COMPARISON, POINTER, WRITERS, library_name, pointee, record_name, records_by_name
 from leanc.rules.pointer_sources import (
     ASSIGNMENT, BLOCK, CASTS_OF_A_POINTER, CONDITIONALS, OTHER_TYPE, STATEMENT_EXPRESSION, is_a_pointer, start_value,
 )
@@ -19,7 +19,7 @@ SIZE, NUMBER, RETURN, NO_CODE, NAMED_FUNCTION = "sizeof", "IntegerLiteral", "Ret
 STATEMENTS_THAT_KEEP_NO_VALUE = frozenset({BLOCK, "IfStmt", "WhileStmt", "DoStmt", "ForStmt"})
 LOOKS_AT_THE_ADDRESS = frozenset({"==", "!=", "<", ">", "<=", ">=", "&&", "||", "!", "PointerToBoolean", "ToVoid"})
 WORKS_ON_A_LENGTH = WRITERS | {COMPARISON}
-NO_PROTOTYPE = "()"
+NO_PROTOTYPE, ARRAY = "()", "["
 BYTES_OF_A_NUMBER = {"float": 4, "double": 8, **{name: max(kind.bits // 8, 1) for name, kind in INTEGERS.items()}}
 
 Holder = tuple[int, str | int]
@@ -57,6 +57,7 @@ def _values_of_statement_expressions(code: list[dict]) -> set[int]:
 class _Pointers:
     def __init__(self, units: Sequence[Unit], typedefs: Mapping[str, set[str]]) -> None:
         self.units, self.typedefs = units, typedefs
+        self.records = [records_by_name([unit.declarations]) for unit in units]
         self.shared: defaultdict[str, list[tuple[int, dict]]] = defaultdict(list)
         for at, unit in enumerate(units):
             for name in unit.functions.keys() - unit.static_functions:
@@ -126,15 +127,19 @@ class _Pointers:
                 yield _named(argument), {(unit, part["id"]) for unit, part in given}
         if not definitions and library_name(call) in WORKS_ON_A_LENGTH:
             for place in (_named(argument, of_any_type=True) for argument in arguments[:2]):
-                if is_a_pointer(place) and self._stays_within(place, arguments[-1], only_reads=library_name(call) == COMPARISON):
+                if is_a_pointer(place) and self._stays_within(at, place, arguments[-1], only_reads=library_name(call) == COMPARISON):
                     yield place, set()
 
-    def _stays_within(self, pointer: dict, length: dict, *, only_reads: bool) -> bool:
+    def _names_one_record(self, at: int, spelled: str) -> bool:
+        is_a_record = POINTER not in spelled and ARRAY not in spelled
+        return is_a_record and len(self.records[at].get(record_name(spelled), ())) == 1
+
+    def _stays_within(self, at: int, pointer: dict, length: dict, *, only_reads: bool) -> bool:
         size, measured = as_written(length), {}
         if size["kind"] == UNEVALUATED and size[NAME_KEY] == SIZE:
             [measured] = children(size) or [{"kind": "", "type": size.get("argType")}]
             is_named_alike = spelled_type(measured["type"]) == pointee(pointer)
-            if _is_the_place_behind(without_parentheses(measured), pointer) or (only_reads and is_named_alike):
+            if _is_the_place_behind(without_parentheses(measured), pointer) or (is_named_alike and (only_reads or self._names_one_record(at, pointee(pointer)))):
                 return True
         written = int(size["value"]) if size["kind"] == NUMBER else self._bytes_of(spelled_type(measured.get("type")))
         return 0 < written <= self._bytes_of(pointee(pointer))

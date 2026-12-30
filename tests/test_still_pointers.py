@@ -5,7 +5,7 @@ from enum_operand_support import SOURCE
 from known_object_support import both_runs, program, read_unit
 
 from leanc.rules.clang_nodes import ADDRESS_OF, nodes
-from leanc.rules.cut_pointers import MOVED_MEMBER, ways_to_cut_a_pointer
+from leanc.rules.cut_pointers import HIDDEN_TYPE, MOVED_MEMBER, ways_to_cut_a_pointer
 from leanc.rules.still_pointers import addresses_that_stay
 
 pytestmark = pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -24,6 +24,7 @@ static size *shared; static size *level_of(struct node *n) {{ return &n->level; 
 static int count(const struct node *n) {{ int c = 0; for (; n; n = n->next) c += n->name[0] == 'b'; return c; }}
 """
 SET, CLEAR = "static void set(size *at, size v) { *at = v; }", "static void clear(size *at) { memset(at, 0, sizeof *at); }"
+COPY = "static void copy(struct node *n, const struct pair *from) { memcpy(&n->pair, from, sizeof *from); }"
 STAYS = {
     "a parameter": (SET, "set(&first.level, 3);"),
     "a parameter behind a null check": ("static int read(const size *at) { if (!at || at == 0) return 0; return *at > 1 && at ? 1 : at ? 2 : 3; }", "first.level = read(&first.level);"),
@@ -41,6 +42,10 @@ STAYS = {
     "a comparison with the size of its type": ("", "struct pair key = {1, 2}; memcmp(&first.pair, &key, sizeof key); memcmp(&first.pair, &last.pair, sizeof(struct pair)); memcmp(&first.spot, &last.spot, sizeof(spot));"),
     "a clear of a struct": ("", "memset(&first.pair, 0, sizeof first.pair); struct pair *at = &last.pair; memset(at, 0, sizeof *(at)); memcpy(&first.pair, &last.pair, sizeof(first.pair));"),
     "a clear of a struct with a typedef": ("", "memset(&first.spot, 0, sizeof(first.spot));"),
+    "a copy of a struct with the size of its type": (
+        COPY, "struct pair key = {1, 2}; copy(&first, &key); memcpy(&last.pair, &key, sizeof key); memcpy(&first.pair, &key, sizeof(struct pair)); memset(&first.spot, 0, sizeof(spot));",
+    ),
+    "a copy of a struct with the size of a second name": ("typedef struct pair both;", "both key = {1, 2}; memcpy(&first.pair, &key, sizeof key); memcpy(&last.pair, &key, sizeof(both));"),
     "a statement expression around a store": ("", "({ size *at; at = &first.level; *at = 1; });"),
 }
 LEAVES = {
@@ -82,7 +87,6 @@ LEAVES = {
     "a clear with an alignment": ("", "memset(&first.pair, 0, __alignof__ first.pair);"),
     "a clear with the size of the pointer": ("static void clear(size *at) { memset(at, 0, sizeof at); }", "clear(&first.level);"),
     "a clear with the size of another struct of its name": ("", "{ struct pair { long a, b; }; memset(&first.pair, 0, sizeof(struct pair)); }"),
-    "a clear with the size of a struct that a size declares": ("", "(void)sizeof(struct pair { long a, b; }); memset(&first.pair, 0, sizeof(struct pair));"),
     "a clear with the size of another member": ("", "memset(&first.pair, 0, sizeof first.spot);"),
     "a clear with the size behind another pointer": ("", "struct pair *at = &first.pair; spot *other = &first.spot; other->x = 1; memset(at, 0, sizeof *other);"),
     "a parameter of another struct of its name": (
@@ -93,13 +97,20 @@ LEAVES = {
     "a clear that the program defines": ("void bzero(void *at, unsigned long n) { ((char *)at)[n] = 0; }", "bzero(&first.level, sizeof first.level);"),
     "a comparison of another size": ("", "memcmp(&first.level, &last.level, 8);"),
     "a comparison with the size of another type": ("", "memcmp(&first.pair, &last.pair, sizeof(spot));"),
-    "a copy with the size of its type": ("", "struct pair key = {1, 2}; memcpy(&first.pair, &key, sizeof key);"),
+    "a copy with the size of another struct of its name": ("", "{ struct pair { long a, b; } key = {1, 2}; memcpy(&first.pair, &key, sizeof key); }"),
+    "a copy with the size of another type of its name": ("", "{ typedef struct { long x, y; } spot; spot key = {1, 2}; memcpy(&first.spot, &key, sizeof key); }"),
+    "a copy with the size of a struct that is declared for it": ("", "memcpy(&first.pair, &last.pair, sizeof(({ struct pair { long a, b; } key = {1, 2}; key; })));"),
+    "a copy with the size of two structs": ("", "struct pair key[2] = {{1, 2}}; memcpy(&first.pair, key, sizeof key);"),
+    "a copy with the size of the pointer to its type": (f"{COPY}", "struct pair key = {1, 2}, *from = &key; copy(&last, &key); memcpy(&first.pair, from, sizeof from);"),
 }
 USED = "size all[2] = {1, 2}; struct pair two[2] = {{1, 2}}; spot more[2] = {{1, 2}}; sum(all, 2); pairs(two, 2); spots(more, 2); letters(\"ab\", 2);"
 ANY_NAME = "unsigned long n = nondet_ulong(); __CPROVER_assume(n <= 3); struct node one = {\"a\", 1, &last, {0}, {0}, 0}; memcpy(one.name, \"xyz\", n);"
 TWICE = "(nondet_bool() ? 2 : 1)"
 WALKS = {
     "a number that a function reads": (SET, "set(&one.level, sum(all, 2)); __CPROVER_assert(one.level == 3 && count(&one) == 1, CLAIM);", True),
+    "a struct that is copied by the size of its type": (
+        COPY, "struct pair key = {4, 5}; copy(&one, &key); __CPROVER_assert(one.pair.a == 4 && pairs(two, 2) == 1 && count(&one) == 1, CLAIM);", True,
+    ),
     "a number that is cleared": (CLEAR, "clear(&one.level); __CPROVER_assert(one.level == sum(all, 0) && count(&one) == 1, CLAIM);", True),
     "a function that writes one number too many": (
         "static void fill(size *at, int n) { while (n-- > 0) *at++ = 0; }", f"fill(&one.level, {TWICE}); __CPROVER_assert(count(&one) == 1, CLAIM);", False,
@@ -132,6 +143,10 @@ def test_the_address_of_a_member_that_is_only_used_in_its_place_writes_no_part_o
 @pytest.mark.parametrize("name", LEAVES)
 def test_the_address_of_a_member_that_can_leave_its_place_may_write_a_part_of_a_pointer(tmp_path, name):
     assert MOVED_MEMBER in _ways(tmp_path, *LEAVES[name])
+
+
+def test_a_struct_that_only_a_size_declares_leaves_no_name_to_go_by(tmp_path):
+    assert _ways(tmp_path, "", "(void)sizeof(struct pair { long a, b; }); memset(&first.pair, 0, sizeof(struct pair));") == [HIDDEN_TYPE]
 
 
 @pytest.mark.parametrize("code, stays", [("size *at = &first.level; *at = 1;", True), ("long *at = (long *)&first.level; *at = 1;", False), ("void *at = &first.level; (void)at;", False)])
