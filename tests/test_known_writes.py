@@ -185,6 +185,11 @@ def test_the_refusal_names_the_line_that_may_cut_a_link(moved):
     assert second_run(CopiedPointers(in_bytes=True), (), [unit], ()).cut_by == ()
 
 
+def test_a_reason_that_says_more_stands_in_front(moved):
+    *others, last = loose_pointers([moved["a pointer that the harness leaves open"]])
+    assert last.why == Loose.MADE_BY_NOTHING_KNOWN.value and others
+
+
 def test_a_program_that_cannot_be_read_may_cut_a_pointer(tmp_path):
     unit = read_unit(tmp_path, alone("struct cell *cell = &one; cell->level = 1;")).tree
     assert may_cut_a_pointer((), ()) and not may_cut_a_pointer([unit], ())
