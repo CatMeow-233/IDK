@@ -207,7 +207,9 @@ class ProgramLinker(ABC):
             return loops
         residual = residual_loops(loops, self.inductive.harness, self.run_by_loops)
         if residual:
-            return _residual_problem([self.described(self.at_the_written_goto(loop)) for loop in residual])
+            shown = [self.described(self.at_the_written_goto(loop)) for loop in residual]
+            in_the_harness = tuple(text for loop, text in zip(residual, shown) if loop.is_in(self.inductive.harness))
+            return replace(_residual_problem(shown), in_the_harness=in_the_harness)
         problem = linked_program_problem(self.steps, program.path, program.table) if program.mode is BuildMode.VERIFY else None
         return problem or BuiltProgram(program.mode, program.path, output)
 

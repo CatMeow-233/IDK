@@ -27,6 +27,7 @@ class BuildProblem:
     diagnostics: tuple[Diagnostic, ...] = ()
     refused_calls: tuple[RefusedCall, ...] = ()
     lost_stores: frozenset[LostStore] = frozenset()
+    in_the_harness: tuple[str, ...] = ()
 
     def describe(self) -> str:
         if not self.details:

@@ -134,7 +134,8 @@ class _Gate:
     def record_approved_file_problems(self, dependent: BuildProblem | None) -> None:
         harness = self.ctx.spec.inductive.harness
         in_the_harness = [call for call in self.build.refused_calls if call.location and call.location.file == harness]
-        self.details[APPROVED_FILE_PROBLEMS] = [*(call.describe() for call in in_the_harness), *self.misread_names, *self.in_the_harness]
+        loops = self.build.problem.in_the_harness if self.build.problem else ()
+        self.details[APPROVED_FILE_PROBLEMS] = [*(call.describe() for call in in_the_harness), *loops, *self.misread_names, *self.in_the_harness]
         harness_tree = self.build.trees[-1:] if self.details.get(UNKNOWN_POINTERS_DETAIL) else ()
         made = sorted(set(pointers_made_from_integers(harness_tree)))
         self.details[APPROVED_FILE_PROBLEMS] += [unknown_pointer_diagnostic(made).message] if made else []

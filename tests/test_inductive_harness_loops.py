@@ -8,6 +8,7 @@ from inductive_gate_support import codes
 from inductive_replay_support import cbmc_checked
 from inductive_soundness_support import BELOW, below_contract, only_codes
 
+from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.harness_calls import harness_layout, instrumented_harness
 from leanc.backends.inductive.loops import RUN_BY_A_CONTRACTED_LOOP
@@ -155,6 +156,8 @@ def test_a_loop_of_the_harness_that_a_contracted_loop_runs_gives_no_verdict(tmp_
     result = _stub_gate(tmp_path, STUBS[name])
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.LOOP_WITHOUT_CONTRACT]
     assert f"{INDUCTIVE_HARNESS}:5 (CBMC loop " in result.summary and RUN_BY_A_CONTRACTED_LOOP in result.summary
+    [problem] = result.details[APPROVED_FILE_PROBLEMS]
+    assert problem in result.summary and problem.endswith(RUN_BY_A_CONTRACTED_LOOP)
 
 
 def test_a_macro_of_the_harness_that_runs_once_is_no_loop(tmp_path, needs_cbmc):
