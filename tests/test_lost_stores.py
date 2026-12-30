@@ -483,7 +483,7 @@ def test_the_inductive_gate_builds_again_until_no_store_is_lost(monkeypatch, nam
         None if lost is None else dataclasses.replace(inconclusive(Reason.GATE_INCONCLUSIVE, LOST_STORE if lost else LOST_WRITE), lost_stores=frozenset(lost))
         for lost in found
     )
-    made, absorbed = [], []
+    made, absorbed, had_exact_stores = [], [], []
     monkeypatch.setattr(inductive_gate, "start_vacuity", lambda *_: None)
     monkeypatch.setattr(inductive_gate, "start_replay_build", lambda *_: None)
     monkeypatch.setattr(inductive_gate, "copied_pointers", lambda _: CopiedPointers(("double",) if name in BUILDS_OF_COPIES else ()))
@@ -491,12 +491,13 @@ def test_the_inductive_gate_builds_again_until_no_store_is_lost(monkeypatch, nam
         inductive_gate, "build_inductive", lambda _, checks, lost, *, blocks_of_bytes: made.append((checks, lost)) or InductiveBuild(verify=PROGRAM, vacuity=PROGRAM),
     )
     monkeypatch.setattr(_Gate, "absorb_build", lambda _, build: absorbed.append(build))
-    monkeypatch.setattr(_Gate, "lost_access", lambda *_, **__: next(answers))
+    monkeypatch.setattr(inductive_gate, "lost_access_problem", lambda *_, has_exact_stores, **__: had_exact_stores.append(has_exact_stores) or next(answers))
     monkeypatch.setattr(_Gate, "verify", lambda *_: None)
     monkeypatch.setattr(_Gate, "vacuity", lambda *_: None)
     spec = SimpleNamespace(inductive=SimpleNamespace(harness=""), verification=SimpleNamespace(unwind=1))
     gate = _Gate(SimpleNamespace(spec=spec), 0.0, InductiveBuild(verify=PROGRAM, vacuity=PROGRAM), {"notes": []})
     problem = gate.check_programs(None)
     assert made == builds and next(answers, "no more") == "no more"
+    assert had_exact_stores == [any(found[:earlier]) for earlier in range(len(found))]
     assert (problem is None) == (left is None) and (problem is None or problem.lost_stores == frozenset(left))
     assert bool(absorbed) == (problem is None and bool(builds))

@@ -6,7 +6,8 @@ import pytest
 from loop_bounds_support import search_at_once, search_of, stop_at, used_bounds
 from record_layout_support import HARNESS, layout_project
 
-from leanc.backends.cbmc import exact_stores, run_cbmc
+from leanc.backends.cbmc import exact_stores, known_zeros, lost_stores, run_cbmc
+from leanc.backends.cbmc.argv import JSON_OUTPUT
 from leanc.backends.cbmc.bounded_runs import LOOP_BOUNDS_RULE
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
@@ -112,6 +113,30 @@ def test_the_list_of_lost_stores_covers_the_bounds_of_the_run_that_counts(tmp_pa
     assert result.outcome is Outcome.PASS, result.summary
     assert "w_tally.0" in smaller and used["stores"] == used["vacuity"] == (smaller if is_shown else {})
     assert listed_at == [smaller, smaller] + ([] if is_shown else [{}])
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("verify_run_s, first_list_s", [(1.0, 20.0), (30.0, 30.0)])
+def test_only_the_first_typed_list_gets_little_time(tmp_path, monkeypatch, verify_run_s, first_list_s):
+    given, listing, finished = [], exact_stores.listed_byte_operations, CbmcGate.execute
+
+    def listed(gate, limits, argv):
+        given.append((argv[-1] == JSON_OUTPUT, limits.timeout_s))
+        return listing(gate, limits, argv)
+
+    def timed(gate, mode, *arguments, **limits):
+        run = finished(gate, mode, *arguments, **limits)
+        run.proc.cpu_s = verify_run_s
+        return run
+
+    monkeypatch.setattr(known_zeros, "LISTING_S", 20.0)
+    monkeypatch.setattr(lost_stores, "stores_into_parts", lambda *_: frozenset({LostStore("src/w.c", 12, "w_tally")}))
+    monkeypatch.setattr(exact_stores, "listed_byte_operations", listed)
+    monkeypatch.setattr(CbmcGate, "execute", timed)
+    ctx = layout_project(tmp_path, source=FIELDS.replace("STORE", CUT))
+    result, whole_s = run_cbmc(ctx), ctx.spec.verification.timeout_s
+    assert "stores" in result.details["raw"] and whole_s > first_list_s, result.summary
+    assert given == [(False, whole_s), (True, first_list_s), (False, whole_s), (True, whole_s)]
 
 
 LOST_BYTES_CHOOSE_THE_ROUNDS = """#include <string.h>
