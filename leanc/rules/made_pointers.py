@@ -213,8 +213,7 @@ class Origins:
 
     def starts_as_zero(self, declaration: dict) -> bool:
         storage = declaration.get(STORAGE_CLASS_KEY)
-        lasts = storage == STATIC_STORAGE or (self.function == ANYWHERE and storage != EXTERN_STORAGE)
-        return lasts and "init" not in declaration
+        return storage == STATIC_STORAGE or (self.function == ANYWHERE and storage != EXTERN_STORAGE)
 
     def literal(self, literal: dict) -> str:
         return f"literal {self.number}:{literal['id']}"

@@ -28,7 +28,7 @@ struct bits_first { size a; size : 3; struct part *at; };
 union kept { struct cell *cell; unsigned long number; }; union shown { struct cell *cell; struct two *two; }; union halves { struct cell *cell; size half[2]; }; union shared { struct cell *cell; double share; };
 static struct cell end, one;
 """
-HELPERS = """static struct part alone = {1, 2}; static void *spare; static size *seen; static void put(size *at, int i) { at[i] = 0; } static void wipe(void *place, unsigned long length) { memset(place, 0, length); }
+HELPERS = """extern struct part *foreign; static char zeros[4]; static struct part alone = {1, 2}; static void *spare; static size *seen; static void put(size *at, int i) { at[i] = 0; } static void wipe(void *place, unsigned long length) { memset(place, 0, length); }
 static size *same(size *at) { return at; } static void give(void **to, void *from) { *to = from; } static struct view view_of(size *at) { struct view view = {at}; return view; } static unsigned long passed(unsigned long n) { return n; }
 static void *again(void) { static void *block; if (!block) block = malloc(sizeof(struct longer)); return block; }
 static int cells(const struct cell *cell) { int count = 0; for (; cell; cell = cell->next) count++; return count; }
@@ -202,6 +202,10 @@ CUT = {
     "a pointer without a value on one path": "{ struct part *part; if (form > 9) part = &end.part; __CPROVER_assume(form > 9 || (struct part *)&one == part); wipe_part(part, rare); }",
     "a member that the harness leaves open": "{ struct cell cell = nondet_cell(); __CPROVER_assume(cell.next == (struct cell *)&one.tail); cell.next->part.low = 0; }",
     "a member of a block without a value": "{ struct hold *hold = malloc(sizeof *hold), other = {&end.part, 1}; if (hold) { __CPROVER_assume(hold->part == (struct part *)&one); wipe_part(hold->part, rare); wipe_part(other.part, 0); } }",
+    "a member without a value beside a cleared block": "{ struct two *two = calloc(1, sizeof *two); struct hold *hold = malloc(sizeof *hold); if (two && hold) wipe_part(hold->part, rare); }",
+    "a pointer without a value beside cleared bytes": "{ wipe(zeros, 4); struct part *part; if (part) wipe_part(part, rare); }",
+    "a member without a value beside a cleared text": "{ memset(one.name, 0, 4); struct hold *hold = malloc(sizeof *hold); if (hold) wipe_part(hold->part, rare); }",
+    "a variable that no file defines": "{ if (foreign) wipe_part(foreign, rare); }",
     "a pointer that nothing gives a value": "{ struct part *part; if (part) wipe_part(part, rare); }",
     "a part behind a function pointer": "{ void (*const use[1])(struct part *, _Bool) = {wipe_part}; with_a_part(use[0], (struct part *)&one, rare); }",
     "a function pointer that nothing gives a value": "{ void (*use)(struct part *, _Bool); if (use) { void (*const other)(struct part *, _Bool) = wipe_part; other(&alone, 0); use((struct part *)&one, rare); } }",
@@ -308,6 +312,7 @@ KNOWN = {
     "a member of a record of a function that nothing fills": "{ one.level = empty_of(); }",
     "a member that memset() clears": "{ struct slot slot; memset(&slot, 0, sizeof slot); if (slot.as.link) slot.as.link->level = 1; }",
     "a member of a block that a function clears": "{ struct longer *longer = made(sizeof *longer); if (longer && longer->link) longer->link->level = 1; }",
+    "a member of a block that calloc() gives a function": "{ struct longer *longer = zeroed(sizeof *longer); if (longer && longer->link) longer->link->level = 1; }",
     "a command that nothing runs": "{ static const struct { int (*set)(struct front *, int), (*reset)(struct front *, int); } calls = {first_low, first_high}; struct front front = {0}; one.level = calls.set(&front, 1); }",
     "a block of numbers seen as bytes": "{ size *words = malloc(8); unsigned char *bytes = (unsigned char *)words; if (words) { words[1] = 1; bytes[0] = 2; } }",
     "blocks that are kept to be freed": "{ struct cell *cell = noted(sizeof *cell); struct front *front = noted(sizeof *front); if (cell && front) { cell->next = &end; front->first = cell; } free_all(); }",
@@ -335,7 +340,7 @@ static struct shape *circle(void) { struct circle *made = malloc(sizeof *made); 
 static struct shape *square(void) { struct square *made = malloc(sizeof *made); if (made) { made->shape.kind = 2; made->side = 1; } return (struct shape *)made; }
 static int size_of(struct cell *cell) { struct frame { struct cell *cell; } frames[2] = {{cell}}, frame = (struct frame){frames[0].cell}; return frame.cell->next != 0; }
 static int depth_of(struct cell *cell) { struct frame { struct cell *cell; int depth; } frames[2] = {{cell, 1}}, frame = (struct frame){frames[0].cell, 2}; return frame.cell->next ? frame.depth : 0; }
-static int empty_of(void) { struct frame { struct cell *cell; size depth; }; struct outer { struct frame frame; }; static struct outer outers[2]; struct cell *cell = outers[1].frame.cell; if (cell) cell->level = 1; return 0; }
+static void *zeroed(unsigned long length) { return calloc(1, length); } static int empty_of(void) { struct frame { struct cell *cell; size depth; }; struct outer { struct frame frame; }; static struct outer outers[2]; struct cell *cell = outers[1].frame.cell; if (cell) cell->level = 1; return 0; }
 static int first_of(struct cell *cell) { typedef struct { struct cell *cell; } place; place places[2] = {{cell}}, *at = places; at->cell = cell->next; return at->cell != 0; }
 static int last_of(struct cell *cell) { typedef struct { int n; struct cell *cell; } place; place places[2] = {{1, cell}}, *at = places; at->cell = cell->next; return at->n; }
 typedef union { size *at; struct cell *cell; } any_place __attribute__((transparent_union)); static void set_any(any_place to) { *to.at = 1; }
