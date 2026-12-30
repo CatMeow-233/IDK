@@ -6,7 +6,8 @@ from inductive_gate_support import codes
 
 from leanc.backends.inductive.harness_calls import MAIN_WITH_PARAMETERS
 from leanc.backends.inductive.linked_program import MORE_ARGUMENTS
-from leanc.backends.inductive.remedies import NO_ALLOCATION
+from leanc.backends.inductive.remedies import LOOPS_IN_THE_LIBRARY, NO_ALLOCATION
+from leanc.backends.inductive.scope import LIBRARY_LOOP_MODELS
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 
@@ -158,6 +159,19 @@ def test_a_main_with_parameters_is_told_what_to_write(tmp_path, needs_cbmc):
     harness = HARNESS.replace("int main(void)", "int main(int argc, char **argv)").replace("int a[4]", "(void)argc; (void)argv; int a[4]")
     result = checked(tmp_path, function("return n;"), [], "c == n", harness=harness)
     assert result.outcome is Outcome.ERROR and MAIN_WITH_PARAMETERS in result.summary
+
+
+TEXTS = "#include <string.h>\n#include <strings.h>\nstatic const char name[4] = \"red\";\n"
+OF_THE_LIBRARY = {"strlen": "strlen(name)", "strchr": "strchr(name, 'e')", "strrchr": "strrchr(name, 'e')", **{name: f"{name}(to, name, 3)" for name in ("strncpy", "strncat")}}
+OF_THE_LIBRARY |= {name: f"{name}(name, name, 3)" for name in ("strncmp", "strncasecmp")} | {name: f"{name}(name, name)" for name in ("strcmp", "strcasecmp")}
+OF_THE_LIBRARY |= {name: f"{name}(to, name)" for name in ("strcpy", "strcat")}
+
+
+@pytest.mark.parametrize("name", LIBRARY_LOOP_MODELS)
+def test_a_library_function_with_a_loop_never_passes_and_names_the_way_out(tmp_path, needs_cbmc, name):
+    body = f"static char to[8];\nto[0] = 0;\nint seen = 0;\nfor (int i = 0; i < n; i++) {{ seen = {OF_THE_LIBRARY[name]} != 0; }}\nreturn seen;"
+    result = checked(tmp_path, TEXTS + function(body), [(*COUNTED[:2], ["i", "seen", "to"], "n - i")], "c == 0 || c != 0")
+    assert result.outcome is Outcome.INCONCLUSIVE and LOOPS_IN_THE_LIBRARY.format(function=name) in result.summary, result.summary
 
 
 @pytest.mark.parametrize("claim, outcome", [("<= 32", Outcome.PASS), ("<= 31", Outcome.INCONCLUSIVE)])

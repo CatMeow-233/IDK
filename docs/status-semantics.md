@@ -202,8 +202,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   另一列、經指標到達的 struct 的最後一個陣列的末端、離開不是陣列的成員的存取（`memcpy(&p->count, s, 8)`）也一樣；有界的 `cbmc` 關卡也一樣（`s.a[i]`、`p->a[i]`、`*(p->a + i)`、`q = p->a; q[i]` 與函式庫呼叫以陣列檢查，經由參數或函式傳回值也是）。
 * **第二道檢查的範圍**：關卡即將通過時，CBMC 不帶契約檢查同一個連結後的程式，迴圈在 `verification.unwind` 處截斷，最多約 10 秒。失敗的檢查是真實的執行，
   會取消成功；沒有失敗或沒有答案都不算證據，超過該界限才出現的錯誤它看不到。
-* **已知缺口（D20，fail closed）**：呼叫含迴圈的 CBMC 函式庫模型（`strlen`、`strcpy`、`strncpy`、`strncat`）會使迴圈契約的
-  寫入集檢查失敗，這種程式碼永遠無法通過本關卡（`INCONCLUSIVE`）。
+* **已知缺口（D20，fail closed）**：呼叫含迴圈的函式庫模型（`strlen`、`strcmp`、`strncmp`、`strcasecmp`、`strncasecmp`、`strcpy`、`strncpy`、`strcat`、`strncat`、`strchr`、`strrchr`）會使迴圈契約的
+  寫入集檢查失敗，這種程式碼永遠無法通過本關卡（`INCONCLUSIVE`）；請把該迴圈寫在自己的程式碼中並給它契約。
 * **不是 `PROVED`**：`PROVED` 只來自必要且通過的 `wp` 關卡。
 
 ## 證明修復（V2 與 inductive）

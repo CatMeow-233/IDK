@@ -9,6 +9,7 @@ from leanc.backends.cbmc.findings import WAYS_OUT
 from leanc.backends.counterexample.names import HIDDEN_EXPRESSION
 from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.findings import Finding
+from leanc.backends.inductive.scope import LIBRARY_LOOP_MODELS
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import WAY_OUT, Reason
 from leanc.lang.c_expr import Name
@@ -41,6 +42,10 @@ RUNS_ITSELF = (
     "{function}() may call itself from this loop, and CBMC keeps one value of the decreases clause for all of its calls, so it cannot show the "
     "end of the loop when the depth is a constant; let the harness choose the depth, for example `int depth = nondet_int(); "
     "LEANC_ASSUME(depth >= 0 && depth <= 3);`"
+)
+LOOPS_IN_THE_LIBRARY = (
+    "the loop in {function}() has no contract, so the writes in it always fail this check; write that loop in the project's own code and give "
+    "it a contract"
 )
 ANY_BYTE = (
     "after the loop at {place} CBMC gives the _Bool {variable} any value from 0 to 255; if the claim or an invariant needs a truth value, add "
@@ -91,6 +96,8 @@ class _Remedies:
         if failure.description == WRITTEN_AS_A_WHOLE:
             return NOT_LISTED_AS_A_WHOLE
         assigned = _ASSIGNABLE_RE.fullmatch(failure.description)
+        if assigned is not None and function in LIBRARY_LOOP_MODELS and self._function(function) is None:
+            return LOOPS_IN_THE_LIBRARY.format(function=function)
         if assigned is not None and self._is_declared_in_a_loop(function, assigned["variable"]):
             return CHANGED_ON_THE_WAY_OUT.format(variable=assigned["variable"])
         if _VARIANT_RE.fullmatch(failure.description) and function and self._runs_itself(function):

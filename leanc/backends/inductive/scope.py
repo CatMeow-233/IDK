@@ -22,7 +22,9 @@ from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext
 
 MEMORY_MODELS: tuple[str, ...] = ("memcpy", "memmove", "memset")
-LIBRARY_LOOP_MODELS: tuple[str, ...] = ("strlen", "strcpy", "strncpy", "strncat")
+LIBRARY_LOOP_MODELS: tuple[str, ...] = (
+    "strlen", "strcmp", "strncmp", "strcasecmp", "strncasecmp", "strcpy", "strncpy", "strcat", "strncat", "strchr", "strrchr",
+)
 HARNESS_ASSERTIONS_CLASS = "every assertion of the inductive harness on the paths that reach it"
 LOOP_CONTRACT_CLASSES = "the loop invariant, assigns and decreases clauses of every contracted loop"
 COPY_GAP = f"known gap (not detected): {SUBOBJECT_GAP}"

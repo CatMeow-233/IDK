@@ -319,8 +319,8 @@ CBMC 5.95.1 的模型與 glibc 2.39（x86-64，clang 18）的比較。「較窄�
   回報；經由函式指標呼叫的函式庫函式，以及經由程式當作數字改動（在 union 中）的指標的函式庫呼叫也不會；經由存在記憶體中的指標呼叫 `strcat` 與 `strncat` 以外的函式庫函式時，若程式把它當作 struct 指標讀取，或也存有一個由別的東西
   （整個 struct 的位元組、union 的另一個成員）做出、指向同一陣列的指標，或呼叫由陣列的末端開始而另一個存起來的指標也指向該處，也不會；由表格的一列
   走到另一列、經指標到達的 struct 的最後一個陣列的末端（可能是彈性陣列）、離開不是陣列的成員的存取（`memcpy(&p->count, s, 8)`）也一樣；有界的 `cbmc` 關卡也一樣（`s.a[i]`、`p->a[i]`、`*(p->a + i)`、`q = p->a; q[i]` 與函式庫呼叫以陣列檢查，經由參數或函式傳回值也是）。
-* **函式庫模型中的迴圈（D20，fail closed）**：`goto-instrument --dfcc` 自己連結 CPROVER 函式庫模型；呼叫 `strlen`、`strcpy`、
-  `strncpy`、`strncat` 會產生假的寫入集失敗，這種程式碼永遠無法通過本關卡（不完備，從不是錯誤的通過）。`abs`、`malloc`、`free`
+* **函式庫模型中的迴圈（D20，fail closed）**：`goto-instrument --dfcc` 自己連結 CPROVER 函式庫模型；呼叫 `strlen`、`strcmp`、`strncmp`、`strcasecmp`、`strncasecmp`、`strcpy`、`strncpy`、`strcat`、`strncat`、`strchr`、`strrchr`
+  會產生假的寫入集失敗，這種程式碼永遠無法通過本關卡（不完備，從不是錯誤的通過）。`abs`、`malloc`、`free`
   沒有問題；Lean C 在插裝後的 `main()` 開頭呼叫 `free((void *)0)`，讓 DFCC 一定能連結 `free` 的模型。
 * **仍被拒絕的正確程式（fail closed）**：迴圈中的 `malloc` / `free`；從位元組邊界開始的位元欄位列在 assigns 中（CBMC 在那裡是對的）；寫入可能跨位元組的位元欄位而 assigns 只涵蓋 struct 的一部分（即使涵蓋了該欄位）；會寫入的可變引數函式；
   可編輯程式碼中含 `break` 或 `continue` 的 `do { ... } while (0)`；從迴圈中呼叫自己、而深度是常數的函式；在離開內層迴圈途中改變的區域變數；受保護標頭檔中
