@@ -335,7 +335,7 @@ static struct shape *circle(void) { struct circle *made = malloc(sizeof *made); 
 static struct shape *square(void) { struct square *made = malloc(sizeof *made); if (made) { made->shape.kind = 2; made->side = 1; } return (struct shape *)made; }
 static int size_of(struct cell *cell) { struct frame { struct cell *cell; } frames[2] = {{cell}}, frame = (struct frame){frames[0].cell}; return frame.cell->next != 0; }
 static int depth_of(struct cell *cell) { struct frame { struct cell *cell; int depth; } frames[2] = {{cell, 1}}, frame = (struct frame){frames[0].cell, 2}; return frame.cell->next ? frame.depth : 0; }
-static int empty_of(void) { struct inside { struct cell *cell; }; struct frame { struct inside inside; int depth; }; static struct frame frames[2]; struct cell *cell = frames[1].inside.cell; if (cell) cell->level = 1; return 0; }
+static int empty_of(void) { struct frame { struct cell *cell; size depth; }; struct outer { struct frame frame; }; static struct outer outers[2]; struct cell *cell = outers[1].frame.cell; if (cell) cell->level = 1; return 0; }
 static int first_of(struct cell *cell) { typedef struct { struct cell *cell; } place; place places[2] = {{cell}}, *at = places; at->cell = cell->next; return at->cell != 0; }
 static int last_of(struct cell *cell) { typedef struct { int n; struct cell *cell; } place; place places[2] = {{1, cell}}, *at = places; at->cell = cell->next; return at->n; }
 typedef union { size *at; struct cell *cell; } any_place __attribute__((transparent_union)); static void set_any(any_place to) { *to.at = 1; }
