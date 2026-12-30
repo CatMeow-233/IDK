@@ -147,6 +147,7 @@ def test_the_bounded_gate_does_not_pass_a_return_without_the_value(tmp_path, val
 
 
 @pytest.mark.usefixtures("needs_toolchain")
-def test_a_helper_of_the_harness_that_may_end_without_a_return_is_a_problem_of_the_harness(tmp_path):
+def test_a_helper_of_the_harness_that_may_end_without_a_return_is_no_reason_to_give_up_the_repair(tmp_path):
     result = run_cbmc(replay_project(tmp_path, HARNESS_HELPER.replace("LIMIT", ">")))
-    assert result.outcome is Outcome.INCONCLUSIVE and [text.startswith("harness/h.c:") for text in result.details[APPROVED_FILE_PROBLEMS]] == [True]
+    [found] = [item for item in result.diagnostics if item.rule_id == "missing-return"]
+    assert result.outcome is Outcome.INCONCLUSIVE and found.location.file == "harness/h.c" and result.details[APPROVED_FILE_PROBLEMS] == []

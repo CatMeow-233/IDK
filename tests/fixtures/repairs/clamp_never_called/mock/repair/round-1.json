@@ -1,0 +1,1 @@
+{"root_cause": "cause 1", "rationale": "r1", "files": {"src/m.c": "#include \"m.h\"\n\nint clamp(int n)\n{\n    return n < 0 ? 0 : n > 100 ? 100 : n;\n}\n\nint add_clamped(int a, int b)\n{\n    return clamp(a) + clamp(b);\n}\n"}}

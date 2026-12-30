@@ -148,9 +148,20 @@ def test_a_harness_that_never_enters_the_target_verifies_nothing(tmp_path, needs
     result = run_cbmc(ctx)
     [found] = [item for item in result.diagnostics if item.rule_id == TARGET_NEVER_ENTERED_RULE_ID]
     assert result.outcome is Outcome.INCONCLUSIVE and found.message in result.summary, result.summary
-    assert "enters arr_get()" in found.message and "the harness reaches never_called()" in found.message
-    assert "; no execution enters arr_get(); " in _scope(result) and found.message in result.details[APPROVED_FILE_PROBLEMS]
+    assert "enters arr_get()" in found.message and "the harness reaches never_called()" in found.message and "); correct never_called()" in found.message
+    assert "; no execution enters arr_get(); " in _scope(result) and result.details[APPROVED_FILE_PROBLEMS] == []
     assert ("coverage" in result.details["argv"]) == runs_the_replay
+
+
+@pytest.mark.parametrize("harness", [NEVER_CALLED, CALLED_FOR_NO_INPUT], ids=["not called", "for no input"])
+def test_a_harness_that_enters_no_editable_code_is_a_problem_of_the_harness(tmp_path, needs_cbmc, harness):
+    ctx = _context(tmp_path)
+    (ctx.snapshot_dir / SOURCE).write_text(SOURCE_WITH_DEAD_CODE)
+    rewrite_protected(ctx, HARNESS, harness)
+    result = run_cbmc(ctx)
+    [found] = [item for item in result.diagnostics if item.rule_id == TARGET_NEVER_ENTERED_RULE_ID]
+    assert "the harness reaches none); call arr_get() in the harness" in found.message
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details[APPROVED_FILE_PROBLEMS] == [found.message]
 
 
 def test_a_target_that_another_editable_function_calls_is_entered(tmp_path, needs_cbmc):

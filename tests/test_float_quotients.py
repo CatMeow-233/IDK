@@ -171,11 +171,11 @@ def test_the_bounded_gate_does_not_pass_a_quotient_that_cbmc_rounds_wrongly(tmp_
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
-def test_a_quotient_of_the_harness_is_a_problem_of_an_approved_file(tmp_path):
+def test_a_quotient_of_the_harness_is_refused_and_may_still_be_repaired(tmp_path):
     part = PART.format(part=SUBNORMAL_PART, quotient=QUOTIENT_OF_THE_BUILD)
     harness = HARNESS.replace("int main(void)", f"{part}int main(void)").replace("assert(total", "assert(w_part(0) >= 0 && total")
     result = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=harness))
-    assert result.outcome is Outcome.INCONCLUSIVE and result.details[APPROVED_FILE_PROBLEMS] == result.details["cbmc_limits"], result.summary
+    assert result.outcome is Outcome.INCONCLUSIVE and result.details[APPROVED_FILE_PROBLEMS] == [], result.summary
     assert len(result.details["cbmc_limits"]) == 1 and HARNESS_FILE in result.details["cbmc_limits"][0]
 
 

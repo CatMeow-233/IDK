@@ -88,6 +88,7 @@ WAYS_OUT = {
     MISSING_RETURN: "C gives the call no value there, and the compiled program returns whatever a register holds; return a value on every path, "
     "or let the harness assume that this path is not taken",
 }
+DEPENDS_ON_A_VALUE = frozenset({UNSURE_QUOTIENT, MISSING_RETURN})
 FIX_THE_OPERANDS_FIRST = "fix this first: the compiled program may not have the counterexample"
 COUNTEREXAMPLES_NATIVELY = "counterexamples_natively"
 FAILS_NATIVELY = " The compiled program fails with these inputs too."
@@ -149,7 +150,8 @@ def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
         rule_id = property_class(result.get("property"), result["description"])
         gate.gap_reasons.append(reason)
         gate.details["cbmc_limits"] += [reason] if rule_id == LIMIT_CLASS else []
-        gate.record_unit_problem(location.file if location else None, reason)
+        if result["description"] not in DEPENDS_ON_A_VALUE:
+            gate.record_unit_problem(location.file if location else None, reason)
         gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id=rule_id, severity="warning", message=reason, location=location))
     return real
 

@@ -1,0 +1,1 @@
+{"root_cause": "cause 1", "rationale": "r1", "files": {"src/m.c": "#include \"m.h\"\n\nint grade(int points)\n{\n    if (points < 50)\n        return 0;\n    if (points < 70)\n        return 1;\n    if (points < 90)\n        return 2;\n    return 3;\n}\n"}}
