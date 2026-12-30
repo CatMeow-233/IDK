@@ -5,7 +5,7 @@ from enum_operand_support import SOURCE
 from known_object_support import both_runs, program, read_unit
 
 from leanc.rules.clang_nodes import ADDRESS_OF, nodes
-from leanc.rules.cut_pointers import may_cut_a_pointer
+from leanc.rules.cut_pointers import MOVED_MEMBER, ways_to_cut_a_pointer
 from leanc.rules.still_pointers import addresses_that_stay
 
 pytestmark = pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -116,22 +116,22 @@ OF_ANOTHER_FILE = {
 }
 
 
-def _may_cut(tmp_path, helper: str, code: str, *others: str) -> bool:
+def _ways(tmp_path, helper: str, code: str, *others: str) -> list[str]:
     units = []
     for number, text in enumerate((program(f"{USED} {code}", f"{DECLARATIONS}{helper}\n"), *others)):
         (tmp_path / str(number)).mkdir()
         units.append(read_unit(tmp_path / str(number), text))
-    return may_cut_a_pointer([unit.tree for unit in units], {flow for unit in units for flow in unit.tells.array_flows})
+    return [doubt.why for doubt in ways_to_cut_a_pointer([unit.tree for unit in units], {flow for unit in units for flow in unit.tells.array_flows})]
 
 
 @pytest.mark.parametrize("name", STAYS)
 def test_the_address_of_a_member_that_is_only_used_in_its_place_writes_no_part_of_a_pointer(tmp_path, name):
-    assert not _may_cut(tmp_path, *STAYS[name])
+    assert _ways(tmp_path, *STAYS[name]) == []
 
 
 @pytest.mark.parametrize("name", LEAVES)
 def test_the_address_of_a_member_that_can_leave_its_place_may_write_a_part_of_a_pointer(tmp_path, name):
-    assert _may_cut(tmp_path, *LEAVES[name])
+    assert MOVED_MEMBER in _ways(tmp_path, *LEAVES[name])
 
 
 @pytest.mark.parametrize("code, stays", [("size *at = &first.level; *at = 1;", True), ("long *at = (long *)&first.level; *at = 1;", False), ("void *at = &first.level; (void)at;", False)])
@@ -143,8 +143,9 @@ def test_an_address_is_followed_only_under_its_own_type(tmp_path, code, stays):
 
 @pytest.mark.parametrize("name", OF_ANOTHER_FILE)
 def test_the_functions_of_every_file_that_a_call_can_reach_are_read(tmp_path, name):
-    here, there, may_cut = OF_ANOTHER_FILE[name]
-    assert _may_cut(tmp_path, here, "set(&first.level);", ELSEWHERE + there) == may_cut
+    here, there, may_leave = OF_ANOTHER_FILE[name]
+    ways = _ways(tmp_path, here, "set(&first.level);", ELSEWHERE + there)
+    assert MOVED_MEMBER in ways if may_leave else ways == []
 
 
 @pytest.mark.parametrize("name", WALKS)
