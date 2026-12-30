@@ -112,7 +112,7 @@ def test_inputs_that_are_put_back_read_the_models_of_the_present_blocks(tmp_path
     cleared, plain = (library_models({name}, (), malloc_may_fail=False, objects=lambda: None).text for name in ("calloc", "malloc"))
     earlier = with_library_models(ctx, prepared, cleared)
     for text in (cleared, plain, cleared):
-        assert with_library_models(ctx, earlier, text).zeros_are_known is None
+        assert with_library_models(ctx, replace(earlier, zeros_are_known=True), text).zeros_are_known is None
         for zeros_are_known, expected in ((None, text), (False, text), (True, without_hidden_zeros(text))):
             models = {replace(earlier, zeros_are_known=zeros_are_known).for_mode(mode)[-1] for mode in MODES}
             assert {Path(path).read_text(encoding="utf-8") for path in models} == {expected}
