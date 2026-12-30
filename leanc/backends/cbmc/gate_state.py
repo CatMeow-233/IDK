@@ -71,6 +71,7 @@ from leanc.rules.assigned_conditions import (
     refused_conditions,
 )
 from leanc.rules.harness_assumptions import listed_assumptions
+from leanc.rules.known_forms import Doubt
 from leanc.rules.library_models import OWN_ALLOCATORS, TEXT_WRITERS
 from leanc.rules.unit_view import UnitView
 from leanc.toolchain.context import BackendContext
@@ -441,11 +442,11 @@ class CbmcGate:
         self.assigned_conditions += [condition for found in sites for condition in found]
         self.harness_conditions = sites[-1]
 
-    def refuse_pointers(self, found: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False, cut_by: Sequence[str] = ()) -> None:
+    def refuse_pointers(self, found: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False, cut_by: Sequence[Doubt] = ()) -> None:
         self.details[UNKNOWN_POINTERS_DETAIL] += found
         if found:
             if cut_by:
-                self.details[CUT_LINKS_DETAIL] = list(cut_by)
+                self.details[CUT_LINKS_DETAIL] = [doubt.shown() for doubt in cut_by]
             diagnostic = unknown_pointer_diagnostic(found, places, are_copied=are_copied, may_be_cleared=self.clears_blocks_of_any_size, cut_by=cut_by)
             self.diagnostics.append(diagnostic)
             self.gap_reasons.append(diagnostic.message)

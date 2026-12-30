@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Iterator, Sequence
-from itertools import chain, combinations, permutations, product
+from itertools import chain, combinations, islice, permutations, product
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import RECORD_DECL
@@ -161,51 +161,55 @@ class _Program:
         )
         return any(map(self._names_its_own_type, self.nodes)) or any(map(self._lays_data_over_other_data, chain(self.changes, through_void)))
 
-    def moves_a_single_member(self) -> bool:
+    def moved_members(self) -> Iterator[dict]:
         addresses = list(filter(_names_a_single_member, self.nodes))
         still = addresses_that_stay(self.units, self.layouts.typedefs, addresses) if addresses else ()
-        members = {self.layouts.of(pointee(node)) for node in addresses if id(node) not in still}
+        loose = [node for node in addresses if id(node) not in still]
         given = (start_of(argument) for call in self.library_calls for argument in inner(call)[1:] if points_to_data(argument))
-        moved = chain(given, chain.from_iterable(map(_moved, self.nodes))) if members else ()
+        moved = chain(given, chain.from_iterable(map(_moved, self.nodes))) if loose else ()
         used = {pointee(pointer) for pointer in moved if not _is_of_an_array(pointer)}
-        return not members.isdisjoint(map(self.layouts.of, used.union(change.first for change in self.changes if not change.is_of_an_array)))
+        types = set(map(self.layouts.of, used.union(change.first for change in self.changes if not change.is_of_an_array)))
+        return (node for node in loose if self.layouts.of(pointee(node)) in types)
 
-    def stores_a_result_unchecked(self) -> bool:
+    def results_stored_unchecked(self) -> Iterator[dict]:
         checked = (call for call in self.library_calls if _OVERFLOW_CHECK_RE.fullmatch(called_function(call)))
-        return any(not _names_a_variable(start_of(inner(call)[-1])) for call in checked)
+        return (call for call in checked if not _names_a_variable(start_of(inner(call)[-1])))
 
-    def writes_in_an_assumption(self) -> bool:
+    def writes_in_an_assumption(self) -> Iterator[dict]:
         unchecked = set().union(*(code_of_assumptions({"kind": TRANSLATION_UNIT, "inner": unit.declarations}) for unit in self.units))
-        return any(id(node) in unchecked and _writes_through_a_pointer(node) for node in code_run_by_assumptions(self.units))
+        return (node for node in code_run_by_assumptions(self.units) if id(node) in unchecked and _writes_through_a_pointer(node))
 
-    def packs_a_pointer(self) -> bool:
+    def packed_pointers(self) -> Iterator[dict]:
         records = [node for node in self.nodes if node["kind"] == RECORD_DECL]
         packed = [field for record in records for field in fields_of(record) if _has_an_attribute(record, PACKED) or _has_an_attribute(field, PACKED)]
         packed += (node for node in self.nodes if node["kind"] == TYPEDEF_DECL and _has_an_attribute(node, ALIGNED))
-        return any(self._holds_a_pointer(spelled_type(declared["type"])) for declared in packed)
+        return (declared for declared in packed if self._holds_a_pointer(spelled_type(declared["type"])))
 
 
-def _found_without_a_place(units: Sequence[Unit], array_flows: Collection[str]) -> Iterator[Doubt]:
+def _older_questions(units: Sequence[Unit], array_flows: Collection[str]) -> Iterator[Doubt]:
     program = _Program(units)
-    asked = {
+    at_a_place = {
+        MOVED_MEMBER: program.moved_members(),
+        UNCHECKED_RESULT: program.results_stored_unchecked(),
+        WRITTEN_IN_AN_ASSUMPTION: program.writes_in_an_assumption(),
+        PACKED_POINTER: program.packed_pointers(),
+    }
+    of_the_program = {
         NOT_READ: not units,
         UNCHECKED_ELEMENT: uses_an_element_unseen(array_flows),
         OPEN_ARRAY: has_an_open_array_in_front_of_more(array_flows),
-        MOVED_MEMBER: program.moves_a_single_member(),
         ONE_PLACE_AS_TWO_TYPES: program.lays_data_over_other_data(),
-        UNCHECKED_RESULT: program.stores_a_result_unchecked(),
-        WRITTEN_IN_AN_ASSUMPTION: program.writes_in_an_assumption(),
-        PACKED_POINTER: program.packs_a_pointer(),
         HIDDEN_TYPE: has_a_hidden_type(array_flows),
     }
-    return (Doubt(why) for why, is_found in asked.items() if is_found)
+    yield from (Doubt.about(why, node) for why, found in at_a_place.items() for node in islice(found, 1))
+    yield from (Doubt(why) for why, is_found in of_the_program.items() if is_found)
 
 
 def ways_to_cut_a_pointer(units: Iterable[Unit], array_flows: Collection[str]) -> Iterator[Doubt]:
     units = list(units)
     yield from unknown_forms(units)
     yield from loose_pointers(units)
-    yield from _found_without_a_place(units, array_flows)
+    yield from _older_questions(units, array_flows)
 
 
 def may_cut_a_pointer(units: Iterable[Unit], array_flows: Collection[str]) -> bool:

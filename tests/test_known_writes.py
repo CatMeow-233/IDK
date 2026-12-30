@@ -18,11 +18,12 @@ from leanc.backends.cbmc.library_models import known_object_model
 from leanc.backends.cbmc.operand_conversions import ReadUnit, with_arrays_handed_over
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.unknown_pointers import Proof, unknown_pointer_diagnostic
+from leanc.foundation.models import Location
 from leanc.lang.clang_ast import VAR_DECL
 from leanc.rules.clang_nodes import CALL, Unit, called_function, nodes
 from leanc.rules.clang_tree import KEPT_CHILDREN, children
 from leanc.rules.cut_pointers import may_cut_a_pointer
-from leanc.rules.known_forms import ATOMIC_ACCESS, ATOMIC_ACCESSES, ATTRIBUTES, CONVERSIONS, LIBRARY, NODES, OPERATORS, unknown_forms
+from leanc.rules.known_forms import ATOMIC_ACCESS, ATOMIC_ACCESSES, ATTRIBUTES, CONVERSIONS, LIBRARY, NODES, OPERATORS, Doubt, unknown_forms
 from leanc.rules.loose_pointers import Loose, loose_pointers
 from leanc.rules.place_types import PlaceTypes, Shapes
 from leanc.rules.pointer_bytes import CopiedPointers
@@ -180,8 +181,10 @@ def test_the_refusal_names_the_line_that_may_cut_a_link(moved):
     line = next(at for at, code in enumerate(functions(CUT).split("\n")) if code.startswith("static struct cell *cleared("))
     second = second_run(CopiedPointers(), (), [unit], ())
     why, *_ = second.cut_by
-    assert second.proof is Proof.OF_WHOLE_NUMBERS and why == f"src/impl.c:{line}: one block of the heap is used as `struct cell` and as `struct part`"
-    assert why in unknown_pointer_diagnostic(["cell in cells()"], cut_by=second.cut_by).message
+    assert second.proof is Proof.OF_WHOLE_NUMBERS and why.shown() == f"src/impl.c:{line}: one block of the heap is used as `struct cell` and as `struct part`"
+    refusal = unknown_pointer_diagnostic(["cell in cells()"], cut_by=second.cut_by)
+    assert why.shown() in refusal.message and refusal.location == Location(file="src/impl.c", line=line)
+    assert unknown_pointer_diagnostic(["cell in cells()"], cut_by=[Doubt("no line")]).location is None
     assert second_run(CopiedPointers(in_bytes=True), (), [unit], ()).cut_by == second.cut_by
 
 

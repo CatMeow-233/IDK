@@ -23,6 +23,7 @@ from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.cut_pointers import may_cut_a_pointer, ways_to_cut_a_pointer
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
+from leanc.rules.known_forms import Doubt
 from leanc.rules.pointer_bytes import CopiedPointers, copied_pointers
 
 __all__ = ["SecondRun", "run_with_known_objects", "second_run"]
@@ -51,7 +52,7 @@ class SecondRun:
     ways: tuple[PointerChecks, ...]
     proof: Proof
     ways_to_a_violation: tuple[PointerChecks, ...] = ()
-    cut_by: tuple[str, ...] = ()
+    cut_by: tuple[Doubt, ...] = ()
 
     @classmethod
     def of(cls, copied: CopiedPointers, *, is_refused: bool, may_be_cut: bool) -> SecondRun:
@@ -72,7 +73,7 @@ def second_run(
     copied: CopiedPointers, messages: Iterable[dict], units: Sequence[Unit] | None, array_flows: Collection[str], *, is_refused: bool = False,
 ) -> SecondRun:
     is_refused = is_refused or bool(unknown_pointers(messages, units, branches_choose=False))
-    cut_by = tuple(doubt.shown() for doubt in islice(ways_to_cut_a_pointer(units or (), array_flows), MAX_LISTED_ITEMS))
+    cut_by = tuple(islice(ways_to_cut_a_pointer(units or (), array_flows), MAX_LISTED_ITEMS))
     return replace(SecondRun.of(copied, is_refused=is_refused, may_be_cut=bool(cut_by)), cut_by=cut_by)
 
 

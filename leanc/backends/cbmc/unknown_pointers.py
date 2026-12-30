@@ -13,6 +13,7 @@ from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.address_values import POINTER_TO_INTEGER
 from leanc.rules.clang_nodes import CALL, Unit, called_function, inner, nodes, type_text
 from leanc.rules.clang_tree import POINTER_CAST, TRANSLATION_UNIT, typedefs_of
+from leanc.rules.known_forms import Doubt
 from leanc.rules.library_models import (
     FORMAT_ARGUMENT, MEMORY_READERS, MEMORY_WRITERS, READERS_OF_PRINTED_TEXTS, READERS_OF_THEIR_ARGUMENTS, TEXT_READERS,
 )
@@ -68,7 +69,7 @@ FROM_A_CLEARED_BLOCK = (
 )
 CUT_LINKS = (
     "behind the last record of a list there is no object, and Lean C accepts that only in a program that never writes a part of a link. It cannot "
-    "show that here because of {place}. Write that line in another way, or give every pointer a known object; records are linked best by pointers to "
+    "show that here because of {place}. Write that in another way, or give every pointer a known object; records are linked best by pointers to "
     "the record itself (`struct job *next;`), without a step from a member to the struct around it. "
 )
 COPIED_POINTER = (
@@ -246,12 +247,13 @@ def listed(items: Sequence[str]) -> str:
 
 
 def unknown_pointer_diagnostic(
-    pointers: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False, may_be_cleared: bool = False, cut_by: Sequence[str] = ()
+    pointers: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False, may_be_cleared: bool = False, cut_by: Sequence[Doubt] = ()
 ) -> Diagnostic:
     lines = list(dict.fromkeys(place.short() for place in places))
     used = f", used at {listed(lines)}" if lines else ""
-    cut = "".join(CUT_LINKS.format(place=place) for place in cut_by[:1])
+    cut = "".join(CUT_LINKS.format(place=doubt.shown()) for doubt in cut_by[:1])
+    cut_at = [Location(file=file, line=line) for file, line in (doubt.place for doubt in cut_by[:1] if doubt.place is not None)]
     message = f"no known object behind {listed(pointers)}{used}: {cut}{COPIED_POINTER if are_copied else UNKNOWN_OBJECT}{FROM_A_CLEARED_BLOCK * may_be_cleared}"
     return Diagnostic(
-        tool=TOOL, rule_id=UNKNOWN_POINTER_RULE_ID, severity="warning", message=message, location=places[0] if places else None
+        tool=TOOL, rule_id=UNKNOWN_POINTER_RULE_ID, severity="warning", message=message, location=next(iter([*places, *cut_at]), None)
     )

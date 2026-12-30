@@ -6,6 +6,7 @@ from known_object_support import both_runs, program, read_unit
 
 from leanc.rules.clang_nodes import ADDRESS_OF, nodes
 from leanc.rules.cut_pointers import HIDDEN_TYPE, MOVED_MEMBER, ways_to_cut_a_pointer
+from leanc.rules.known_forms import Doubt
 from leanc.rules.still_pointers import addresses_that_stay
 
 pytestmark = pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -143,6 +144,13 @@ def test_the_address_of_a_member_that_is_only_used_in_its_place_writes_no_part_o
 @pytest.mark.parametrize("name", LEAVES)
 def test_the_address_of_a_member_that_can_leave_its_place_may_write_a_part_of_a_pointer(tmp_path, name):
     assert MOVED_MEMBER in _ways(tmp_path, *LEAVES[name])
+
+
+def test_the_line_of_the_address_is_named(tmp_path):
+    text = program(f"{USED}\n(&first.level)[1] = 1;", DECLARATIONS)
+    line = next(at for at, code in enumerate(text.split("\n")) if code.startswith("(&first.level)"))
+    unit = read_unit(tmp_path, text)
+    assert Doubt(MOVED_MEMBER, (SOURCE, line)) in ways_to_cut_a_pointer([unit.tree], unit.tells.array_flows)
 
 
 def test_a_struct_that_only_a_size_declares_leaves_no_name_to_go_by(tmp_path):

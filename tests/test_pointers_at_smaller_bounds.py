@@ -6,7 +6,8 @@ from record_layout_support import layout_project
 
 from leanc.backends.cbmc import known_objects, run_cbmc
 from leanc.backends.cbmc.known_objects import NOT_LISTED, ONLY_SYMEX
-from leanc.foundation.models import StageResult
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID
+from leanc.foundation.models import Location, StageResult
 from leanc.foundation.status import Outcome
 
 SIGNATURE = "int w_find(struct cell *first, int level, unsigned key)"
@@ -60,6 +61,8 @@ def test_the_verdict_does_not_depend_on_when_smaller_bounds_are_found(tmp_path, 
     assert result.outcome is outcome and has_smaller_bounds == (search == "found at once"), result.summary
     assert bool(_lists_of_pointers(result)) == (has_smaller_bounds and name != "right")
     assert all("--unwindset" not in argv for argv in _lists_of_pointers(result))
+    places = [item.location for item in result.diagnostics if item.rule_id == UNKNOWN_POINTER_RULE_ID]
+    assert places == ([] if name == "right" else [Location(file="include/w.h", line=1)])
 
 
 @pytest.mark.parametrize("behind_the_sets", ["a heading that CBMC never prints", '"PointsToSet"'])
