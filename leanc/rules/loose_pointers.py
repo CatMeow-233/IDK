@@ -347,8 +347,6 @@ class _Code:
     def _clear(self, carrier: str, place: str) -> None:
         if self.shapes.carries(place):
             self.graph.add(carrier, (NOTHING,))
-        elif place in BYTES:
-            self.graph.has_cleared_blocks = True
         elif element(place) not in self.cleared:
             self.cleared.add(element(place))
             for member, inside in self.origins.types.members_inside(element(place)):
@@ -401,6 +399,7 @@ class _Code:
             self._write(call, arguments[at], writes, length)
             if writes is Writes.BYTES:
                 self._clear(self._object_of(arguments[at]), self._pointee(arguments[at]))
+                self.graph.has_cleared_blocks |= self._pointee(arguments[at]) in BYTES
             if self.shapes.carries(self._handed_over(arguments[at])) and writes not in WRITTEN_BY_LENGTH:
                 held = library.keeps_a_place_of
                 self.graph.add(self._object_of(arguments[at]), (UNKNOWN,) if held is None else self.origins.moved(arguments[held]))
