@@ -38,6 +38,7 @@ STAYS = {
     "a clear of its own size": (CLEAR, "clear(&first.level); memset(&last.level, 0, (sizeof last.level)); bzero(&last.level, sizeof(unsigned)); memset((char *)&last.level, 0, sizeof(size));"),
     "a clear of a length in numbers": ("", "memset(&first.level, 0, 4); memcpy(&first.level, \"ab\", 2); memset(&first.level, 0, sizeof(int)); memset(&first.mark, 0, (1)); memset(&first.level, 0, sizeof(_Bool));"),
     "a copy of its own size": ("", "size v; memcpy(&v, &first.level, sizeof v); memcpy(&first.level, &v, sizeof first.level); memcmp(&v, &last.level, sizeof v);"),
+    "a comparison with the size of its type": ("", "struct pair key = {1, 2}; memcmp(&first.pair, &key, sizeof key); memcmp(&first.pair, &last.pair, sizeof(struct pair)); memcmp(&first.spot, &last.spot, sizeof(spot));"),
     "a clear of a struct": ("", "memset(&first.pair, 0, sizeof first.pair); struct pair *at = &last.pair; memset(at, 0, sizeof *(at)); memcpy(&first.pair, &last.pair, sizeof(first.pair));"),
     "a clear of a struct with a typedef": ("", "memset(&first.spot, 0, sizeof(first.spot));"),
     "a statement expression around a store": ("", "({ size *at; at = &first.level; *at = 1; });"),
@@ -91,6 +92,8 @@ LEAVES = {
     "a clear with the size of another number of its name": ("", "{ typedef unsigned long size; memset(&first.level, 0, sizeof(size)); }"),
     "a clear that the program defines": ("void bzero(void *at, unsigned long n) { ((char *)at)[n] = 0; }", "bzero(&first.level, sizeof first.level);"),
     "a comparison of another size": ("", "memcmp(&first.level, &last.level, 8);"),
+    "a comparison with the size of another type": ("", "memcmp(&first.pair, &last.pair, sizeof(spot));"),
+    "a copy with the size of its type": ("", "struct pair key = {1, 2}; memcpy(&first.pair, &key, sizeof key);"),
 }
 USED = "size all[2] = {1, 2}; struct pair two[2] = {{1, 2}}; spot more[2] = {{1, 2}}; sum(all, 2); pairs(two, 2); spots(more, 2); letters(\"ab\", 2);"
 ANY_NAME = "unsigned long n = nondet_ulong(); __CPROVER_assume(n <= 3); struct node one = {\"a\", 1, &last, {0}, {0}, 0}; memcpy(one.name, \"xyz\", n);"

@@ -126,14 +126,15 @@ class _Pointers:
                 yield _named(argument), {(unit, part["id"]) for unit, part in given}
         if not definitions and library_name(call) in WORKS_ON_A_LENGTH:
             for place in (_named(argument, of_any_type=True) for argument in arguments[:2]):
-                if is_a_pointer(place) and self._stays_within(place, arguments[-1]):
+                if is_a_pointer(place) and self._stays_within(place, arguments[-1], only_reads=library_name(call) == COMPARISON):
                     yield place, set()
 
-    def _stays_within(self, pointer: dict, length: dict) -> bool:
+    def _stays_within(self, pointer: dict, length: dict, *, only_reads: bool) -> bool:
         size, measured = as_written(length), {}
         if size["kind"] == UNEVALUATED and size[NAME_KEY] == SIZE:
             [measured] = children(size) or [{"kind": "", "type": size.get("argType")}]
-            if _is_the_place_behind(without_parentheses(measured), pointer):
+            is_named_alike = spelled_type(measured["type"]) == pointee(pointer)
+            if _is_the_place_behind(without_parentheses(measured), pointer) or (only_reads and is_named_alike):
                 return True
         written = int(size["value"]) if size["kind"] == NUMBER else self._bytes_of(spelled_type(measured.get("type")))
         return 0 < written <= self._bytes_of(pointee(pointer))
