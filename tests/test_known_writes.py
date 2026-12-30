@@ -13,15 +13,18 @@ from known_writes_support import (
 )
 
 from leanc.backends.cbmc.insertions import PointerChecks
+from leanc.backends.cbmc.known_objects import second_run
 from leanc.backends.cbmc.library_models import known_object_model
 from leanc.backends.cbmc.operand_conversions import ReadUnit, with_arrays_handed_over
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
+from leanc.backends.cbmc.unknown_pointers import Proof, unknown_pointer_diagnostic
 from leanc.lang.clang_ast import VAR_DECL
 from leanc.rules.clang_nodes import CALL, Unit, called_function, nodes
 from leanc.rules.clang_tree import KEPT_CHILDREN, children
 from leanc.rules.cut_pointers import may_cut_a_pointer
 from leanc.rules.known_forms import ATOMIC_ACCESS, ATOMIC_ACCESSES, ATTRIBUTES, CONVERSIONS, LIBRARY, NODES, OPERATORS, unknown_forms
 from leanc.rules.loose_pointers import Loose, loose_pointers
+from leanc.rules.pointer_bytes import CopiedPointers
 from leanc.rules.pointer_sources import CONDITIONAL_WITHOUT_A_MIDDLE
 
 pytestmark = pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -153,6 +156,16 @@ def test_a_call_without_its_last_argument_is_no_known_call(tmp_path):
     [call] = [node for node in unit.nodes() if node["kind"] == CALL and called_function(node) == "memset"]
     children(call).pop()
     assert any(unknown_forms([unit]))
+
+
+def test_the_refusal_names_the_line_that_may_cut_a_link(moved):
+    unit = moved["a part of a block that another function made"]
+    line = next(at for at, code in enumerate(functions(CUT).split("\n")) if code.startswith("static struct cell *cleared("))
+    second = second_run(CopiedPointers(), (), [unit], ())
+    why, *_ = second.cut_by
+    assert second.proof is Proof.OF_WHOLE_NUMBERS and why == f"src/impl.c:{line}: one block of the heap is used as `struct cell` and as `struct part`"
+    assert why in unknown_pointer_diagnostic(["cell in cells()"], cut_by=second.cut_by).message
+    assert second_run(CopiedPointers(in_bytes=True), (), [unit], ()).cut_by == ()
 
 
 def test_a_program_that_cannot_be_read_may_cut_a_pointer(tmp_path):

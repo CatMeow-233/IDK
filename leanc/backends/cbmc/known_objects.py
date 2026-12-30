@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
+from itertools import islice
 
 from leanc.backends.cbmc.exact_stores import hold_lost_stores
-from leanc.backends.cbmc.execution import MEMORY_REMEDY, CbmcRun, ToolProblem, ran_out_of_memory
+from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS, MEMORY_REMEDY, CbmcRun, ToolProblem, ran_out_of_memory
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
@@ -17,7 +18,7 @@ from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Location
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.cut_pointers import may_cut_a_pointer
+from leanc.rules.cut_pointers import ways_to_cut_a_pointer
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
 from leanc.rules.pointer_bytes import CopiedPointers, copied_pointers
 
@@ -40,6 +41,7 @@ class SecondRun:
     ways: tuple[PointerChecks, ...]
     proof: Proof
     ways_to_a_violation: tuple[PointerChecks, ...] = ()
+    cut_by: tuple[str, ...] = ()
 
     @classmethod
     def of(cls, copied: CopiedPointers, *, is_refused: bool, may_be_cut: bool) -> SecondRun:
@@ -58,7 +60,8 @@ class SecondRun:
 
 def second_run(copied: CopiedPointers, messages: Iterable[dict], units: Sequence[Unit] | None, array_flows: Collection[str]) -> SecondRun:
     is_refused = bool(unknown_pointers(messages, units, branches_choose=False))
-    return SecondRun.of(copied, is_refused=is_refused, may_be_cut=may_cut_a_pointer(units or (), array_flows))
+    cut_by = tuple(doubt.shown() for doubt in islice(ways_to_cut_a_pointer(units or (), array_flows), MAX_LISTED_ITEMS))
+    return replace(SecondRun.of(copied, is_refused=is_refused, may_be_cut=bool(cut_by)), cut_by=() if copied.in_bytes or copied.in_parts else cut_by)
 
 
 def _holds(run: CbmcRun) -> bool:
@@ -110,5 +113,5 @@ def run_with_known_objects(gate: CbmcGate, run: CbmcRun) -> CbmcRun:
         why = WHY_A_SECOND_RUN.format(problem=checked.summary, pointers=listed(found), first=first) + FROM_A_CLEARED_BLOCK * gate.clears_blocks_of_any_size
         gate.hold_problem(POINTER_RUN, replace(checked, summary=why))
     else:
-        gate.refuse_pointers(found, checked, are_copied=bool(copied.names))
+        gate.refuse_pointers(found, checked, are_copied=bool(copied.names), cut_by=second.cut_by if second and not checked else ())
     return run

@@ -53,6 +53,7 @@ from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.cbmc.text_agreement import TextProblem
 from leanc.backends.cbmc.unknown_pointers import (
+    CUT_LINKS_DETAIL,
     UNKNOWN_POINTERS_DETAIL,
     pointers_the_harness_leaves_open,
     unknown_pointer_diagnostic,
@@ -435,10 +436,12 @@ class CbmcGate:
         self.assigned_conditions += [condition for found in sites for condition in found]
         self.harness_conditions = sites[-1]
 
-    def refuse_pointers(self, found: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False) -> None:
+    def refuse_pointers(self, found: Sequence[str], places: Sequence[Location] = (), *, are_copied: bool = False, cut_by: Sequence[str] = ()) -> None:
         self.details[UNKNOWN_POINTERS_DETAIL] += found
         if found:
-            diagnostic = unknown_pointer_diagnostic(found, places, are_copied=are_copied, may_be_cleared=self.clears_blocks_of_any_size)
+            if cut_by:
+                self.details[CUT_LINKS_DETAIL] = list(cut_by)
+            diagnostic = unknown_pointer_diagnostic(found, places, are_copied=are_copied, may_be_cleared=self.clears_blocks_of_any_size, cut_by=cut_by)
             self.diagnostics.append(diagnostic)
             self.gap_reasons.append(diagnostic.message)
             in_the_harness = pointers_the_harness_leaves_open(self.inputs.trees[-1]) if self.inputs.trees else []
