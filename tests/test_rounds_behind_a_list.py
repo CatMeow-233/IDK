@@ -145,6 +145,8 @@ LEAVES_ITS_PLACE = {
     "a packed member": "",
     "a pointer type of four bytes": "",
     "a record under a pragma": "",
+    "a table of structs as bytes": "struct group group = {0}; char *at = (char *)group.pairs; at[8] = 0;",
+    "a row of a table as bytes": "struct group group = {0}; char *at = (char *)&group.pairs[1]; at[4] = 0;",
     "a string function": "struct flag flag = {0}; strcpy(&flag.flag, one.name);",
     "a memset in an assumption": "__CPROVER_assume(memset(one.name, 0, 8) != 0);",
 }

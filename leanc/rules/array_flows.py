@@ -25,12 +25,13 @@ __all__ = [
 
 ARRAY, CHECKED_PLACE, CHECKED_CALL, RESULT = "an array", "a checked place", "a checked call", "result"
 BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS = "a struct or a row as bytes", "a text that strcat() or strncat() reads", "the lengths of the arrays"
+SEEN_AS_BYTES = "a longer place as bytes"
 FROM_ELSEWHERE, LAID_OVER = "a pointer from elsewhere", "an array of a struct laid over another array"
 COPIED, WITHOUT_A_CHECK = "a text that strcpy(), strncpy(), strcat() or strncat() copies", "a text of an assumption"
 OPEN_ARRAY, IN_FRONT_OF_MORE, BESIDE_A_LITERAL = "the open array of ", "a struct in front of other data", "a place beside a compound literal"
 NO_SLOTS = {
     ARRAY, CHECKED_PLACE, CHECKED_CALL, BYTES_OF_A_STRUCT, ADDED_TO, LENGTHS, FROM_ELSEWHERE, LAID_OVER, IN_FRONT_OF_MORE, COPIED, WITHOUT_A_CHECK,
-    BESIDE_A_LITERAL,
+    BESIDE_A_LITERAL, SEEN_AS_BYTES,
 }
 TO, AS_A_HOLDER, DIGITS_OF_A_NUMBER, BEGIN_OF_THE_LENGTHS = " -> ", " as a holder", 16, "["
 ANYTHING, OF_ANY_KIND, NOT_A_STRUCT, IN_FRONT_OF_IT = "void", "0", "1", " + 1"
@@ -124,17 +125,17 @@ def followed_slots(flows: Collection[str]) -> frozenset[str]:
 def _reaches_an_array_unseen(flows: Collection[str], user: str, *more: str) -> bool:
     steps = _steps(flows)
     steps += _within_memory(steps, user)
-    unseen = {*more, BYTES_OF_A_STRUCT, LAID_OVER, WITHOUT_A_CHECK, *(place for origin, place in steps if origin == IN_FRONT_OF_MORE)}
+    unseen = {*more, LAID_OVER, WITHOUT_A_CHECK, *(place for origin, place in steps if origin == IN_FRONT_OF_MORE)}
     unseen.update(filter(is_a_place_in_memory, _reached(steps, ARRAY)))
     return not unseen.isdisjoint(_reached(_backwards(steps), user))
 
 
 def copies_a_text_unseen(flows: Collection[str]) -> bool:
-    return _reaches_an_array_unseen(flows, COPIED)
+    return _reaches_an_array_unseen(flows, COPIED, BYTES_OF_A_STRUCT)
 
 
 def uses_an_element_unseen(flows: Collection[str]) -> bool:
-    return _reaches_an_array_unseen(flows, CHECKED_PLACE) or _reaches_an_array_unseen(flows, BESIDE_A_LITERAL, ARRAY)
+    return _reaches_an_array_unseen(flows, CHECKED_PLACE, SEEN_AS_BYTES) or _reaches_an_array_unseen(flows, BESIDE_A_LITERAL, SEEN_AS_BYTES, ARRAY)
 
 
 def has_an_open_array_in_front_of_more(flows: Collection[str]) -> bool:
@@ -289,14 +290,14 @@ class Origins:
         if self.names_an_array(source) and any(holder.passes_a_struct for holder in holders):
             named |= {LAID_OVER}
         if self.is_a_struct_as_bytes(source):
-            named |= {BYTES_OF_A_STRUCT}
+            named |= {BYTES_OF_A_STRUCT} if self.points_to_bytes(source.node) else {BYTES_OF_A_STRUCT, SEEN_AS_BYTES}
         if (struct := self.struct_of_an_open_array(source)) is not None:
             named |= {open_array_of(struct)}
         tables = [self.behind(table, variables).with_tables for table in (table_of(source.array) if source.is_a_row else ())]
-        held_by = frozenset().union(*(reached.with_tables | reached.holders for reached in holders)) - {ARRAY, BYTES_OF_A_STRUCT, LAID_OVER}
+        held_by = frozenset().union(*(reached.with_tables | reached.holders for reached in holders)) - {ARRAY, BYTES_OF_A_STRUCT, SEEN_AS_BYTES, LAID_OVER}
         reached = _Reached(named, named.union(*tables), held_by, may_be_a_row=source.is_a_row or result is not None)
         reached = _joined([reached, variables.get(source.variable, _Reached())])
-        is_known = any(not (is_a_place_in_memory(place) or is_an_open_array(place)) for place in reached.with_tables - {BYTES_OF_A_STRUCT})
+        is_known = any(not (is_a_place_in_memory(place) or is_an_open_array(place)) for place in reached.with_tables - {BYTES_OF_A_STRUCT, SEEN_AS_BYTES})
         casts = [cast for cast in source.casts if is_known and self.gives_a_struct(cast)]
         is_foreign = not all(self.gives_its_own_struct(source, cast) for cast in casts)
         return reached._replace(passes_a_struct=reached.passes_a_struct or bool(casts), is_foreign=reached.is_foreign or is_foreign)

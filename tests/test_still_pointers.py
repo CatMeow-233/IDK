@@ -14,11 +14,12 @@ DECLARATIONS = f"""# 1 "{SOURCE}"
 typedef unsigned size; unsigned long nondet_ulong(void); _Bool nondet_bool(void); void __CPROVER_assume(_Bool);
 void *memcpy(void *, const void *, unsigned long); void *memset(void *, int, unsigned long); int memcmp(const void *, const void *, unsigned long); void bzero(void *, unsigned long);
 struct pair; struct pair {{ short a, b; }}; typedef struct {{ int x, y; }} spot;
-struct node {{ char name[4]; size level; struct node *next; struct pair pair; spot spot; }};
-static struct node last = {{"b", 2, 0, {{0}}, {{0}}}}, first = {{"a", 1, &last, {{0}}, {{0}}}};
+struct node {{ char name[4]; size level; struct node *next; struct pair pair; spot spot; char mark; }};
+static struct node last = {{"b", 2, 0, {{0}}, {{0}}, 0}}, first = {{"a", 1, &last, {{0}}, {{0}}, 0}};
 static size sum(const size *all, int n) {{ size s = 0; while (n-- > 0) s += all[n]; return s; }}
 static int pairs(const struct pair *all, int n) {{ int s = 0; while (n-- > 0) s += all[n].a; return s; }}
 static int spots(const spot *all, int n) {{ int s = 0; while (n-- > 0) s += all[n].x; return s; }}
+static int letters(const char *all, int n) {{ int s = 0; while (n-- > 0) s += all[n]; return s; }}
 static size *shared; static size *level_of(struct node *n) {{ return &n->level; }}
 static int count(const struct node *n) {{ int c = 0; for (; n; n = n->next) c += n->name[0] == 'b'; return c; }}
 """
@@ -29,6 +30,7 @@ STAYS = {
     "a parameter that is handed on": (f"{SET} static void both(size *at, size v) {{ while (at && *at < v) {{ set(at, v); both(at, v - 1); }} }}", "both(&first.level, 3);"),
     "a parameter without a prototype": ("static void old(at) size *at; { *at = 1; }", "old(&first.level);"),
     "a struct behind a parameter": ("static void both(struct pair *at) { at->a = 1; (*at).b = 2; *at = (struct pair){3, 4}; }", "both(&first.pair);"),
+    "a single byte": ("static void mark(char *at) { *at = 'x'; }", "mark(&first.mark); char *at = &last.mark; *at = 'y';"),
     "a local variable": ("", "size *at = &first.level, *const other = at; ++*at; *other += 2;"),
     "a variable that is set later": ("", "size *at; at = &first.level; if (at) *at = 1; while (at) at = 0; for (at = &last.level; at; at = 0) *at = 1;"),
     "one of two members": ("", "size *at = nondet_bool() ? &first.level : &last.level; *at = 1; *(nondet_bool() ? at : &first.level) = 2;"),
@@ -42,6 +44,8 @@ STAYS = {
 }
 LEAVES = {
     "a parameter that steps": ("static void set(size *at) { at++; *at = 1; }", "set(&first.level);"),
+    "a single byte and a step": ("static void mark(char *at, int i) { at[i] = 0; }", "mark(&first.mark, 1);"),
+    "a number as bytes": ("static void mark(char *at) { *at = 'x'; }", "mark((char *)&first.level);"),
     "a parameter with an index": ("static void set(size *at, int i) { at[i] = 1; }", "set(&first.level, 1);"),
     "a parameter that is changed through its address": ("static void set(size *at) { size **kept = &at; ++*kept; *at = 1; }", "set(&first.level);"),
     "a parameter whose place is taken again": ("static void set(size *at) { (&*at)[1] = 1; (&__extension__ *at)[1] = 1; }", "set(&first.level);"),
@@ -79,8 +83,8 @@ LEAVES = {
     "a clear that the program defines": ("void bzero(void *at, unsigned long n) { ((char *)at)[n] = 0; }", "bzero(&first.level, sizeof first.level);"),
     "a comparison of another size": ("", "memcmp(&first.level, &last.level, 8);"),
 }
-USED = "size all[2] = {1, 2}; struct pair two[2] = {{1, 2}}; spot more[2] = {{1, 2}}; sum(all, 2); pairs(two, 2); spots(more, 2);"
-ANY_NAME = "unsigned long n = nondet_ulong(); __CPROVER_assume(n <= 3); struct node one = {\"a\", 1, &last, {0}, {0}}; memcpy(one.name, \"xyz\", n);"
+USED = "size all[2] = {1, 2}; struct pair two[2] = {{1, 2}}; spot more[2] = {{1, 2}}; sum(all, 2); pairs(two, 2); spots(more, 2); letters(\"ab\", 2);"
+ANY_NAME = "unsigned long n = nondet_ulong(); __CPROVER_assume(n <= 3); struct node one = {\"a\", 1, &last, {0}, {0}, 0}; memcpy(one.name, \"xyz\", n);"
 TWICE = "(nondet_bool() ? 2 : 1)"
 WALKS = {
     "a number that a function reads": (SET, "set(&one.level, sum(all, 2)); __CPROVER_assert(one.level == 3 && count(&one) == 1, CLAIM);", True),
