@@ -34,6 +34,11 @@ UNSIGNED = twice("unsigned many = (unsigned)value * 1000000000u;\n    return val
 NARROWED = twice("signed char low = (signed char)(value * 40);\n    (void)low;\n    return value * 2;")
 TOO_LARGE = twice("int most = INT_MAX - 6 + value;\n    (void)most;\n    return value * 2;")
 PAST_A_MEMBER = twice("struct { int room[4], next; } all = {0};\n    int *first = all.room;\n    first[value % 5] = 1;\n    return value * 2;")
+PAST_THE_LAST_ARRAY = twice("struct { int next, room[4]; } all[2] = {{0}}, *at = all;\n    at->room[value % 5] = 1;\n    return value * 2;")
+IN_AN_OPEN_LAST_ARRAY = twice(
+    "struct text { int length; char at[1]; } *text = malloc(sizeof *text + 4);\n    if (text != NULL)\n        text->at[value % 5] = 1;\n"
+    "    free(text);\n    return value * 2;"
+)
 INFINITE = twice("double most = 1e308 * value;\n    (void)most;\n    return value * 2;")
 IN_THE_HARNESS = SIMPLE.replace("return 0;", "int most = 2147483640 + value;\n    (void)most;\n    return 0;")
 
@@ -70,6 +75,7 @@ def test_a_counterexample_says_what_the_compiled_program_does_with_its_inputs(so
         ("bounds", SIMPLE, PAST_A_MEMBER, None),
         ("signed-overflow", IN_THE_HARNESS, SOURCE, None),
         ("signed-overflow", SIMPLE, TOO_LARGE, True),
+        ("bounds", SIMPLE, PAST_THE_LAST_ARRAY, True),
     ],
 )
 def test_a_check_that_no_native_run_makes_is_not_called_one_that_holds(check, harness, source, fails, tmp_path, needs_toolchain):
@@ -77,6 +83,11 @@ def test_a_check_that_no_native_run_makes_is_not_called_one_that_holds(check, ha
     replayed, (failure,) = failed(result), result.failures
     assert replayed == ({} if fails is None else {failure.property_id: fails}), failure.description
     assert DOES_NOT_FAIL_NATIVELY not in failure.explanation + result.summary
+
+
+def test_the_last_array_of_a_struct_may_be_open_in_the_compiled_program_too(tmp_path, needs_toolchain):
+    result = run_cbmc(replay_project(tmp_path, SIMPLE, IN_AN_OPEN_LAST_ARRAY, checks=["bounds"]))
+    assert result.outcome is Outcome.PASS and FINISHED in [run.exit_code for run in result.invocations if run.tool == RULE_ID], result.summary
 
 
 def test_a_failure_that_inlining_hides_fails_natively(tmp_path, needs_toolchain):

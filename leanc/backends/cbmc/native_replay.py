@@ -97,6 +97,7 @@ MAX_RUNS_CUT_SHORT = 3
 MAX_TREE_BYTES = 64 * MIB
 PLAN = sanitizer_plan(("address", "undefined"))
 HARNESS_PLAN = sanitizer_plan(("address",))
+LAST_ARRAYS_HAVE_THEIR_LENGTH = "-fstrict-flex-arrays=1"
 NO_INLINING = "-fno-inline"
 SAME_UNINITIALISED_BYTES, OTHER_UNINITIALISED_BYTES = "-ftrivial-auto-var-init=pattern", "-ftrivial-auto-var-init=zero"
 REPORTS_COMPARISONS = ("-Xclang", "-fsanitize-coverage-type=1", "-Xclang", "-fsanitize-coverage-trace-cmp")
@@ -275,7 +276,8 @@ class _Replay:
         return [str(self.ctx.tools.clang), *RUNTIME_FLAGS, self.object(name), sandbox_visible_path(leanc_runtime_dir() / source)]
 
     def link(self, program: str, unset_bytes: str, harness: str, *before: str) -> list[str]:
-        compiler = [str(self.ctx.tools.clang), *instrumented_compile_flags(self.ctx, PLAN), unset_bytes, *REPORTS_COMPARISONS, *before]
+        sanitized = [LAST_ARRAYS_HAVE_THEIR_LENGTH, *instrumented_compile_flags(self.ctx, PLAN)]
+        compiler = [str(self.ctx.tools.clang), *sanitized, unset_bytes, *REPORTS_COMPARISONS, *before]
         objects = [INPUT_TYPE_BY_SUFFIX, self.object(harness), self.object("runtime")]
         return [*compiler, *self.ctx.spec.sources.editable, *objects, *WRAP_FLAGS, "-o", str(self.directory / program)]
 
