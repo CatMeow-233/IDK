@@ -115,7 +115,7 @@ COPIED_LENGTHS = {
     f"{TABLE} struct entry (*both)[1][2] = &((struct entry [1][2]){{{{{{0}}}}}}); memset(both, 0, 28);": True,
     f"{KEPT} entry (*both)[2] = &all; {{ typedef enum {{ NONE, SOME }} entry; memset(both, 0, sizeof(entry[2])); memset(both, 0, sizeof(entry[3])); }}": True,
     f"{KEPT} entry (*both)[2] = &all; {{ typedef enum {{ NONE, SOME }} entry; memset(both, 0, sizeof(entry)); }}": True,
-    f"{KEPT} static entry grid[1][2]; entry (*both)[1][2] = &grid; {{ typedef enum {{ NONE, SOME }} entry; memset(both, 0, sizeof(entry)); }}": True,
+    f"{KEPT.replace('{ char *text;', '__attribute__((packed)) { int id; char *text;')} static entry grid[1][2]; entry (*both)[1][2] = &grid; {{ typedef enum {{ NONE }} entry; memset(both, NONE, 8); }}": True,
     "static struct { int used; int *cell; } own[2]; memset(&own, 0, 12);": True,
     "enum token { WORD }; typedef struct { int id; enum token token; char *text; } token; token own[2] = {{0}}; memset(own, 0, 12);": True,
     "enum token { WORD }; typedef struct { int id; enum token token; char *text; } token; token own[2] = {{0}}; memset(own, 0, 8); memset(own, 0, 24); memset(own, 0, 5);": False,
