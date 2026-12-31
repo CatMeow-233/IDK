@@ -21,6 +21,7 @@ from native_replay_support import (
 from leanc.backends.cbmc import native_replay, operand_conversions, replay_harness, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NOTHING_REPLAYED
 from leanc.backends.cbmc.native_replay import (
+    CHANGED_COPIES,
     CONTRADICTION,
     DISAGREE,
     FINISHED,
@@ -473,7 +474,8 @@ def test_the_runtime_and_the_gate_name_the_same_codes():
     assert set(codes.values()) == set(STOPPED_BECAUSE)
     assert f"MAX_RUNS_CUT_SHORT = {native_replay.MAX_RUNS_CUT_SHORT} }};" in runtime
     assert f"WALL_TIME_PER_CPU_TIME = {WALL_SECONDS_PER_CPU_SECOND}, " in runtime
-    assert f"MAX_PATHS = {MAX_PATHS}, " in runtime and MAX_REQUEST_BYTES == 32 << 20 and "MAX_REQUEST_BYTES = 32 << 20" in runtime
+    assert int(re.search(r"\bMAX_PATHS = (\d+),", runtime)[1]) >= MAX_PATHS + CHANGED_COPIES
+    assert MAX_REQUEST_BYTES == 32 << 20 and "MAX_REQUEST_BYTES = 32 << 20" in runtime
     assert f"MAX_NUMBERS = {MOST_NUMBERS_OF_A_RUN}, " in runtime
     leaves = {name: value for name, value in re.findall(r"LEAF_(\w+) = '(.)'", runtime)}
     assert leaves == {kind.name: kind.value for kind in ValueKind if kind is not ValueKind.UNSIGNED}

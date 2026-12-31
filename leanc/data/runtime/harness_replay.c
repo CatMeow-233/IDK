@@ -28,7 +28,7 @@ enum replay_exit {
 enum input_kind { INPUT_BYTES = 0, INPUT_UNKNOWN = 1, INPUT_NULL_POINTER = 2 };
 enum leaf_kind { LEAF_SIGNED = 's', LEAF_BOOL = 'b', LEAF_FLOAT = 'f', LEAF_POINTER = 'p', LEAF_CONTINUED = '.' };
 enum { KEEPS_RUNS = 1, REPLAYS_EVERY_PATH = 2, NOT_ENDED_HERE = -1 };
-enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, COPIES_AT_RANDOM = 256, MAX_RUNS_CUT_SHORT = 3 };
+enum { ALLOCATION_ID = 0, MAX_PATHS = 1024, MAX_IDS = 4096, MAX_SEEN = 64, COPIES_AT_RANDOM = 256, MAX_RUNS_CUT_SHORT = 3 };
 enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 8192, MAX_CHANGED_BYTES = 1 << 16 };
 enum { MAX_NUMBERS = 128, MAX_KEPT_TEXT = 4 << 20, MOST_TEXT_OF_THE_NUMBERS = 128 * MAX_NUMBERS };
 enum { LARGEST_MOVED = 1 << 17, STEP_ON_THE_STACK = 48, LEFT_ON_THE_STACK = 1 << 16 };
@@ -751,7 +751,7 @@ static void write_down(const struct numbers *numbers)
 static void write_down_the_run(void)
 {
     size_t most_text = MOST_TEXT_OF_THE_NUMBERS + 2 * shared->logged;
-    if (!(request.options & KEEPS_RUNS) || shared->looks.count == 0 || shared->log_is_cut || kept_length + most_text > MAX_KEPT_TEXT) {
+    if (!(request.options & KEEPS_RUNS) || shared->log_is_cut || kept_length + most_text > MAX_KEPT_TEXT) {
         return;
     }
     kept_length = (size_t)(append(kept_runs + kept_length, is_copy ? "\nc" : "\n") - kept_runs);

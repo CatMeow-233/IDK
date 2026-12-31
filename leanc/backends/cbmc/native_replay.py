@@ -31,7 +31,7 @@ from leanc.backends.cbmc.replay_request import (
 )
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL, ClangView, preprocessed_input_argv
 from leanc.backends.cbmc.vacuity_divergence import ReachSite
-from leanc.backends.clang import DIAGNOSTIC_FLAGS, sandbox_visible_path
+from leanc.backends.clang import DIAGNOSTIC_FLAGS, compiles_of_missing_objects, own_flags, own_objects, sandbox_visible_path
 from leanc.backends.counterexample.locations import is_cprover_pseudo_file, location_from_cbmc
 from leanc.backends.counterexample.properties import is_reach_probe, property_class
 from leanc.backends.counterexample.trace import steps_of
@@ -52,6 +52,7 @@ from leanc.rules.inserted_checks import (
     CUT_POINTER, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY, TEXT_BEYOND_THE_ARRAY, TEXT_WITHOUT_AN_END,
 )
 from leanc.rules.preprocessor import Origin
+from leanc.specs.unapplied_flags import may_optimise
 from leanc.toolchain.context import BackendContext, leanc_runtime_dir
 
 __all__ = [
@@ -79,10 +80,12 @@ SANITIZER_GATE = "sanitizer"
 REPLAY_DIR = "replay"
 RUNTIME_SOURCE, MOVES_SOURCE = "harness_replay.c", "harness_replay_moves.c"
 PROGRAM_NAME, PROGRAM_WITH_EVERY_CALL, PROGRAM_ELSEWHERE = "replay", "replay_every_call", "replay_elsewhere"
+PROGRAM_OF_THE_PROJECT = OWN_BUILD_DETAIL = "own_build"
 RUN_OF = {
     PROGRAM_NAME: "native replay",
     PROGRAM_WITH_EVERY_CALL: "native replay without inlining",
     PROGRAM_ELSEWHERE: "native replay at another place",
+    PROGRAM_OF_THE_PROJECT: "native replay without sanitizers",
 }
 BUDGET_S = 10.0
 RUN_LIMIT_S = 2.0
@@ -142,8 +145,15 @@ NOT_TAKEN_OVER = (
 NO_SANITIZER_GATE = "the spec has no sanitizer gate, so no gate runs the editable code"
 NOT_ON_THIS_SYSTEM = "only done on Linux"
 NO_INPUT = "CBMC gave no path through the harness"
+NOT_OPTIMISED = "compile.flags asks for no optimisation"
+NO_FINISHED_RUN = "no run of the build with sanitizers came to the end of the harness"
 DISAGREE = "CBMC and the compiled program disagree: CBMC found no violation, but"
 UNREPORTED_UNDEFINED_BEHAVIOUR = "the compiled program has undefined behaviour that CBMC did not report:"
+BUILDS_DISAGREE = "the program as the project builds it (compile.flags as they are, no sanitizers) and the build with sanitizers disagree:"
+SAME_INPUT_PASSES = (
+    ", which the build with sanitizers passes with the same input: the source leaves something open that no sanitizer reports, or the compiler "
+    "translates it wrongly with these options; write the code in another way, or change the optimisation level in compile.flags"
+)
 UNDEFINED_BEHAVIOUR_TOOL = "ubsan"
 OTHER_BYTE_IN_A_BOOL = "not a valid value for type '_Bool'"
 BOOL_REMEDY = "; if the harness leaves this memory unset, assume that the byte is 0 or 1, or set the member with nondet_bool()"
@@ -176,7 +186,6 @@ class CheckedHarness:
     checks: Sequence[dict]
     traces: Sequence[Sequence[dict]]
     probes: Sequence[ReachSite] = ()
-    runs_are_compared: bool = False
     static_objects_are_open: bool = False
 
 
@@ -246,7 +255,9 @@ class _Replay:
         def start_compiling(tree: ProcResult) -> None:
             harness = self.harness_read_from(text, tree)
             if not isinstance(harness, str):
-                self.start_in_turn(list(self.build_steps(harness.text).values()))
+                can_link = may_optimise(self.ctx.spec.compile.flags) and not compiles_of_missing_objects(self.ctx)
+                own_build = [self.link_as_the_project_builds()] if can_link else []
+                self.start_in_turn([*self.build_steps(harness.text).values(), *own_build])
 
         self.ctx.ahead(self.tree_argv(text), start_compiling, leftovers=(str(self.directory),), **self.options)
 
@@ -280,6 +291,11 @@ class _Replay:
         compiler = [str(self.ctx.tools.clang), *sanitized, unset_bytes, *REPORTS_COMPARISONS, *before]
         objects = [INPUT_TYPE_BY_SUFFIX, self.object(harness), self.object("runtime")]
         return [*compiler, *self.ctx.spec.sources.editable, *objects, *WRAP_FLAGS, "-o", str(self.directory / program)]
+
+    def link_as_the_project_builds(self) -> list[str]:
+        objects = [*own_objects(self.ctx), self.object("harness"), self.object("runtime")]
+        compiler = [str(self.ctx.tools.clang), *own_flags(self.ctx), *PLAN.compile_flags]
+        return [*compiler, *objects, *WRAP_FLAGS, "-o", str(self.directory / PROGRAM_OF_THE_PROJECT)]
 
     def build_steps(self, harness_text: str) -> dict[str, list[str]]:
         return {
@@ -320,8 +336,10 @@ class _Replay:
         remedy = BOOL_REMEDY if OTHER_BYTE_IN_A_BOOL in report.message else ""
         return _Finding(f"stops with `{report.message}`", (report.location,) if report.location else (), conclusion, remedy)
 
-    def contradiction(self, inputs: str, stderr: str) -> Diagnostic:
+    def contradiction(self, inputs: str, stderr: str, program: str = PROGRAM_NAME) -> Diagnostic:
         finding = self.finding(stderr)
+        if program == PROGRAM_OF_THE_PROJECT:
+            finding = replace(finding, conclusion=BUILDS_DISAGREE, remedy=SAME_INPUT_PASSES)
         text = CONTRADICTION_TEXT.format(conclusion=finding.conclusion, inputs=inputs, finding=finding.located_text())
         location = finding.places[0] if len(finding.places) == 1 else None
         return Diagnostic(tool=TOOL, rule_id=RULE_ID, severity="error", message=text, location=location)
@@ -356,15 +374,32 @@ class _Replay:
         return proc
 
     def run_paths(
-        self, program: str, paths: list[ReplayInputs], sites: InputSites, options: ReplayOption = ReplayOption.NONE, copies: int = 0
+        self, program: str, paths: list[ReplayInputs], sites: InputSites, options: ReplayOption = ReplayOption.NONE, copies: int = 0,
+        copies_among_the_paths: int = 0,
     ) -> RunEndings | Diagnostic:
         proc = self.run(program, self.request(paths, options, copies))
         endings = run_endings(proc.stdout)
         if proc.exit_code == CONTRADICTION:
-            inputs = CHOSEN_BY_CBMC if len(endings.codes) <= len(paths) else CHANGED_COPY
-            return self.contradiction(inputs.format(values=listed_values(endings.taken, sites, paths)), proc.stderr)
+            inputs = CHOSEN_BY_CBMC if len(endings.codes) <= len(paths) - copies_among_the_paths else CHANGED_COPY
+            return self.contradiction(inputs.format(values=listed_values(endings.taken, sites, paths)), proc.stderr, program)
         has_all_results = proc.exit_code == FINISHED and len(endings.codes) >= len(paths)
         return endings if has_all_results else replace(endings, codes=(NO_RESULT_CODE,) * len(paths))
+
+    def run_as_the_project_builds(self, runs: Sequence[NativeRun], sites: InputSites) -> dict | Diagnostic:
+        if not may_optimise(self.ctx.spec.compile.flags):
+            return {NOT_RUN: NOT_OPTIMISED}
+        is_copy: dict[bytes, bool] = {}
+        for run in runs:
+            is_copy.setdefault(run.taken, run.is_copy)
+        if not is_copy:
+            return {NOT_RUN: NO_FINISHED_RUN}
+        for argv in (*compiles_of_missing_objects(self.ctx), self.link_as_the_project_builds()):
+            built = self.clang("build without sanitizers", argv)
+            if isinstance(built, str):
+                return {NOT_RUN: built}
+        paths = [ReplayInputs(taken, exact=True) for taken in is_copy]
+        endings = self.run_paths(PROGRAM_OF_THE_PROJECT, paths, sites, copies_among_the_paths=sum(is_copy.values()))
+        return endings if isinstance(endings, Diagnostic) else _counts([_why_not_completed(code) for code in endings.codes])
 
     def runs_elsewhere(self, harness: ReplayHarness, runs: Sequence[NativeRun]) -> list[EndedElsewhere] | Diagnostic:
         paths = [ReplayInputs(run.taken, exact=True) for run in runs]
@@ -407,8 +442,7 @@ class _Replay:
         sites = harness.sites
         chosen = list(dict.fromkeys(replay_inputs(trace, sites) for trace in self.harness.traces))
         paths = paths_that_fit(chosen)
-        options = ReplayOption.KEEPS_RUNS if self.harness.runs_are_compared else ReplayOption.NONE
-        endings = self.run_paths(PROGRAM_NAME, paths, sites, options, CHANGED_COPIES)
+        endings = self.run_paths(PROGRAM_NAME, paths, sites, ReplayOption.KEEPS_RUNS, CHANGED_COPIES)
         if isinstance(endings, Diagnostic):
             return endings
         codes = endings.codes
@@ -416,6 +450,9 @@ class _Replay:
         repeated = self.run_paths(PROGRAM_WITH_EVERY_CALL, completed, sites) if completed else endings
         if isinstance(repeated, Diagnostic):
             return repeated
+        own_build = self.run_as_the_project_builds(endings.finished, sites)
+        if isinstance(own_build, Diagnostic):
+            return own_build
         chosen_by_cbmc = [_why_not_completed(code, inputs.exact) for code, inputs in zip(codes, paths, strict=False)]
         chosen_by_cbmc += [NOT_STARTED] * (len(chosen) - len(paths))
         copies = [_why_not_completed(code) for code in codes[len(paths) :]]
@@ -427,7 +464,9 @@ class _Replay:
         if invented is not None:
             return invented
         details = {**_counts(chosen_by_cbmc), "changed_copies": changed_copies, "probes_not_reached": [f"{place.file}:{place.line}" for place in not_reached]}
-        return Replayed(details, harness, endings.finished, partial(self.runs_elsewhere, harness))
+        details[OWN_BUILD_DETAIL] = own_build
+        with_numbers = tuple(run for run in endings.finished if run.looks)
+        return Replayed(details, harness, with_numbers, partial(self.runs_elsewhere, harness))
 
 
 def options_at_a_place(place: int) -> tuple[str, str]:
@@ -540,7 +579,6 @@ def replay_natively(gate: CbmcGate) -> Replayed | Diagnostic:
         checks=gate.runs["verify"].output.results or [],
         traces=_paths_through_the_harness(gate),
         probes=gate.inputs.sites,
-        runs_are_compared=True,
     )
     replayed = replay_harness(gate.ctx, STAGE, harness, gate.invocations, gate.limits)
     if isinstance(replayed, Replayed):
