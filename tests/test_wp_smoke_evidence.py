@@ -80,6 +80,7 @@ def test_a_smoke_test_whose_prover_failed_is_no_evidence(fake_framac, verdict):
         assert "prover failure on 1 goal(s)" in res.summary and REMEDY_FOR_A_FAILED_PROVER in res.summary
         assert "(1000 MB per prover: half of wp.memory_mb=4096, at most 1000)" in res.summary
         assert ("repeated each smoke test" in res.summary) is (proof == "timeout")
+        assert ("take z3 out of wp.provers" in res.summary) is ((proof, first) != ("timeout", verdict))
 
 
 @pytest.mark.parametrize(("verdict", "passed", "same_counts_as"), [("timeout", False, "valid"), ("valid", True, "timeout")])

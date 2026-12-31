@@ -28,6 +28,9 @@ SMOKE_TEST_PROVER_FAILURE = (
     "; a smoke test whose prover failed does not show that the hypotheses are free of contradictions: simplify the "
     "contract or drop the prover from wp.provers"
 )
+Z3_AND_FLOATS = (
+    "; z3 4.8.12 needs more memory than that for WP's theory of float and double: take z3 out of wp.provers for such a program"
+)
 
 
 def _rejected_contract_merge(merge: str) -> Verdict:
@@ -251,10 +254,11 @@ class FramaCRun:
             return None
         names = ", ".join(str(entry["goal"]) for entry in failed[:MAX_LISTED])
         on_smoke_test = SMOKE_TEST_PROVER_FAILURE if any(entry["smoke"] for entry in failed) else ""
+        on_floats = Z3_AND_FLOATS if any(prover.startswith("z3") for prover in self.provers) else ""
         memory_mb = self.gate.wp.memory_mb
         return Verdict(
             Outcome.ERROR,
             f"prover failure on {len(failed)} goal(s) ({names}){self.purpose}: the prover crashed, ran out of memory "
             f"({prover_memory_limit_mb(memory_mb)} MB per prover: half of wp.memory_mb={memory_mb}, at most "
-            f"{MAX_PROVER_MEMORY_MB}) or is not usable ({', '.join(self.provers)}){on_smoke_test}; no verdict",
+            f"{MAX_PROVER_MEMORY_MB}) or is not usable ({', '.join(self.provers)}){on_floats}{on_smoke_test}; no verdict",
         )
