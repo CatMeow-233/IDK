@@ -71,6 +71,7 @@ static void add(char *place, unsigned long n) { place += 0; n++; memset(place, 0
 PLACES = "struct held held = {1, first, {2, {first}}}, kept = held, rows[2] = {held, held}; struct { int a, b; } numbers; union either either; int *from = &first[1], *to = first, *one[1] = {first}, *other[1] = {second}, *places[3] = {first, first, first}, *others[3] = {second, second, second}; unsigned low; int k = nondet_int();"
 SHORT = "struct held { int used, more, part; }"
 KEPT = "typedef struct { char *text; int size; } entry; entry all[2] = {{0}}, *own = all;"
+TABLE = "struct entry { int size; char *text; } all[2] = {{0}}, some[2] = {{0}}, (*own)[2] = &all;"
 COPIED_LENGTHS = {
     f"{{ {SHORT}; memset(&held, 0, sizeof(struct held)); }}": True,
     f"{{ {SHORT} part = {{0}}; memcpy(&held, &part, sizeof part); }}": True,
@@ -96,8 +97,27 @@ COPIED_LENGTHS = {
     f"typedef char *near __attribute__((aligned(4))); {KEPT.replace('char *text;', 'int id; near text;')} {{ typedef struct {{ int part; }} entry; entry one = {{1}}; (void)one; }} memset(own, 0, 8);": True,
     f"{KEPT} {{ typedef int entry; entry none = 0; memcpy(own, &none, sizeof none); }}": True,
     f"{KEPT} {{ typedef enum {{ NONE, SOME }} entry; entry kind = SOME; memcpy(&kind, own, sizeof kind); }}": False,
+    "struct inner { char *text; }; struct entry { int id; struct inner in; } own = {0}; { struct entry { int part; } part = {1}; (void)part; } memset(&own, 0, 12);": True,
     f"{KEPT} {{ typedef int entry; entry none[2] = {{0}}; memcpy(&held, none, 4); memcpy(&held, none, sizeof none); }}": False,
     f"{KEPT} {{ typedef int entry; entry none[3] = {{0}}; memcpy(&held, none, 12); }}": True,
+    "typedef enum { OFF, ON } mode; { typedef int mode; mode one = 1; (void)one; } struct box { char *text; mode mode : 4; } box = {0}; memset(&box, 0, 8);": False,
+    "typedef enum { OFF, ON } mode; { typedef int mode; mode one = 1; (void)one; } struct box { char *text; mode mode : 4; } box = {0}; memset(&box, 0, 4);": True,
+    f"{KEPT} {{ typedef struct {{ int part; }} entry; entry one = {{1}}; (void)one; }} typedef int near __attribute__((aligned(4))); struct box {{ long id; entry in[2]; }} box = {{1}}; near none = 0; memset(&box, none, 24);": False,
+    f"{KEPT} {{ typedef struct {{ int part; }} entry; entry one = {{1}}; (void)one; }} typedef int near __attribute__((aligned(4))); struct box {{ long id; entry in[2]; }} box = {{1}}; near none = 0; memset(&box, none, 16);": True,
+    f"\n#pragma pack(push, 4)\n{KEPT.replace('char *text;', 'int id; char *text;')}\n#pragma pack(pop)\n{{ typedef struct {{ int part; }} entry; entry one = {{1}}; (void)one; }} memset(own, 0, 8);": True,
+    f"{TABLE} memset(&all, 0, 12);": True,
+    f"{TABLE} memset(own, 0, sizeof *some + 12);": True,
+    f"{TABLE} memcpy(own, &some, 12);": True,
+    f"{TABLE} memset((struct entry *)own + 1, 0, 12);": True,
+    f"{TABLE} memset(own, 0, sizeof *own); memset(own, 0, sizeof **own); memset(own, 0, 24); memset((struct entry *)own + 1, 0, 8); memcpy(own, some, 8); memcpy(own, &some, sizeof some);": False,
+    f"{TABLE} struct entry (*both)[1][2] = &((struct entry [1][2]){{{{{{0}}}}}}); memset(both, 0, 28);": True,
+    f"{KEPT} entry (*both)[2] = &all; {{ typedef enum {{ NONE, SOME }} entry; memset(both, 0, sizeof(entry[2])); memset(both, 0, sizeof(entry[3])); }}": True,
+    f"{KEPT} entry (*both)[2] = &all; {{ typedef enum {{ NONE, SOME }} entry; memset(both, 0, sizeof(entry)); }}": True,
+    f"{KEPT} static entry grid[1][2]; entry (*both)[1][2] = &grid; {{ typedef enum {{ NONE, SOME }} entry; memset(both, 0, sizeof(entry)); }}": True,
+    "static struct { int used; int *cell; } own[2]; memset(&own, 0, 12);": True,
+    "enum token { WORD }; typedef struct { int id; enum token token; char *text; } token; token own[2] = {{0}}; memset(own, 0, 12);": True,
+    "enum token { WORD }; typedef struct { int id; enum token token; char *text; } token; token own[2] = {{0}}; memset(own, 0, 8); memset(own, 0, 24); memset(own, 0, 5);": False,
+    "typedef enum { WORD } token; struct token { int id; token token; char *text; } own[2] = {{0}}; memset(own, 0, 8); memset(own, 0, 24); memset(own, 0, 5);": False,
     f"(void)({SHORT} *)0; memset(&held, 0, 12);": True,
     f"(void)({SHORT} *)0; memset(&held, 0, 8);": True,
     "static struct { int used; int *cell; } own[2]; memset(own, 0, 12);": True,
@@ -324,3 +344,9 @@ def test_a_copy_that_ends_inside_a_pointer_is_reported(tmp_path, copy):
     checks = ("--pointer-check", "--unsigned-overflow-check")
     plain = failed(cbmc(tmp_path, read_unit(tmp_path, program(f"{PLACES} {copy}", DECLARATIONS + TYPED)).text, checks=checks))
     assert plain == ({CUT_POINTER} if COPIED_LENGTHS[copy] else set())
+
+
+@pytest.mark.usefixtures("needs_clang")
+def test_a_copy_of_numbers_gets_no_check_beside_a_type_that_the_tree_does_not_show(tmp_path):
+    text = read_unit(tmp_path, program(f"{PLACES} (void)({SHORT} *)0; memcpy(first, second, 8); memset((char *)first + 4, 0, 4);", DECLARATIONS + TYPED)).text
+    assert "memcpy(first, second, 8); memset((char *)first + 4, 0, 4);" in text

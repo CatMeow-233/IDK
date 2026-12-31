@@ -21,13 +21,13 @@ from leanc.rules.pointer_checks import points_to_an_object
 
 __all__ = ["as_a_count", "whole_pointer_checks"]
 
-POINTER, UNION, SIZEOF, LENGTH, FIRST, KEEPS_WHOLE_POINTERS = "*", "union", "sizeof", "[", "[0]", frozenset({"IntegralCast", "NoOp"})
+POINTER, UNION, ENUM, SIZEOF, LENGTH, FIRST, KEEPS_WHOLE_POINTERS = "*", "union", "enum ", "sizeof", "[", "[0]", frozenset({"IntegralCast", "NoOp"})
 POINTER_BYTES = 8
 SIZE_TYPE, SAME_TYPE = "unsigned long", "__auto_type"
 IS_WHOLE, IS_NOTHING, OTHER_ALIGNMENTS = f"% {POINTER_BYTES} == 0", "== 0", frozenset({"PackedAttr", "MaxFieldAlignmentAttr", "AlignedAttr"})
 IS_NO_POINTER, IS_NO_RECORD = "!= 5", "< 12"
 SCOPES_OF_AN_UNNAMED_TYPE_RE = re.compile(r"(?:\w+::)+(?=\()")
-HAS_A_NAME_RE, HAS_MEMBERS_RE = re.compile(r"(?:struct )?\w+"), re.compile(r"(?:struct )?\w+|struct \(unnamed .+\)")
+HAS_A_NAME_RE, LENGTHS_OF_AN_ARRAY_RE = re.compile(r"(?:struct )?\w+"), re.compile(r" ?(?:\[[^][]*\])+$")
 
 Records = Mapping[str, list[dict]]
 
@@ -92,6 +92,11 @@ class _Member(NamedTuple):
     dimensions: int = 0
 
 
+class _Element(NamedTuple):
+    spelled: str
+    code: str
+
+
 def _measured_type(length: dict) -> str:
     return spelled_type(length.get("argType") or next(iter(children(length)), {}).get("type")) if length.get("name") == SIZEOF else ""
 
@@ -128,9 +133,9 @@ def _ends_in_no_member(spelled: str, members: list[_Member], keeps_pointers_whol
     return " && ".join(map(is_no_end_in, members))
 
 
-def _is_moved_by_bytes(place: dict, element: str) -> bool:
+def _is_moved_by_bytes(place: dict, whole_steps: Collection[str]) -> bool:
     pointer: dict | None = place
-    while pointer is not None and (pointer["kind"] != BINARY_OPERATOR or pointee(pointer) == element):
+    while pointer is not None and (pointer["kind"] != BINARY_OPERATOR or pointee(pointer) in whole_steps):
         pointer = pointer_before(pointer)
     return pointer is not None
 
@@ -147,22 +152,26 @@ class _Checks:
     def code(self, node: dict) -> str:
         return " ".join(self.data[source_offset(node) : end_offset(node)].decode("utf-8").split())
 
-    def element(self, pointer: dict) -> str:
-        return f"*({self.code(pointer)})"
+    def element(self, pointer: dict) -> _Element:
+        spelled, code = self.elements.written_out(pointee(pointer)), f"*({self.code(pointer)})"
+        lengths = None if POINTER in spelled else LENGTHS_OF_AN_ARRAY_RE.search(spelled)
+        return _Element(spelled, code) if lengths is None else _Element(spelled[: lengths.start()], f"({code}){FIRST * lengths[0].count(LENGTH)}")
+
+    def definitions(self, spelled: str) -> list[dict]:
+        return [] if POINTER in spelled or spelled.startswith(ENUM) else self.records.get(_listed_name(spelled), [])
 
     def may_name_two_types(self, spelled: str) -> bool:
-        definitions = self.records.get(_listed_name(spelled), [])
+        definitions = self.definitions(spelled)
         members = [self.elements.written_out(spelled_type(field["type"])) for record in definitions for field in fields_of(record)]
-        holds_a_pointer = any(POINTER in member or self.elements.is_unknown(member) or _listed_name(member) in self.records for member in members)
-        names_another = self.hides_a_type or spelled.partition(LENGTH)[0] in self.names_of_other_types
+        holds_a_pointer = any(POINTER in member or self.elements.is_unknown(member) or self.definitions(member) for member in members)
+        names_another = self.hides_a_type or spelled in self.names_of_other_types
         return POINTER not in spelled and (names_another or (len(definitions) > 1 and holds_a_pointer))
 
     def is_unknown(self, spelled: str) -> bool:
-        is_a_record = LENGTH not in spelled and self.elements.is_a_record(spelled)
-        return self.elements.is_unknown(spelled) or (is_a_record and self.may_name_two_types(spelled))
+        return self.elements.is_unknown(spelled) or (self.elements.is_a_record(spelled) and self.may_name_two_types(spelled))
 
     def pointer_members(self, spelled: str, path: str = "") -> Iterator[_Member]:
-        definitions = self.records.get(_listed_name(spelled), []) if LENGTH not in spelled else []
+        definitions = self.definitions(spelled) if LENGTH not in spelled else []
         for record in definitions if len(definitions) == 1 else ():
             for field in fields_of(record) if record.get("tagUsed") != UNION else ():
                 named, member = f"{path}{field.get(NAME_KEY)}", self.elements.written_out(spelled_type(field["type"]))
@@ -175,32 +184,33 @@ class _Checks:
                 else:
                     yield from self.pointer_members(member, f"{named}." if NAME_KEY in field else path)
 
-    def unless(self, starts: list[dict], types: list[str], is_another: str) -> str:
-        return "".join(_is_another_kind(self.element(start), is_another) for start, spelled in zip(starts, types) if self.is_unknown(spelled))
+    def unless(self, elements: list[_Element], is_another: str) -> str:
+        return "".join(_is_another_kind(element.code, is_another) for element in elements if self.is_unknown(element.spelled))
 
     def of(self, places: list[dict], length: dict) -> Iterator[Wrap]:
         starts = list(map(start_of, places))
-        types, unknown = [self.elements.written_out(pointee(start)) for start in starts], self.is_unknown
-        moved = [place for place, start in zip(places, starts) if _is_moved_by_bytes(place, pointee(start))]
+        elements, unknown = list(map(self.element, starts)), self.is_unknown
+        types = [element.spelled for element in elements]
+        moved = [place for place, start, element in zip(places, starts, types) if _is_moved_by_bytes(place, (pointee(start), element))]
         size = _size_that_counts(length, types[0], self.elements)
         if size is not None and not (moved or self.elements.is_unknown(types[0])):
             if self.may_name_two_types(types[0]):
-                one = copied(f"sizeof({self.element(starts[0])})")
+                one = copied(f"sizeof({elements[0].code})")
                 yield checked_value(length, SIZE_TYPE, f"{copied(self.code(size))} % {one} == 0", CUT_POINTER)
             return
         if all(POINTER in spelled or self.elements.is_unknown(spelled) for spelled in types):
-            other = self.unless(starts, types, IS_NO_POINTER)
+            other = self.unless(elements, IS_NO_POINTER)
             yield checked_value(length, SIZE_TYPE, f"{other}{CHECKED_VALUE} {IS_WHOLE}", CUT_POINTER)
             for place in moved:
                 yield checked_value(place, SAME_TYPE, f"{other}__CPROVER_POINTER_OFFSET({CHECKED_VALUE}) {IS_WHOLE}", CUT_POINTER)
-        members = [list(self.pointer_members(spelled)) if HAS_MEMBERS_RE.fullmatch(spelled) else [] for spelled in types]
+        members = [list(self.pointer_members(spelled)) for spelled in types]
         if moved or not all(found or unknown(spelled) for found, spelled in zip(members, types)):
             return
-        element = self.element(starts[0])
+        element = elements[0].code
         named = types[0] if HAS_A_NAME_RE.fullmatch(types[0]) else f"__typeof__({element})"
         whole = f"{CHECKED_VALUE} % {copied(f'sizeof({element})')} {self.keeps_pointers_whole}"
         inside = whole if unknown(types[0]) else _ends_in_no_member(named, members[0], self.keeps_pointers_whole)
-        yield checked_value(length, SIZE_TYPE, f"{self.unless(starts[:1], types[:1], IS_NO_RECORD)}{inside}", CUT_POINTER)
+        yield checked_value(length, SIZE_TYPE, f"{self.unless(elements[:1], IS_NO_RECORD)}{inside}", CUT_POINTER)
 
 
 def whole_pointer_checks(code: EvaluatedCode, elements: ElementKinds) -> tuple[Wrap, ...]:
