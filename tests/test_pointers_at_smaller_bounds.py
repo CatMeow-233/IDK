@@ -28,23 +28,27 @@ HARNESS = """#include <assert.h>
 #include "w.h"
 int main(void)
 {
-    struct cell last = {.level = nondet_int(), .next = 0}, first = {.level = nondet_int(), .next = &last};
-    int is_found = w_find(&first, last.level, nondet_uint());
+    struct cell last = {.level = nondet_int(), .next = 0}, first = {.level = nondet_int(), .next = &last}, *start = nondet_int() ? &first : &last;
+    int is_found = w_find(start, last.level, nondet_uint());
     LEANC_REACH("found");
     assert(is_found);
     return 0;
 }
 """
+HALF_BEHIND_THE_LEVEL = "int *levels = &first->level; if (key == 4242) levels[2] = 0;"
+CHOSEN = "struct cell *chosen; __CPROVER_assume(chosen == &first || chosen == &last); chosen->level = last.level;"
+SETS_WITHOUT_A_POINTER = [{"program": "CBMC"}]
 HALF_OF_THE_LINK = "if (key == 4242) first->share = 0;"
-PROGRAMS = {"right": (PLAIN_HEADER, "if (key == 4242) first->level = 0;", Outcome.PASS), "half of a link": (HEADER, HALF_OF_THE_LINK, Outcome.INCONCLUSIVE)}
+LINK_TAKEN_OUT_AND_PUT_BACK = "if (key == 4242) { struct cell *next = first->next; first->next = 0; first->next = next; }"
+PROGRAMS = {"right": (PLAIN_HEADER, LINK_TAKEN_OUT_AND_PUT_BACK, Outcome.PASS), "half of a link": (HEADER, HALF_OF_THE_LINK, Outcome.INCONCLUSIVE)}
 SEARCHES = {"found at once": search_at_once, "not looked for": never_search_beside_a_run}
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
 
 
-def _verified(tmp_path, header: str, tag: str) -> StageResult:
+def _verified(tmp_path, header: str, tag: str, harness: str = HARNESS) -> StageResult:
     source = SOURCE.replace("TAG", tag)
-    return run_cbmc(layout_project(tmp_path, source=source, header=f"{header}{SIGNATURE};\n", harness=HARNESS, signature=SIGNATURE))
+    return run_cbmc(layout_project(tmp_path, source=source, header=f"{header}{SIGNATURE};\n", harness=harness, signature=SIGNATURE))
 
 
 def _lists_of_pointers(result: StageResult) -> list[list[str]]:
@@ -71,3 +75,10 @@ def test_a_list_of_pointers_that_does_not_end_refuses_what_may_be_cut(tmp_path, 
     monkeypatch.setattr(known_objects, "BEHIND_THE_SETS", behind_the_sets)
     result = _verified(tmp_path, HEADER, HALF_OF_THE_LINK)
     assert result.outcome is Outcome.INCONCLUSIVE and NOT_LISTED in result.summary, result.summary
+
+
+def test_a_pointer_that_only_the_run_leaves_open_counts_beside_the_list(tmp_path, monkeypatch):
+    search_at_once(monkeypatch)
+    monkeypatch.setattr(known_objects, "_sets_at_the_approved_bounds", lambda *_: SETS_WITHOUT_A_POINTER)
+    result = _verified(tmp_path, PLAIN_HEADER, HALF_BEHIND_THE_LEVEL, HARNESS.replace("int is_found", f"{CHOSEN} int is_found"))
+    assert result.outcome is Outcome.INCONCLUSIVE and "chosen in main()" in result.summary, result.summary

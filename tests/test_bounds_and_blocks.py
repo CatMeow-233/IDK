@@ -83,9 +83,9 @@ def test_the_zeros_are_judged_at_the_bounds_of_the_run_that_knows_them(tmp_path,
     ran = recorded_steps(monkeypatch)
     result = run_cbmc(every_part(tmp_path))
     assert result.outcome is Outcome.PASS and search_of(result)["end"] == SearchEnd.FOUND.value, result.summary
-    known = [([unit for unit in command.argv if unit.endswith(".i")], bounds_of(command.argv), False) for step, _, command in ran if step in STEPS_OF_THE_VERDICT]
-    known = [run for run in known if any(KNOWN_ZEROS_DIR in unit for unit in run[0])]
-    assert known and all(run in judged for run in known)
+    with_known_zeros = [(step, command.argv) for step, _, command in ran if step in STEPS_OF_THE_VERDICT and any(KNOWN_ZEROS_DIR in part for part in command.argv)]
+    known = [([unit for unit in argv if unit.endswith(".i")], bounds_of(argv), False) for _, argv in with_known_zeros]
+    assert {step for step, _ in with_known_zeros} == STEPS_OF_THE_VERDICT and all(run in judged for run in known)
     assert len({bounds for _, bounds, _ in known}) == 2
 
 
