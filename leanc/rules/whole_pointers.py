@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
+from itertools import compress
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY
@@ -191,9 +192,9 @@ class _Checks:
         starts = list(map(start_of, places))
         elements, unknown = list(map(self.element, starts)), self.is_unknown
         types = [element.spelled for element in elements]
-        moved = [place for place, start, element in zip(places, starts, types) if _is_moved_by_bytes(place, (pointee(start), element))]
+        is_moved = [_is_moved_by_bytes(place, (pointee(start), element)) for place, start, element in zip(places, starts, types)]
         size = _size_that_counts(length, types[0], self.elements)
-        if size is not None and not (moved or self.elements.is_unknown(types[0])):
+        if size is not None and not (any(is_moved) or self.elements.is_unknown(types[0])):
             if self.may_name_two_types(types[0]):
                 one = copied(f"sizeof({elements[0].code})")
                 yield checked_value(length, SIZE_TYPE, f"{copied(self.code(size))} % {one} == 0", CUT_POINTER)
@@ -201,10 +202,10 @@ class _Checks:
         if all(POINTER in spelled or self.elements.is_unknown(spelled) for spelled in types):
             other = self.unless(elements, IS_NO_POINTER)
             yield checked_value(length, SIZE_TYPE, f"{other}{CHECKED_VALUE} {IS_WHOLE}", CUT_POINTER)
-            for place in moved:
+            for place in compress(places, is_moved):
                 yield checked_value(place, SAME_TYPE, f"{other}__CPROVER_POINTER_OFFSET({CHECKED_VALUE}) {IS_WHOLE}", CUT_POINTER)
         members = [list(self.pointer_members(spelled)) for spelled in types]
-        if moved or not all(found or unknown(spelled) for found, spelled in zip(members, types)):
+        if is_moved[0] or not all(found or unknown(spelled) for found, spelled in zip(members, types)):
             return
         element = elements[0].code
         named = types[0] if HAS_A_NAME_RE.fullmatch(types[0]) else f"__typeof__({element})"

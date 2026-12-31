@@ -105,6 +105,8 @@ COPIED_LENGTHS = {
     f"{KEPT} {{ typedef struct {{ int part; }} entry; entry one = {{1}}; (void)one; }} typedef int near __attribute__((aligned(4))); struct box {{ long id; entry in[2]; }} box = {{1}}; near none = 0; memset(&box, none, 24);": False,
     f"{KEPT} {{ typedef struct {{ int part; }} entry; entry one = {{1}}; (void)one; }} typedef int near __attribute__((aligned(4))); struct box {{ long id; entry in[2]; }} box = {{1}}; near none = 0; memset(&box, none, 16);": True,
     f"\n#pragma pack(push, 4)\n{KEPT.replace('char *text;', 'int id; char *text;')}\n#pragma pack(pop)\n{{ typedef struct {{ int part; }} entry; entry one = {{1}}; (void)one; }} memset(own, 0, 8);": True,
+    f"{KEPT} memcpy(own, (char *)&all[1] + 4, 4);": True,
+    f"{KEPT} memcpy(own, (char *)&all[1] + 8, 8); memcpy(own, (char *)all + 16, sizeof *own); memcpy((char *)own + 8, &all[1], 4);": False,
     f"{TABLE} memset(&all, 0, 12);": True,
     f"{TABLE} memset(own, 0, sizeof *some + 12);": True,
     f"{TABLE} memcpy(own, &some, 12);": True,
