@@ -119,13 +119,11 @@ class _WitnessProgram:
         return run_program(self.gate, self.work / program, step, case.args, timeout_s, tests.max_output_bytes, case.stdin)
 
     def crash(self, index: int, case: TestCase, proc: ProcResult) -> Disagreement | None:
-        driver = self.gate.spec.tests.driver
         if untrusted_program_terminating_signal(proc) is None or self.remaining() <= 0:
             return None
-        if not (self.work / SANITIZED).exists() and build_with_sanitizers(self.gate, self.work, self.build_limits, [driver]) is not None:
+        if not (self.work / SANITIZED).exists() and build_with_sanitizers(self.gate, self.work, self.build_limits, [self.gate.spec.tests.driver]) is not None:
             return None
-        report = sanitizer_report(self.gate, self.run(index, case, SANITIZED)) if self.remaining() > 0 else None
-        return None if report is None or report.file == driver else report
+        return sanitizer_report(self.gate, self.run(index, case, SANITIZED), self.gate.target) if self.remaining() > 0 else None
 
     def run_case(self, index: int, case: TestCase, requires_are_evaluated: bool) -> CaseWitness:
         if self.remaining() <= 0:

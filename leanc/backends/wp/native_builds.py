@@ -169,10 +169,12 @@ def proved_but_false(reported: str) -> Disagreement:
     return Disagreement(file, f"makes the proved clause at {place} false, which E-ACSL reads as `{clause}`", place)
 
 
-def sanitizer_report(gate: WpGate, proc: ProcResult) -> Disagreement | None:
+def sanitizer_report(gate: WpGate, proc: ProcResult, inside: str | None = None) -> Disagreement | None:
     files = {*gate.spec.protected_paths(), *gate.spec.sources.editable}
     findings = parse_sanitizer_findings(proc.stderr, project_files=files, base_dir=str(gate.snapshot))
     if not findings or findings[0].diagnostic.rule_id in LIMITS_OF_THE_MACHINE:
+        return None
+    if inside is not None and all(frame.function != inside for frame in findings[0].frames):
         return None
     report = findings[0].diagnostic
     place = report.location

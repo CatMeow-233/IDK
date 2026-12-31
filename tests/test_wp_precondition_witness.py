@@ -157,7 +157,7 @@ def test_a_call_that_satisfies_every_requires_clause_is_a_witness(tmp_path, need
     logic, contract, prototype, body, cases, requires = WITNESSED[name]
     found = witness(project(tmp_path, logic, contract, prototype, body, cases))
     assert found["problem"] is None and found["requires_clauses"] == requires, found
-    assert [(case["case"], case["problem"]) for case in found["cases"]] == [(case, None) for case in cases]
+    assert [(case["case"], case["problem"], case["disagreement"]) for case in found["cases"]] == [(case, None, None) for case in cases]
     statement = precondition_statement("f", found)
     assert statement.startswith(f"precondition witnessed (evidence, not proof): the approved test cases {'; '.join(cases)} call f()")
 
@@ -283,6 +283,13 @@ def test_a_legal_case_that_refutes_the_proof_is_kept(tmp_path, needs_framac, nee
     ctx = project(tmp_path, "", f"/*@ {contract} */", "int f(int n)", f"{{ {body} }}", {"one": "return f(1) == 77;"})
     (case,) = witness(ctx)["cases"]
     assert (case["disagreement"] is None) if expected is None else expected in case["disagreement"]["what"], case
+
+
+def test_a_crash_outside_the_target_refutes_no_proof(tmp_path, needs_framac, needs_bwrap):
+    contract, body = "/*@ requires n > 0;\n assigns \\nothing;\n ensures \\result == n; */", "{ return n; }\nint share(int n) { return 100 / n; }"
+    ctx = project(tmp_path, "/*@ requires n != 0;\n assigns \\nothing; */ int share(int n);", contract, "int f(int n)", body, {"one": "return f(1) + share(0);"})
+    (case,) = witness(ctx)["cases"]
+    assert "ended with signal" in case["problem"] and case["clauses"] and case["disagreement"] is None
 
 
 def test_a_case_that_refutes_the_proof_stops_the_pass(tmp_path, needs_framac, needs_bwrap):
