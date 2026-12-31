@@ -41,6 +41,12 @@ SAME_VALUES = (
     "int slot = 1069547520, value = a; float old = 0; __atomic_exchange(&slot, &value, &old, 5); (void)(1 / (slot == a && old == 1.5f));",
     "int slot = a, old = 0; float value = 1.5f; __atomic_exchange(&slot, &value, &old, 5); (void)(1 / (slot == 1069547520 && old == a));",
     "int slot = a, value = 5, old = 0; __atomic_exchange(&slot, &value, &old, step(&value)); (void)(1 / (slot == 6 && old == a));",
+    "int *slot = &a, *old = 0; __atomic_exchange(&slot, &(int *){&(int){7}}, &old, 5); __atomic_exchange(&slot, &(int *){&(int){8}}, &old, 5); (void)(1 / (*slot == 8 && *old == 7));",
+    "{ struct own { _Alignas(8) int one; int two; } slot = {a, 1}, old; __atomic_exchange(&slot, &(struct own){2, 3}, &old, 5); (void)(1 / (slot.two == 3 && old.one == a)); }",
+    "struct pair slot = {a, 1}, value = {2, 3}, old = {0}; { struct pair { char one; }; __atomic_exchange(&slot, &value, &old, 5); } (void)(1 / (slot.two == 3 && old.one == a));",
+    "int *slot = 0, *old = 0, n = 0; again: switch (n) { case 0: case 1: __atomic_exchange(&slot, &(int *){&(int){n + 7}}, &old, 5); (void)(1 / (*slot == n + 7)); } if (n++ < 1) goto again; (void)(1 / (n == 2));",
+    "int slot = a, old = 0; for (int i = 0, *at = &slot; i < 2; i++, __atomic_exchange(at, &(int){i}, &old, 5)) (void)i; (void)(1 / (slot == 2 && old == 1));",
+    "int (*slot)(int *) = step, (*old)(int *) = 0; __atomic_exchange(&slot, &(int (*)(int *)){0}, &old, 5); (void)(1 / (slot == 0 && old == step));",
     "struct ring r = {{1, 2, 3}, 5}; int at = a >> 9, value = 9, old = 0; swap(&r.slots[at], &value, &old); (void)(1 / (r.slots[at] == 9 && old == 1 + at && r.head == 5));",
 )
 LOOP = """#include "tally.h"
