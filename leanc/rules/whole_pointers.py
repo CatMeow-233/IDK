@@ -152,14 +152,14 @@ class _Checks:
         for record in definitions if len(definitions) == 1 else ():
             for field in fields_of(record) if record.get("tagUsed") != UNION else ():
                 named, member = f"{path}{field.get(NAME_KEY)}", self.elements.written_out(spelled_type(field["type"]))
-                if NAME_KEY not in field or BIT_FIELD_MARK in field:
+                if BIT_FIELD_MARK in field:
                     continue
                 if POINTER in member:
                     yield _Member(named, pointers_in(member) * POINTER_BYTES)
                 elif self.is_unknown(member.partition(LENGTH)[0].strip()):
                     yield _Member(named, None, member.count(LENGTH))
                 else:
-                    yield from self.pointer_members(member, f"{named}.")
+                    yield from self.pointer_members(member, f"{named}." if NAME_KEY in field else path)
 
     def unless(self, starts: list[dict], types: list[str], is_another: str) -> str:
         return "".join(_is_another_kind(self.element(start), is_another) for start, spelled in zip(starts, types) if self.is_unknown(spelled))
@@ -179,11 +179,13 @@ class _Checks:
             yield checked_value(length, SIZE_TYPE, f"{other}{CHECKED_VALUE} {IS_WHOLE}", CUT_POINTER)
             for place in moved:
                 yield checked_value(place, SAME_TYPE, f"{other}__CPROVER_POINTER_OFFSET({CHECKED_VALUE}) {IS_WHOLE}", CUT_POINTER)
-        members = [list(self.pointer_members(spelled)) if HAS_A_NAME_RE.fullmatch(spelled) else [] for spelled in types]
+        members = [list(self.pointer_members(spelled)) if POINTER not in spelled else [] for spelled in types]
         if moved or not all(found or unknown(spelled) for found, spelled in zip(members, types)):
             return
-        whole = f"{CHECKED_VALUE} % {copied(f'sizeof({self.element(starts[0])})')} == 0"
-        inside = whole if any(map(unknown, types)) else _ends_in_no_member(types[0], members[0])
+        element = self.element(starts[0])
+        named = types[0] if HAS_A_NAME_RE.fullmatch(types[0]) else f"__typeof__({element})"
+        whole = f"{CHECKED_VALUE} % {copied(f'sizeof({element})')} == 0"
+        inside = whole if any(map(unknown, types)) else _ends_in_no_member(named, members[0])
         yield checked_value(length, SIZE_TYPE, f"{self.unless(starts, types, IS_NO_RECORD)}{inside}", CUT_POINTER)
 
 
