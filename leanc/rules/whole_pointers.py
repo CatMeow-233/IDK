@@ -199,8 +199,8 @@ class _Checks:
         element = self.element(starts[0])
         named = types[0] if HAS_A_NAME_RE.fullmatch(types[0]) else f"__typeof__({element})"
         whole = f"{CHECKED_VALUE} % {copied(f'sizeof({element})')} {self.keeps_pointers_whole}"
-        inside = whole if any(map(unknown, types)) else _ends_in_no_member(named, members[0], self.keeps_pointers_whole)
-        yield checked_value(length, SIZE_TYPE, f"{self.unless(starts, types, IS_NO_RECORD)}{inside}", CUT_POINTER)
+        inside = whole if unknown(types[0]) else _ends_in_no_member(named, members[0], self.keeps_pointers_whole)
+        yield checked_value(length, SIZE_TYPE, f"{self.unless(starts[:1], types[:1], IS_NO_RECORD)}{inside}", CUT_POINTER)
 
 
 def whole_pointer_checks(code: EvaluatedCode, elements: ElementKinds) -> tuple[Wrap, ...]:
