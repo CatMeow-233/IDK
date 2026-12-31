@@ -14,12 +14,11 @@ static int is_plain(uint32_t at)
 }
 static int is_below(int32_t cell)
 {
-    int below = 0;
-    for (int i = 0; i < 1; i++)
-        if (((struct level { int value; } *)&cell)->value < 0)
-            below = 1;
-    struct level last = {(uint32_t)cell};
-    return below && last.value > 0;
+    struct level first = {1};
+    if (((struct sign { int value; } *)&cell)->value < 0) {
+        return first.value > 0;
+    }
+    return 0;
 }
 int mark(int *places, long count, uint32_t at)
 {
