@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from native_replay_support import BIASED_HEADER, BIASED_SOURCE, HEADER, OWN_END, SIMPLE, SOURCE, replay_project, replayed, statement
 
-from leanc.backends.cbmc import native_replay, run_cbmc
+from leanc.backends.cbmc import argv, native_replay, run_cbmc
 from leanc.backends.cbmc.native_replay import (
     CHANGED_COPIES, CONTRADICTION, FINISHED, MAX_RUNS_CUT_SHORT, NO_RESULT, NOT_STARTED, STOPPED_BECAUSE,
 )
@@ -56,7 +56,12 @@ def endings_printed(ctx: BackendContext) -> str:
     return printed.read_text(encoding="utf-8")
 
 
-def test_a_changed_copy_finds_a_value_that_has_no_path_of_its_own(tmp_path, needs_toolchain):
+@pytest.fixture
+def without_a_path_for_each_condition(monkeypatch):
+    monkeypatch.setattr(argv, "EVERY_CONDITION", ())
+
+
+def test_a_changed_copy_finds_a_value_that_has_no_path_of_its_own(tmp_path, needs_toolchain, without_a_path_for_each_condition):
     ctx = replay_project(tmp_path, WIDE, WRONG_FOR_ONE_VALUE, BIASED_HEADER)
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.INCONCLUSIVE, result.summary
@@ -78,7 +83,9 @@ COMPUTED = SOURCE_START + f"""int twice(int value)
 """
 
 
-def test_a_copy_finds_the_one_value_for_which_a_comparison_of_a_computed_value_holds(tmp_path, needs_toolchain):
+def test_a_copy_finds_the_one_value_for_which_a_comparison_of_a_computed_value_holds(
+    tmp_path, needs_toolchain, without_a_path_for_each_condition
+):
     ctx = replay_project(tmp_path, WIDE, COMPUTED, BIASED_HEADER)
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.INCONCLUSIVE and f"nondet_int()={SPECIAL}" in result.summary, result.summary
@@ -91,7 +98,9 @@ IN_THE_HARNESS_ONLY = f"""unsigned mixed = (unsigned)value;
 
 
 @pytest.mark.parametrize("option, outcome", [((), Outcome.INCONCLUSIVE), ((native_replay.NO_INLINING,), Outcome.PASS)])
-def test_a_comparison_that_inlining_makes_from_two_functions_is_followed(option, outcome, tmp_path, monkeypatch, needs_toolchain):
+def test_a_comparison_that_inlining_makes_from_two_functions_is_followed(
+    option, outcome, tmp_path, monkeypatch, needs_toolchain, without_a_path_for_each_condition
+):
     monkeypatch.setattr(native_replay, "REPORTS_COMPARISONS", (*native_replay.REPORTS_COMPARISONS, *option))
     result = run_cbmc(replay_project(tmp_path, WIDE.replace("100000", "1000000000"), SPREAD_OVER_TWO_FUNCTIONS, BIASED_HEADER))
     assert result.outcome is outcome, result.summary

@@ -8,6 +8,7 @@ from leanc.foundation.models import Location
 
 MAX_LINE_RANGE_SPAN = 100_000
 SATISFIED_GOAL = "satisfied"
+GOAL_OF_A_CONDITION = "condition '"
 
 
 def _parse_line_numbers(line_spec: Any) -> set[int]:
@@ -38,6 +39,10 @@ def _goal_lines(goal: dict, file: str, location: Location | None) -> set[int]:
     if not lines and location is not None and location.line is not None:
         lines.add(location.line)
     return lines
+
+
+def goals_of_blocks(goals: list[dict]) -> list[dict]:
+    return [goal for goal in goals if not str(goal.get("description")).startswith(GOAL_OF_A_CONDITION)]
 
 
 def coverage_by_file(goals: list[dict], files: list[str]) -> dict[str, dict]:

@@ -24,7 +24,7 @@ __all__ = [
     "run_endings",
 ]
 
-MAX_PATHS = 32
+MAX_PATHS = 64
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 MAX_CONSTANTS = 4096
 MOST_NUMBERS_OF_A_RUN = 128

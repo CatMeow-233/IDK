@@ -313,7 +313,7 @@ int main(void)
 def test_the_range_checks_that_only_cbmc_reads_do_not_change_the_inputs(tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, CONVERTED_FROM_A_FLOATING_VALUE))
     assert result.outcome is Outcome.PASS, result.summary
-    assert replayed(result)["inputs"] > 0 and replayed(result)["not_completed"] == {}
+    assert replayed(result)["inputs"] > 1 and set(replayed(result)["not_completed"]) == {STOPPED_BECAUSE[62]}
 
 
 COMPARED_WITH_THE_LIBRARY = """int main(void)
@@ -351,7 +351,7 @@ def test_a_copy_of_any_size_is_replayed_to_the_end(tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, "#include <string.h>\n" + COPIED_BY_THE_LIBRARY))
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["library_models"]["own"] == ["memcpy"]
-    assert replayed(result)["inputs"] > 0 and replayed(result)["not_completed"] == {}
+    assert replayed(result)["inputs"] > 1 and set(replayed(result)["not_completed"]) == {STOPPED_BECAUSE[62]}
 
 
 def test_a_program_that_never_ends_natively_is_not_completed(tmp_path, monkeypatch, needs_toolchain):

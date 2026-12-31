@@ -41,6 +41,8 @@ SHOW_BYTE_OPERATIONS = "--show-byte-ops"
 JSON_OUTPUT = "--json-ui"
 CHARACTERS_OF_A_TURN = 8
 COVERAGE_CRITERION = ("--cover", "location")
+WITHOUT_THOSE_OF_ASSERTIONS = "--cover-failed-assertions"
+EVERY_CONDITION = ("--cover", "condition", WITHOUT_THOSE_OF_ASSERTIONS)
 PRINT_COVERING_PATHS = ("--show-test-suite", "--trace")
 MALLOC_MAY_FAIL_FLAGS = ("--malloc-may-fail", "--malloc-fail-null")
 NO_MALLOC_MAY_FAIL_FLAG = "--no-malloc-may-fail"
@@ -50,13 +52,14 @@ _CBMC_MAJOR_RE = re.compile(r"^\s*(\d+)\.")
 SLICE_FORMULA = "--slice-formula"
 ONLY_UNWINDING_ASSERTIONS = ("--no-assertions", SLICE_FORMULA)
 
-Mode = Literal["verify", "stores", "pointers", "bounds", "vacuity", "sliced", "coverage", "paths"]
-MODES: tuple[str, ...] = ("verify", "stores", "pointers", "bounds", "vacuity", "sliced", "coverage", "paths")
+Mode = Literal["verify", "stores", "pointers", "bounds", "vacuity", "sliced", "coverage", "paths", "block_paths"]
+MODES: tuple[str, ...] = ("verify", "stores", "pointers", "bounds", "vacuity", "sliced", "coverage", "paths", "block_paths")
 VERIFY_MODES = ("verify", "stores", "pointers")
 MODES_WITH_THE_TEXT_SCANS = (*VERIFY_MODES, "bounds")
 VACUITY_MODES = ("vacuity", "sliced")
 APPROVED_BOUNDS: Mapping[str, int] = {}
-COVER_MODES = ("coverage", "paths")
+PATH_MODES = ("paths", "block_paths")
+COVER_MODES = ("coverage", *PATH_MODES)
 
 
 def cbmc_major(version: str | None) -> int | None:
@@ -85,7 +88,8 @@ def _mode_args(spec: Spec, mode: Mode, *, needs_every_check: bool) -> list[str]:
         return [*ONLY_UNWINDING_ASSERTIONS]
     if mode in VERIFY_MODES:
         return [*_property_check_flags(spec), *([RETAIN_TRIVIAL_CHECKS] if needs_every_check else []), SHOW_POINTS_TO_SETS]
-    return [*COVERAGE_CRITERION, *(PRINT_COVERING_PATHS if mode == "paths" else ())]
+    conditions = EVERY_CONDITION if mode == "paths" else ()
+    return [*COVERAGE_CRITERION, *conditions, *(PRINT_COVERING_PATHS if mode in PATH_MODES else ())]
 
 
 def _cbmc_accepts_unwinding_assertions(mode: Mode) -> bool:
