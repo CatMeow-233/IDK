@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -9,12 +9,12 @@ from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY
 from leanc.rules.clang_nodes import (
     BINARY_OPERATOR, CALL, CASTS, LOAD, PARAMETER_DECL, PARENTHESES, REFERENCE, evaluated_nodes, inner, nodes,
 )
-from leanc.rules.clang_tree import Wrap, children, end_offset, hides_a_named_type, source_offset, spelled_type
+from leanc.rules.clang_tree import BIT_FIELD_MARK, Wrap, children, end_offset, hides_a_named_type, source_offset, spelled_type
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, CUT_POINTER, checked_value, copied
 from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.pointer_bytes import (
-    COPIERS, WRITERS, fields_of, library_name, pointee, pointer_before, pointers_in, record_name, records_by_name, start_of,
+    COPIERS, WRITERS, fields_of, library_name, names_of_other_types, pointee, pointer_before, pointers_in, record_name, records_by_name, start_of,
 )
 from leanc.rules.pointer_checks import points_to_an_object
 
@@ -79,19 +79,6 @@ class _Member(NamedTuple):
     dimensions: int = 0
 
 
-def _pointer_members(spelled: str, records: Records, elements: ElementKinds, path: str = "") -> Iterator[_Member]:
-    definitions = records.get(record_name(spelled), []) if LENGTH not in spelled else []
-    for record in definitions if len(definitions) == 1 else ():
-        for field in fields_of(record) if record.get("tagUsed") != UNION else ():
-            named, member = f"{path}{field.get(NAME_KEY)}", elements.written_out(spelled_type(field["type"]))
-            if NAME_KEY in field and POINTER in member:
-                yield _Member(named, pointers_in(member) * POINTER_BYTES)
-            elif NAME_KEY in field and elements.is_unknown(member.partition(LENGTH)[0].strip()):
-                yield _Member(named, None, member.count(LENGTH))
-            elif NAME_KEY in field:
-                yield from _pointer_members(member, records, elements, f"{named}.")
-
-
 def _measured_type(length: dict) -> str:
     return spelled_type(length.get("argType") or next(iter(children(length)), {}).get("type")) if length.get("name") == SIZEOF else ""
 
@@ -120,10 +107,10 @@ def _ends_in_no_member(spelled: str, members: list[_Member]) -> str:
 
     def is_no_end_in(member: _Member) -> str:
         start, place = copied(f"__builtin_offsetof({spelled}, {member.path})"), f"(({spelled} *)0)->{member.path}"
-        size, other = member.length, ""
+        size, one = member.length, POINTER_BYTES
         if size is None:
-            size, other = copied(f"sizeof({place})"), _is_another_kind(f"{place}{FIRST * member.dimensions}", IS_NO_POINTER)
-        return f"({other}{end} < {start} || {end} - {start} >= {size} || ({end} - {start}) {IS_WHOLE})"
+            size, one = copied(f"sizeof({place})"), copied(f"sizeof({place}{FIRST * member.dimensions})")
+        return f"({end} < {start} || {end} - {start} >= {size} || ({end} - {start}) % {one} == 0)"
 
     return " && ".join(map(is_no_end_in, members))
 
@@ -140,6 +127,7 @@ class _Checks:
     data: bytes
     elements: ElementKinds
     records: Records
+    names_of_other_types: Collection[str]
     hides_a_type: bool
 
     def code(self, node: dict) -> str:
@@ -152,27 +140,46 @@ class _Checks:
         definitions = self.records.get(record_name(spelled), [])
         members = [self.elements.written_out(spelled_type(field["type"])) for record in definitions for field in fields_of(record)]
         holds_a_pointer = any(POINTER in member or self.elements.is_unknown(member) or record_name(member) in self.records for member in members)
-        return POINTER not in spelled and (self.hides_a_type or (len(definitions) > 1 and holds_a_pointer))
+        names_another = self.hides_a_type or spelled.partition(LENGTH)[0] in self.names_of_other_types
+        return POINTER not in spelled and (names_another or (len(definitions) > 1 and holds_a_pointer))
+
+    def is_unknown(self, spelled: str) -> bool:
+        is_a_record = LENGTH not in spelled and self.elements.is_a_record(spelled)
+        return self.elements.is_unknown(spelled) or (is_a_record and self.may_name_two_types(spelled))
+
+    def pointer_members(self, spelled: str, path: str = "") -> Iterator[_Member]:
+        definitions = self.records.get(record_name(spelled), []) if LENGTH not in spelled else []
+        for record in definitions if len(definitions) == 1 else ():
+            for field in fields_of(record) if record.get("tagUsed") != UNION else ():
+                named, member = f"{path}{field.get(NAME_KEY)}", self.elements.written_out(spelled_type(field["type"]))
+                if NAME_KEY not in field or BIT_FIELD_MARK in field:
+                    continue
+                if POINTER in member:
+                    yield _Member(named, pointers_in(member) * POINTER_BYTES)
+                elif self.is_unknown(member.partition(LENGTH)[0].strip()):
+                    yield _Member(named, None, member.count(LENGTH))
+                else:
+                    yield from self.pointer_members(member, f"{named}.")
 
     def unless(self, starts: list[dict], types: list[str], is_another: str) -> str:
-        return "".join(_is_another_kind(self.element(start), is_another) for start, spelled in zip(starts, types) if self.elements.is_unknown(spelled))
+        return "".join(_is_another_kind(self.element(start), is_another) for start, spelled in zip(starts, types) if self.is_unknown(spelled))
 
     def of(self, places: list[dict], length: dict) -> Iterator[Wrap]:
         starts = list(map(start_of, places))
-        types, unknown = [self.elements.written_out(pointee(start)) for start in starts], self.elements.is_unknown
+        types, unknown = [self.elements.written_out(pointee(start)) for start in starts], self.is_unknown
         moved = [place for place, start in zip(places, starts) if _is_moved_by_bytes(place, pointee(start))]
         size = _size_that_counts(length, types[0], self.elements)
-        if size is not None and not (moved or unknown(types[0])):
+        if size is not None and not (moved or self.elements.is_unknown(types[0])):
             if self.may_name_two_types(types[0]):
                 one = copied(f"sizeof({self.element(starts[0])})")
                 yield checked_value(length, SIZE_TYPE, f"{copied(self.code(size))} % {one} == 0", CUT_POINTER)
             return
-        if all(POINTER in spelled or unknown(spelled) for spelled in types):
+        if all(POINTER in spelled or self.elements.is_unknown(spelled) for spelled in types):
             other = self.unless(starts, types, IS_NO_POINTER)
             yield checked_value(length, SIZE_TYPE, f"{other}{CHECKED_VALUE} {IS_WHOLE}", CUT_POINTER)
             for place in moved:
                 yield checked_value(place, SAME_TYPE, f"{other}__CPROVER_POINTER_OFFSET({CHECKED_VALUE}) {IS_WHOLE}", CUT_POINTER)
-        members = [list(_pointer_members(spelled, self.records, self.elements)) if HAS_A_NAME_RE.fullmatch(spelled) else [] for spelled in types]
+        members = [list(self.pointer_members(spelled)) if HAS_A_NAME_RE.fullmatch(spelled) else [] for spelled in types]
         if moved or not all(found or unknown(spelled) for found, spelled in zip(members, types)):
             return
         whole = f"{CHECKED_VALUE} % {copied(f'sizeof({self.element(starts[0])})')} == 0"
@@ -183,7 +190,7 @@ class _Checks:
 def whole_pointer_checks(code: EvaluatedCode, elements: ElementKinds) -> tuple[Wrap, ...]:
     root = code.root
     writers, checks = {**LIBRARY, **_writers_of_the_project(root)}, _Checks(
-        code.text.encode("utf-8"), elements, records_by_name([inner(root)]), hides_a_named_type(root, code.text)
+        code.text.encode("utf-8"), elements, records_by_name([inner(root)]), names_of_other_types(inner(root)), hides_a_named_type(root, code.text)
     )
     found: list[Wrap] = []
     for call, is_constant in evaluated_nodes(root):

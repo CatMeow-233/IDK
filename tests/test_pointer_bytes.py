@@ -70,6 +70,7 @@ static void add(char *place, unsigned long n) { place += 0; n++; memset(place, 0
 """
 PLACES = "struct held held = {1, first, {2, {first}}}, kept = held, rows[2] = {held, held}; struct { int a, b; } numbers; union either either; int *from = &first[1], *to = first, *one[1] = {first}, *other[1] = {second}, *places[3] = {first, first, first}, *others[3] = {second, second, second}; unsigned low; int k = nondet_int();"
 SHORT = "struct held { int used, more, part; }"
+KEPT = "typedef struct { char *text; int size; } entry; entry all[2] = {{0}}, *own = all;"
 COPIED_LENGTHS = {
     f"{{ {SHORT}; memset(&held, 0, sizeof(struct held)); }}": True,
     f"{{ {SHORT} part = {{0}}; memcpy(&held, &part, sizeof part); }}": True,
@@ -82,6 +83,15 @@ COPIED_LENGTHS = {
     f"{{ {SHORT} own = {{1, 2, 3}}, other = own; memcpy(&own, &other, sizeof(struct held)); memset(&own, 0, sizeof own); }}": False,
     "{ struct held { int used, *cell; } own = {1, first}, other = own; memcpy(&own, &other, sizeof own); memset(&own, 0, sizeof(struct held)); }": False,
     f"memset(rows, 0, sizeof rows); memset(&held, 0, sizeof(struct held)); {{ {SHORT}; memset(rows, 0, sizeof rows); }}": False,
+    "typedef struct held entry; entry own = {0}; { typedef enum { NONE, SOME } entry; memset(&own, 0, sizeof(entry)); }": True,
+    f"{KEPT} {{ typedef enum {{ NONE, SOME }} entry; memset(own, 0, sizeof(entry)); }}": True,
+    f"{KEPT} {{ typedef enum {{ NONE, SOME }} entry; entry none = NONE; memcpy(own, &none, sizeof none); }}": True,
+    f"{KEPT} {{ typedef struct held entry; entry *other = &held; memset(own, 0, 4); memset(other, 0, sizeof(entry)); }}": True,
+    f"{KEPT} {{ typedef enum {{ NONE, SOME }} entry; entry kind = SOME; memset(&kind, 0, sizeof(entry)); }} memset(own, 0, sizeof *own); memset(own, 0, 16);": False,
+    f"{KEPT} {{ typedef struct {{ int part; }} entry; entry one = {{1}}; (void)one; }} memset(own, 0, 4);": True,
+    f"{KEPT} {{ typedef struct {{ int part; }} entry; entry one = {{1}}; (void)one; }} struct box {{ long id; entry in; }} box = {{1, *own}}; memset(&box, 0, 12);": True,
+    f"{KEPT} {{ typedef struct {{ int part; }} entry; entry one = {{1}}; (void)one; }} struct box {{ long id; entry in; int more : 4; }} box = {{1, *own}}; memset(&box, 0, 8); memset(&box, 0, 24);": False,
+    f"(void)({SHORT} *)0; memset(&held, 0, 12);": True,
     "(void)sizeof(struct fresh { int part; }); memset(&held, 0, sizeof(struct held)); memcpy(rows, &kept, 1 * sizeof kept);": False,
     "memcpy(&to, &from, sizeof *to);": True,
     "memmove(places, places + 1, k == 1 ? 4 : 8);": True,
@@ -111,7 +121,8 @@ COPIED_LENGTHS = {
     "memcpy(&to, &from, sizeof to);": False,
     "copy(&to, &from, sizeof to); copy(&low, &from, sizeof low); clear(&low, sizeof low); add((char *)&to, 7);": False,
     "memcpy(&held, &kept, sizeof held); memset(rows, 0, sizeof rows); memcpy(rows, &held, 20); memset(&held, 0, sizeof held.used);": False,
-    "struct held { char *text; int size; } text = {0, 0}, *place = &text; memset(place, 0, 12); memset(place, 0, 2);": False,
+    "struct held { char *text; int size; } text = {0, 0}, *place = &text; memset(place, 0, 16); memset(place, 0, sizeof *place);": False,
+    "struct held { char *text; int size; } text = {0, 0}, *place = &text; memset(place, 0, 2);": True,
     "memmove(&rows[0], &rows[1], sizeof rows[0]); memset(&numbers, 0, 5); memset(&either, 0, 4);": False,
     "memcpy((char *)places + 8, (char *)others + 8, 16);": False,
     "memset(places, 0, sizeof places); memset(places + 1, 0, 2 * sizeof *places); memset(&low, 0, sizeof low);": False,
