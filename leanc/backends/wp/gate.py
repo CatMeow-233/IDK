@@ -23,6 +23,7 @@ from leanc.backends.wp.build_target import query_build_target
 from leanc.backends.wp.clang_agreement import UnitTexts, disagreement_with_clang
 from leanc.backends.wp.compile_flags import COMPILE_FLAGS_DETAIL, classify_wp_compile_flags
 from leanc.backends.wp.console import warning_facts
+from leanc.backends.wp.contract_replay import disagreements_with_runs
 from leanc.backends.wp.entered_files import (
     ENTERED_FILES_CONSEQUENCE, FRAMA_C_TEXT_DIR, clang_trace_argv, entered_files_problem, frama_c_unit_files, include_list_path,
     kept_text, reserved_name_problem, without_macro_lines,
@@ -55,7 +56,6 @@ from leanc.backends.wp.model_gaps import (
     MODEL_GAPS_DETAIL, ModelGap, enums_read_as_one, gap_details, gaps_in_code, misread_enum_constants, overridden_initializers,
     read_types, words_read_differently,
 )
-from leanc.backends.wp.precondition_witness import witness_precondition
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
 from leanc.backends.wp.syntax_trees import global_variables, project_declarations
 from leanc.backends.wp.verdict import ProofEvidence, Verdict, excerpt, final_verdict, first_stop
@@ -146,17 +146,18 @@ class _WpRun(WpGate):
         verdict = self._compare_with_clang(proof) or repeat_smoke_tests(self, proof) or final_verdict(evidence)
         if verdict.outcome is not Outcome.PASS:
             return verdict
-        verdict = self._judge_library_contracts(evidence)
-        if verdict.outcome is Outcome.PASS:
-            seen_by_frama_c = {unit.source: unit.annotation_pass for unit in self.unit_texts}
-            self.details["precondition_witness"] = witness_precondition(self, seen_by_frama_c)
-        return verdict
+        annotation_passes = {unit.source: unit.annotation_pass for unit in self.unit_texts}
+        verdict = self._judge_library_contracts(evidence, list(annotation_passes.values()))
+        if verdict.outcome is not Outcome.PASS:
+            return verdict
+        return self._verdict_with_gaps(evidence, disagreements_with_runs(self, annotation_passes))
 
-    def _judge_library_contracts(self, evidence: ProofEvidence) -> Verdict:
-        annotation_passes = [unit.annotation_pass for unit in self.unit_texts]
+    def _judge_library_contracts(self, evidence: ProofEvidence, annotation_passes: list[str]) -> Verdict:
         assumed = list_assumed_properties(self, annotation_passes)
         self.details["assumed_properties"] = assumed
-        gaps = library_contract_gaps(self, assumed, annotation_passes)
+        return self._verdict_with_gaps(evidence, library_contract_gaps(self, assumed, annotation_passes))
+
+    def _verdict_with_gaps(self, evidence: ProofEvidence, gaps: list[ModelGap]) -> Verdict:
         self.details[MODEL_GAPS_DETAIL] = gap_details(self, gaps)
         self.failures += model_gap_failures(gaps, self.details["raw"]["wp_log"])
         self.diagnostics += [failure_diagnostic(failure) for failure in self.failures]

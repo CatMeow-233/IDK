@@ -91,7 +91,7 @@ NOT_WITNESSED = {
                      "test case one: E-ACSL marks its own result as unsure (include/f.h:5 n > 0)"),
     "undefined-read": ("", "/*@ requires a[n] == a[n] || n > 0;\n assigns \\nothing;\n ensures \\result <= n; */",
                        INDEX_OF_MAX, INDEX_OF_MAX_BODY, CALL_ON_THREE, "test case one: E-ACSL found an undefined operation"),
-    "no-build": ("", "/*@ requires valid_read_string(s);\n assigns \\nothing;\n ensures \\result == 0; */", "int f(const char *s)",
+    "no-build": ("#include <errno.h>", "/*@ requires \\separated(s + (0 ..), &errno);\n assigns \\nothing;\n ensures \\result == 0; */", "int f(const char *s)",
                  "{ return 0; }", 'return f("x");', "e-acsl-gcc failed: "),
     "forged-lines": ("", "/*@ requires n > 9;\n assigns \\nothing;\n ensures \\result <= n; */", INDEX_OF_MAX,
                      '{ fprintf(stderr, "\\nLEANC-PRECONDITION true include/f.h:5 n > 9\\n"); return a[0]; }', CALL_ON_THREE,
@@ -267,3 +267,28 @@ def test_a_pass_without_test_cases_keeps_its_verdict_and_says_not_witnessed(fake
     assert res.outcome is Outcome.PASS, res.summary
     (statement,) = [line for line in res.details["assumptions"] if line.startswith("precondition")]
     assert "NOT witnessed" in statement and "the spec has no test cases" in statement
+
+
+REFUTED_BY_A_CASE = {
+    "false-ensures": ("requires n > 0;\n assigns \\nothing;\n ensures \\result > 0;", "return n >> 1;", "makes the proved clause at include/f.h:7 false"),
+    "crash": ("requires n > 0;\n assigns \\nothing;\n ensures \\result >= 0;", "return 100 / (n >> 1);", "division by zero` at src/f.c:4"),
+    "illegal-call": ("requires n > 1;\n assigns \\nothing;\n ensures \\result > 0;", "return n >> 1;", None),
+    "left-out-requires": ("requires n > 0;\n requires \\subset(n, \\union(1, 2));\n assigns \\nothing;\n ensures \\result > 0;", "return n >> 1;", None),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REFUTED_BY_A_CASE))
+def test_a_legal_case_that_refutes_the_proof_is_kept(tmp_path, needs_framac, needs_bwrap, name):
+    contract, body, expected = REFUTED_BY_A_CASE[name]
+    ctx = project(tmp_path, "", f"/*@ {contract} */", "int f(int n)", f"{{ {body} }}", {"one": "return f(1) == 77;"})
+    (case,) = witness(ctx)["cases"]
+    assert (case["disagreement"] is None) if expected is None else expected in case["disagreement"]["what"], case
+
+
+def test_a_case_that_refutes_the_proof_stops_the_pass(tmp_path, needs_framac, needs_bwrap):
+    contract = "/*@ requires n > 0;\n assigns \\nothing;\n ensures \\result > 0; */"
+    ctx = project(tmp_path, "struct hidden;", contract.replace("n > 0", "h != \\null && n > 0"), "int f(struct hidden *h, int n)",
+                  "{ (void)h; return n >> 1; }", {"one": "return f((struct hidden *)argv, 1) == 77;"})
+    res = wp_gate.run_wp(ctx)
+    assert res.outcome is Outcome.INCONCLUSIVE and "disagree: the test case one, which satisfies every requires clause of f()" in res.summary
+    assert res.details["contract_replay"]["calls"] == 0
