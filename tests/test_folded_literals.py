@@ -5,7 +5,10 @@ from array_length_support import START, is_misread_at
 from clang_tree_support import problems_at_lines
 from enum_operand_support import SOURCE, converted, enum_context, is_refused_at
 from front_end_words_support import cbmc_agrees, cbmc_disagrees, run_in
+from record_layout_support import HARNESS, layout_project, tally_source
 
+from leanc.backends.cbmc import run_cbmc
+from leanc.foundation.status import Outcome
 from leanc.rules.folded_literals import FOLDED_LITERAL, STORED_IN_A_LITERAL
 from leanc.toolchain.tools import find_clang
 
@@ -94,6 +97,7 @@ STORES = [
     "(int){n} = 5", "((int){n}) += 5", "(int){n} *= 5", "(int){n}++", "--(int){n}", "(struct point){n, 2}.x = 5", "((struct line){{n, 2}, {3, 4}}).from.x = 5",
     "((union word){n}).i = 5", "((int[2]){n, 2})[0] = 5", "0[(int[2]){n, 2}] = 5", "*(int[2]){n, 2} = 5", "((struct point[1]){{n, 2}})->x = 5",
     "__extension__ (int){n} = 5", "((lanes){n, 2, 3, 4})[0] = 5", "(struct line){{n, 2}, {3, 4}}.from.x--", "(int){known} = 5",
+    "_Generic(1, int: (int){n}) = 5", "__builtin_choose_expr(1, (int){n}, n) = 5",
 ]
 KEPT = [
     "*&(int){n} = 5", "(&(struct point){n, 2})->x = 5", "put((int[2]){n, 2})", "put(&(struct point){n, 2}.x)", "for (int *p = (int[2]){n, 2}; *p != 9; *p = 9) { }",
@@ -121,3 +125,12 @@ def test_a_literal_with_an_address_keeps_its_own_value(tmp_path, code):
     result, _ = converted(enum_context(tmp_path), f"{START}{text}")
     assert isinstance(result, str), result
     assert cbmc_agrees(tmp_path, text)
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+def test_no_counterexample_comes_from_a_store_in_a_literal_of_a_condition(tmp_path):
+    called = "    unsigned total = w_tally("
+    looked_at = "    int n = 1, seen = 0;\n    if (((int){n} = 6) > 3) {\n        seen = 1;\n    }\n    assert(n == 1 && seen == 1);\n"
+    result = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=HARNESS.replace(called, f"{looked_at}{called}")))
+    assert result.outcome is Outcome.INCONCLUSIVE and not result.failures, result.summary
+    assert STORED_IN_A_LITERAL.format(code="(int){n} = 6") in result.summary

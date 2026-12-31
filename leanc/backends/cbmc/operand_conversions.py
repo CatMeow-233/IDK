@@ -313,9 +313,9 @@ class _Unit:
         ends = failing_ends(root)
         refuse_unprototyped_calls(root, view)
         refuse_function_pointers_of_another_type(root, view)
+        refuse_stores_in_literals(root, view)
         refuse_outliving_temporaries(root, view)
         refuse_folded_literals(root, view)
-        refuse_stores_in_literals(root, view)
         refuse_hidden_quotients(root, view)
         code = EvaluatedCode.of(root, view, elements.integers)
         written = (
