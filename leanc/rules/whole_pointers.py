@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY
+from leanc.rules import clang_tree
 from leanc.rules.clang_nodes import (
     BINARY_OPERATOR, CALL, CASTS, LOAD, PARAMETER_DECL, PARENTHESES, REFERENCE, evaluated_nodes, inner, nodes,
 )
@@ -23,7 +24,7 @@ __all__ = ["as_a_count", "whole_pointer_checks"]
 POINTER, UNION, SIZEOF, LENGTH, FIRST, KEEPS_WHOLE_POINTERS = "*", "union", "sizeof", "[", "[0]", frozenset({"IntegralCast", "NoOp"})
 POINTER_BYTES = 8
 SIZE_TYPE, SAME_TYPE = "unsigned long", "__auto_type"
-IS_WHOLE = f"% {POINTER_BYTES} == 0"
+IS_WHOLE, IS_NOTHING, OTHER_ALIGNMENTS = f"% {POINTER_BYTES} == 0", "== 0", frozenset({"PackedAttr", "MaxFieldAlignmentAttr", "AlignedAttr"})
 IS_NO_POINTER, IS_NO_RECORD = "!= 5", "< 12"
 HAS_A_NAME_RE = re.compile(r"(?:struct )?\w+")
 
@@ -102,7 +103,7 @@ def _is_another_kind(element: str, is_another: str) -> str:
     return f"{copied(f'__builtin_classify_type({element})')} {is_another} || "
 
 
-def _ends_in_no_member(spelled: str, members: list[_Member]) -> str:
+def _ends_in_no_member(spelled: str, members: list[_Member], keeps_pointers_whole: str) -> str:
     end = f"({CHECKED_VALUE} % {copied(f'sizeof({spelled})')})"
 
     def is_no_end_in(member: _Member) -> str:
@@ -110,7 +111,7 @@ def _ends_in_no_member(spelled: str, members: list[_Member]) -> str:
         size, one = member.length, POINTER_BYTES
         if size is None:
             size, one = copied(f"sizeof({place})"), copied(f"sizeof({place}{FIRST * member.dimensions})")
-        return f"({end} < {start} || {end} - {start} >= {size} || ({end} - {start}) % {one} == 0)"
+        return f"({end} < {start} || {end} - {start} >= {size} || ({end} - {start}) % {one} {keeps_pointers_whole})"
 
     return " && ".join(map(is_no_end_in, members))
 
@@ -129,6 +130,7 @@ class _Checks:
     records: Records
     names_of_other_types: Collection[str]
     hides_a_type: bool
+    keeps_pointers_whole: str
 
     def code(self, node: dict) -> str:
         return " ".join(self.data[source_offset(node) : end_offset(node)].decode("utf-8").split())
@@ -184,15 +186,17 @@ class _Checks:
             return
         element = self.element(starts[0])
         named = types[0] if HAS_A_NAME_RE.fullmatch(types[0]) else f"__typeof__({element})"
-        whole = f"{CHECKED_VALUE} % {copied(f'sizeof({element})')} == 0"
-        inside = whole if any(map(unknown, types)) else _ends_in_no_member(named, members[0])
+        whole = f"{CHECKED_VALUE} % {copied(f'sizeof({element})')} {self.keeps_pointers_whole}"
+        inside = whole if any(map(unknown, types)) else _ends_in_no_member(named, members[0], self.keeps_pointers_whole)
         yield checked_value(length, SIZE_TYPE, f"{self.unless(starts, types, IS_NO_RECORD)}{inside}", CUT_POINTER)
 
 
 def whole_pointer_checks(code: EvaluatedCode, elements: ElementKinds) -> tuple[Wrap, ...]:
-    root = code.root
+    root, hides_a_type = code.root, hides_a_named_type(code.root, code.text)
+    may_split_eight_bytes = hides_a_type or any(node["kind"] in OTHER_ALIGNMENTS for node in clang_tree.nodes(root))
     writers, checks = {**LIBRARY, **_writers_of_the_project(root)}, _Checks(
-        code.text.encode("utf-8"), elements, records_by_name([inner(root)]), names_of_other_types(inner(root)), hides_a_named_type(root, code.text)
+        code.text.encode("utf-8"), elements, records_by_name([inner(root)]), names_of_other_types(inner(root)), hides_a_type,
+        IS_NOTHING if may_split_eight_bytes else IS_WHOLE,
     )
     found: list[Wrap] = []
     for call, is_constant in evaluated_nodes(root):
