@@ -5,7 +5,7 @@ from collections.abc import Iterator
 
 from leanc.lang.clang_ast import PLACE_KEY
 from leanc.rules.clang_nodes import CALL, Unit, called_function, nodes
-from leanc.rules.clang_tree import IntegerType, MisreadCode, RefusedCode, Wrap, children, end_offset, shown_code, source_offset, spelled_type
+from leanc.rules.clang_tree import INT_BITS, IntegerType, MisreadCode, RefusedCode, Wrap, children, end_offset, shown_code, source_offset, spelled_type
 from leanc.rules.known_forms import ATOMIC_ACCESS, LOCKED_ACCESSES
 from leanc.rules.member_arrays import UNKNOWN_KIND, ElementKinds
 from leanc.rules.typeof_types import names_of_types
@@ -14,9 +14,9 @@ __all__ = ["atomic_accesses", "exact_atomics"]
 
 EXCHANGE, COMPARE_EXCHANGE = "__atomic_exchange", "__atomic_compare_exchange"
 KEPT = "__VERIFIER_atomic_"
-PLACE, NEW, OLD = (f"{KEPT}{name}" for name in ("place", "new", "old"))
+PLACE, OLD = (f"{KEPT}{name}" for name in ("place", "old"))
+ATOMIC_CALLS = frozenset({*LOCKED_ACCESSES, "__atomic_clear", "__atomic_thread_fence", "__atomic_signal_fence", "__sync_synchronize"})
 BITS_OF_A_FLOAT = {"float": "unsigned int", "double": "unsigned long"}
-UNSIGNED = {"char": "unsigned char", "signed char": "unsigned char"}
 _SUM_RE = re.compile(r"__atomic_(?:fetch_(?:add|sub)|(?:add|sub)_fetch)|__sync_(?:fetch_and_(?:add|sub)|(?:add|sub)_and_fetch)_\d+")
 NAME_IN_USE = f"the text holds a name that starts with {KEPT}, like the names in the code that Lean C writes around an atomic built-in"
 UNKNOWN_TYPE = (
@@ -29,19 +29,18 @@ def _around(node: dict, opening: str, closing: str) -> Wrap:
     return Wrap(source_offset(node), end_offset(node), opening, closing)
 
 
-def _exchange(call: dict, value: dict, result: dict, text: str) -> tuple[Wrap, ...]:
-    spelled = " ".join(text.encode("utf-8")[source_offset(result) : end_offset(result)].decode("utf-8").split())
+def _exchange(call: dict, slot: dict, value: dict, result: dict, text: str) -> tuple[Wrap, ...]:
+    spelled = " ".join(text.encode("utf-8")[source_offset(slot) : end_offset(slot)].decode("utf-8").split())
     return (
-        _around(call, f"({{ __typeof__(&({spelled})[0]) {PLACE}; __typeof__(*{PLACE}) {NEW}, {OLD}; ", f"; *{PLACE} = {OLD}; (void)0; }})"),
-        _around(value, f"({NEW} = *(", f"), &{NEW})"),
+        _around(call, f"({{ __typeof__(&({spelled})[0]) {PLACE}; __typeof__(*{PLACE}) {OLD}; ", f"; __atomic_store({PLACE}, &{OLD}, 5); }})"),
+        _around(value, "(&*(", "))"),
         _around(result, f"({PLACE} = (", f"), &{OLD})"),
     )
 
 
 def _wrapping_sum(call: dict, pointer: dict, operand: dict, signed: str) -> tuple[Wrap, ...]:
-    unsigned = UNSIGNED.get(signed, f"unsigned {signed}")
     return (
-        _around(call, f"(({signed})", ")"), _around(pointer, f"(({unsigned} *)(", "))"), _around(operand, f"(({unsigned})({signed})(", "))"),
+        _around(call, f"(({signed})", ")"), _around(pointer, f"((unsigned {signed} *)(", "))"), _around(operand, f"((unsigned {signed})({signed})(", "))"),
     )
 
 
@@ -52,9 +51,13 @@ def _compared_bytes(call: dict, pointers: list[dict], text: str, kinds: frozense
         yield from (_around(pointer, f"(({bits} *)(", "))") for pointer in pointers)
 
 
+def _overflows(integer: IntegerType) -> bool:
+    return integer.signed and integer.bits >= INT_BITS
+
+
 def _name(node: dict) -> str:
     called = called_function(node) if node["kind"] == CALL else None
-    return node["name"] if node["kind"] == ATOMIC_ACCESS else called if called in LOCKED_ACCESSES else ""
+    return node["name"] if node["kind"] == ATOMIC_ACCESS else called if called in ATOMIC_CALLS else ""
 
 
 def atomic_accesses(unit: Unit) -> list[str]:
@@ -65,11 +68,11 @@ def _written_out(root: dict, text: str, integers: dict[str, IntegerType], *, sum
     for node, name in ((node, name) for node in nodes(root) if (name := _name(node))):
         arguments = children(node)[1:] if node["kind"] == CALL else sorted(children(node), key=source_offset)
         if name == EXCHANGE:
-            yield from _exchange(node, *arguments[1:3], text)
+            yield from _exchange(node, *arguments[:3], text)
         elif name == COMPARE_EXCHANGE:
             compared = spelled_type(arguments[0]["type"]).removesuffix("*").strip()
             yield from _compared_bytes(node, arguments[:3], text, ElementKinds(names_of_types(root), integers).of(compared))
-        elif sums_may_wrap and _SUM_RE.fullmatch(name) and (integer := integers.get(spelled_type(node["type"]))) is not None and integer.signed:
+        elif sums_may_wrap and _SUM_RE.fullmatch(name) and (integer := integers.get(spelled_type(node["type"]))) is not None and _overflows(integer):
             yield from _wrapping_sum(node, *arguments[:2], integer.name)
 
 

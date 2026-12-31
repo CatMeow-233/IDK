@@ -11,7 +11,10 @@ from leanc.rules.atomic_built_ins import KEPT, NAME_IN_USE
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
-DECLARATIONS = "typedef float level; struct pair { _Alignas(8) int one; int two; }; static int step(int *k) { return (*k)++; }\n"
+DECLARATIONS = (
+    "typedef float level; struct pair { _Alignas(8) int one; int two; }; static int step(int *k) { return (*k)++; }\n"
+    "struct ring { int slots[3]; int head; }; static void swap(int *slot, void *value, void *old) { __atomic_exchange(slot, value, old, 5); }\n"
+)
 SUMS = {
     "__atomic_fetch_add({place}, {step}, 5)": ("v", "+"), "__atomic_add_fetch({place}, {step}, 5)": ("sum", "+"), "__atomic_fetch_sub({place}, {step}, 5)": ("v", "-"),
     "__atomic_sub_fetch({place}, {step}, 5)": ("sum", "-"), "__sync_fetch_and_add({place}, {step})": ("v", "+"), "__sync_add_and_fetch({place}, {step})": ("sum", "+"),
@@ -34,6 +37,11 @@ SAME_VALUES = (
     "int k = 0, v[2] = {2147483647, 1}, by[2] = {1, 2}; __atomic_fetch_add(v + step(&k), 1, 5); __sync_fetch_and_add(v, by[step(&k)]); (void)(1 / (k == 2 && v[0] == -2147483647 + 1));",
     "int v = 5; long wide = 1l << 32; __atomic_fetch_add(&v, wide + 1, 5); (void)(1 / (v == 6)); unsigned u = 0; (void)(1 / (__atomic_sub_fetch(&u, 1, 5) == 4294967295u));",
     "int v = 1, w = 2; (void)(1 / (__atomic_add_fetch(&v, __atomic_fetch_add(&w, 1, 5), 5) == 3 && w == 3));",
+    "int v = 5; __atomic_fetch_sub(&v, -1.5f, 5); (void)(1 / (v == 6));",
+    "int slot = 1069547520, value = a; float old = 0; __atomic_exchange(&slot, &value, &old, 5); (void)(1 / (slot == a && old == 1.5f));",
+    "int slot = a, old = 0; float value = 1.5f; __atomic_exchange(&slot, &value, &old, 5); (void)(1 / (slot == 1069547520 && old == a));",
+    "int slot = a, value = 5, old = 0; __atomic_exchange(&slot, &value, &old, step(&value)); (void)(1 / (slot == 6 && old == a));",
+    "struct ring r = {{1, 2, 3}, 5}; int at = a >> 9, value = 9, old = 0; swap(&r.slots[at], &value, &old); (void)(1 / (r.slots[at] == 9 && old == 1 + at && r.head == 5));",
 )
 LOOP = """#include "tally.h"
 int tally_below(const int *a, int n, int x)
@@ -89,22 +97,26 @@ def test_every_signed_sum_is_computed_without_a_sign_where_no_check_asks_for_it(
     assert all("unsigned int" not in checked_text(tmp_path, text, (check,)).text for check in ("conversion", "unsigned-overflow"))
 
 
-@pytest.mark.parametrize("call", ["__atomic_store_n(p, 1, 5)", "__atomic_exchange_n(p, 1, 5)", "__atomic_compare_exchange(p, q, q, 0, 5, 5)", "__atomic_fetch_or(p, 1, 5)", "__atomic_fetch_add(u, 1, 5)"])
+@pytest.mark.parametrize("call", ["__atomic_store_n(p, 1, 5)", "__atomic_exchange_n(p, 1, 5)", "__atomic_compare_exchange(p, q, q, 0, 5, 5)", "__atomic_fetch_or(p, 1, 5)", "__atomic_fetch_add(u, 1, 5)", "__sync_fetch_and_add(s, 1)"])
 def test_a_built_in_that_cbmc_computes_as_the_build_stays_as_it_is(tmp_path, call):
-    text = checked_text(tmp_path, f"void f(int *p, int *q, unsigned *u) {{ {call}; }}\n", ()).text
-    assert KEPT not in text and "unsigned int *)" not in text
+    text = checked_text(tmp_path, f"void f(int *p, int *q, unsigned *u, short *s) {{ {call}; }}\n", ()).text
+    assert KEPT not in text and "*)" not in text
 
 
-def test_a_compared_type_that_is_not_known_and_a_name_of_the_inserted_code_are_refused(tmp_path):
-    unknown = "void f(void *p, int n) { typedef __typeof__(n ? 1.0f : 2) some; __typeof__(({ some x; x; })) *at = p; __atomic_compare_exchange(at, at, at, 0, 5, 5); }\n"
-    refused = checked_text(tmp_path, unknown, ()).text
+@pytest.mark.parametrize("declared", [["typedef __typeof__(n ? 1.0f : 2) some; __typeof__(({ some x; x; }))"], ["typedef float some; some", "typedef double some; some"]])
+def test_a_compared_type_that_is_not_known_or_has_two_meanings_is_refused(tmp_path, declared):
+    functions = (f"void f{at}(void *p, int n) {{ {kind} *at = p; __atomic_compare_exchange(at, at, at, 0, 5, 5); }}\n" for at, kind in enumerate(declared))
+    refused = checked_text(tmp_path, "".join(functions), ()).text
     assert isinstance(refused, ToolProblem) and refused.outcome is Outcome.INCONCLUSIVE and "`float *`" in refused.summary
-    used = checked_text(tmp_path, f"int {KEPT}new; void f(int *p) {{ __atomic_exchange(p, p, p, 5); }}\n", ()).text
+
+
+def test_a_name_of_the_inserted_code_is_refused(tmp_path):
+    used = checked_text(tmp_path, f"int {KEPT}old; void f(int *p) {{ __atomic_exchange(p, p, p, 5); }}\n", ()).text
     assert isinstance(used, ToolProblem) and NAME_IN_USE in used.summary
 
 
 @pytest.mark.usefixtures("needs_toolchain")
-@pytest.mark.parametrize("step", ["__atomic_store_n(&c, c + 1, 5)", "__sync_fetch_and_add(&c, 1)"])
+@pytest.mark.parametrize("step", ["__atomic_store_n(&c, c + 1, 5)", "__sync_fetch_and_add(&c, 1)", "__atomic_clear((_Bool *)&c, 5)", "__sync_synchronize()"])
 def test_the_inductive_gate_names_each_atomic_built_in_of_the_program(tmp_path, step):
     refused = inductive_outcome(tmp_path, LOOP.replace("@", step), CONTRACT)
     assert refused.outcome is Outcome.INCONCLUSIVE and f"{ATOMIC_BUILT_IN}: src/tally.c:7: {step.partition('(')[0]}" in refused.summary

@@ -18,8 +18,9 @@ STAGE = "inductive"
 MAX_LISTED_DETAILS = 5
 DETAIL_SEPARATOR = "; "
 ATOMIC_BUILT_IN = (
-    "goto-cc writes a function of its own for each atomic built-in, which this gate cannot tell from code of the project, so a program that uses one has no "
-    "inductive verdict; write the access without it (`count = count + 1;`), or take the gate `inductive` out of the spec: the gate `cbmc` reads atomic built-ins"
+    "goto-cc writes a function of its own for each atomic access, which this gate cannot tell from code of the project, and goto-instrument stops at "
+    "__atomic_clear and at a fence, so a program that uses one has no inductive verdict; write the access without it (`count = count + 1;`), "
+    "or take the gate `inductive` out of the spec: the gate `cbmc` reads atomic built-ins"
 )
 
 

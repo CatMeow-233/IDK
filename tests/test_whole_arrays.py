@@ -8,7 +8,7 @@ from inductive_outcome_support import inductive_outcome
 from record_layout_support import HARNESS, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.unknown_pointers import TWO_NAMES, pointers_with_two_names
+from leanc.backends.cbmc.unknown_pointers import COMPUTED, TWO_NAMES, pointers_with_two_names
 from leanc.foundation.status import Outcome
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
@@ -26,11 +26,15 @@ AT_FILE_SCOPE = (
 )
 WAYS = (
     ("", (("(int *)&open", 100), ("&open[1].id", 103), ("open[0].more", 101))),
-    ("struct rec own[3] = {{100, {101, 102}}, {103, {104, 105}}}; ", (("(int *)&own", 100), ("cell(&own, 0)", 100), ("&own[1].id", 103), ("own[0].more + 1", 102), ("(int *)((char *)&own + 4)", 101))),
+    ("struct rec own[3] = {{100, {101, 102}}, {103, {104, 105}}}; ", (("(int *)&own", 100), ("cell(&__extension__(own), 0)", 100), ("&own[1].id", 103), ("own[0].more + 1", 102), ("(int *)((char *)&own + 4)", 101))),
     ("int own[6] = {100, 101, 102, 103, 104, 105}; ", (("(int *)((char *)&own + 4)", 101), ("own + 3", 103), ("&own[5]", 105), ("*&own", 100))),
     ("union word own[2] = {{.half = {100, 101}}, {.half = {102, 103}}}; ", (("(int *)&own", 100), ("&own[1].whole", 102), ("&own[1].half[1]", 103))),
     ("struct rec (*all)[2] = &(struct rec[2]){{100, {101, 102}}, {103, {104, 105}}}, *one = *all; ", (("(int *)all", 100), ("&one[1].id", 103), ("one->more", 101), ("&(*all)[1].more[1]", 105))),
     ("struct { int only; } own[3] = {{100}, {101}, {102}}; ", (("(int *)&own", 100), ("&own[1].only", 101), ("(int *)(own + 2)", 102))),
+)
+OF_A_TEXT = (
+    'int first = a >> 9; const char *at = first ? (const char *)&"abcdef" : &"abcdef"[3]; (void)(1 / (*at == (first ? 97 : 100)));',
+    'int first = a >> 9; const char *text = "abcdef", *at = first ? text + 2 : (const char *)(&"abcdef" + 1) - 3; (void)(1 / (*at == (first ? 99 : 101)));',
 )
 SAME_MEANING = (
     "int own[4] = {1, 2, 3, 4}; __typeof__(&own) at = &own; int size = sizeof(&own) == 8 && sizeof *&own == 16 && (char *)(&own + 1) - (char *)&own == 16; (void)(1 / (size && (*at)[a] == a + 1));",
@@ -89,6 +93,7 @@ def _chosen(start: str, ways: tuple[tuple[str, int], ...], *, is_stored: bool) -
 @pytest.mark.usefixtures("needs_cbmc")
 def test_a_pointer_to_a_whole_array_and_one_to_an_element_use_their_own_element(tmp_path):
     shapes = _chosen("", AT_FILE_SCOPE, is_stored=False) + [shape for start, ways in WAYS for shape in _chosen(start, ways, is_stored=bool(start))]
+    shapes += [Shape(code, ("int",)) for code in OF_A_TEXT]
     cases = [(shape, (a,)) for shape in shapes for a in (300, 600)]
     assert native_errors(tmp_path, cases, DECLARATIONS) == [set()] * len(cases)
     as_written = model_errors(tmp_path, cases, DECLARATIONS, as_written=True)
@@ -118,6 +123,7 @@ def test_two_names_of_one_array_are_found_beside_a_known_step(offsets, is_found)
     targets = [AS_A_WHOLE.format(offsets[0]), FIRST_ELEMENT.format(offsets[1]), "unknown"]
     message = {"Pointer": "f::1::at!0@1", "PointsToSet": targets}
     assert pointers_with_two_names([message, {"messageText": "x"}], []) == (["at in f()"] if is_found else [])
+    assert pointers_with_two_names([{**message, "Pointer": "{ f::1::at!0@1 }[0]"}], []) == ([f"{COMPUTED} in f()"] if is_found else [])
     assert pointers_with_two_names([{**message, "PointsToSet": [targets[0].replace("list", '"li"'), targets[1].replace("list", '"li["')]}], []) == []
 
 

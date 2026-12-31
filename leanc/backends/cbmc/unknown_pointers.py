@@ -81,7 +81,8 @@ COPIED_POINTER = (
 )
 TWO_NAMES = (
     "CBMC knows an array by two names behind {pointers}, once as a whole and once by its first element, and can use another element of it than the "
-    "program does; declare the array as a variable (`struct rec list[2] = {{ ... }};`) instead of pointing to a literal (`&(struct rec[2]){{ ... }}`)"
+    "program does; declare the array as a variable (`struct rec list[2] = {{ ... }};`) and write `&list`, not the address of a literal "
+    "(`&(struct rec[2]){{ ... }}`) or of a selection (`&_Generic(...)`)"
 )
 
 

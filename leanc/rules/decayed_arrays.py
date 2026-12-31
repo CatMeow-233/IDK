@@ -5,8 +5,8 @@ from collections.abc import Iterator
 
 from leanc.lang.clang_ast import VAR_DECL
 from leanc.rules import clang_nodes
-from leanc.rules.clang_nodes import ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, REFERENCE, UNARY_OPERATOR, type_text, without_parentheses
-from leanc.rules.clang_tree import IMPLICIT_CAST, POINTER_CAST, Wrap, children, end_offset, nodes, source_offset, spelled_type
+from leanc.rules.clang_nodes import ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, REFERENCE, UNARY_OPERATOR, type_text
+from leanc.rules.clang_tree import IMPLICIT_CAST, POINTER_CAST, Wrap, children, end_offset, nodes, source_offset, spelled_type, without_parentheses
 from leanc.rules.inserted_checks import instead_of
 from leanc.rules.pointer_sources import is_an_array
 

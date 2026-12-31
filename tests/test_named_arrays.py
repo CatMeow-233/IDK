@@ -102,6 +102,8 @@ CALLS = {
 BUILT_INS = (
     "(void)__builtin_mul_overflow(1, 2, {});", "(void)__builtin_ssub_overflow(1, 2, {});", "int v = 1; __atomic_load(&v, {}, 5);", "int v = 1; __atomic_load({}, &v, 5);",
     "int v = 1; __atomic_store(&v, {}, 5);", "int v = 1, w = 2; __atomic_exchange(&v, {}, &w, 5);", "int v = 1, w = 2; __atomic_exchange(&v, &w, {}, 5);",
+    "int v = 1, w = 2; struct {{ int *at; }} kept = {{ {} }}; __atomic_exchange(&v, kept.at, &w, 5);",
+    "int v = 1, w = 2; struct {{ int *at; }} kept = {{ {} }}; __atomic_exchange(&v, &w, kept.at, 5);",
     "int v = 1, *e = {}; (void)__atomic_compare_exchange_n(&v, e, 2, 0, 5, 5);", "int v = 1, w = 2; (void)__atomic_compare_exchange(&v, &w, {}, 0, 5, 5);",
     "int v = 1, w = 2; (void)__atomic_compare_exchange({}, &w, &v, 0, 5, 5);", "(void)__atomic_add_fetch({}, 1, 5);",
 )

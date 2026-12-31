@@ -399,15 +399,15 @@ class _Unit:
         root, used = without_unused_library_functions(root, clang_view(text), text)
         return whole if used == text else self.read_every_function(used, root, tree, lengths)
 
-    def read_every_function(self, text: str, root: dict, tree: Unit, lengths: frozenset[str], followed: Collection[str] = ()) -> ReadUnit:
+    def read_every_function(self, text: str, root: dict, tree: Unit, lengths: frozenset[str], followed: Collection[str] | None = None) -> ReadUnit:
         view = clang_view(text)
         try:
-            decayed = self.with_decayed_arrays(text, root, tree)
+            decayed = self.with_decayed_arrays(text, root, tree) if followed is None else (text, root, tree)
             if isinstance(decayed, ToolProblem):
                 return ReadUnit(decayed, tree)
             text, root, tree = decayed
             view, elements = clang_view(text), ElementKinds(names_of_types(root), self.integers)
-            inserted = self.insertions(root, view, elements, followed)
+            inserted = self.insertions(root, view, elements, followed or ())
         except RefusedCode as refused:
             return ReadUnit(self.refused(refused, view, text), tree)
         except RecursionError:
