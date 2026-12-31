@@ -93,7 +93,7 @@ def test_only_a_literal_that_clang_folds_is_refused(tmp_path, name):
 STORES = [
     "(int){n} = 5", "((int){n}) += 5", "(int){n} *= 5", "(int){n}++", "--(int){n}", "(struct point){n, 2}.x = 5", "((struct line){{n, 2}, {3, 4}}).from.x = 5",
     "((union word){n}).i = 5", "((int[2]){n, 2})[0] = 5", "0[(int[2]){n, 2}] = 5", "*(int[2]){n, 2} = 5", "((struct point[1]){{n, 2}})->x = 5",
-    "__extension__ (int){n} = 5", "((lanes){n, 2, 3, 4})[0] = 5", "(int){known} = 5",
+    "__extension__ (int){n} = 5", "((lanes){n, 2, 3, 4})[0] = 5", "(struct line){{n, 2}, {3, 4}}.from.x--", "(int){known} = 5",
 ]
 KEPT = [
     "*&(int){n} = 5", "(&(struct point){n, 2})->x = 5", "put((int[2]){n, 2})", "put(&(struct point){n, 2}.x)", "for (int *p = (int[2]){n, 2}; *p != 9; *p = 9) { }",
