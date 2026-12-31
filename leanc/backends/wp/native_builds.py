@@ -37,6 +37,7 @@ DOUBTFUL_ANNOTATION_RE = re.compile(
     r"\\exists\b[^;]*;[^;]*&&[^;]*&&|\b(?:assumes|predicate|logic)\b.*(?:\((?:float|double)\)\s*[(\d.]|[\d.]f\b)", re.DOTALL
 )
 KEEPS_BEHAVIORS_ABOUT_NAN = "-warn-special-float none"
+ENDS_ON_BOOLEAN_CELLS = "-no-warn-invalid-bool"
 TERMS = "is_finite|is_NaN|valid_string|valid_read_string"
 TERMS_FOR_INTEGERS = "min|max|abs"
 FLOATING_RE = re.compile(r"\b(?:float|double|real)\b")
@@ -59,6 +60,7 @@ PLAN = sanitizer_plan(("address", "undefined"))
 CLAIMED_BY_WP_TOO = "-fsanitize=float-cast-overflow"
 NOT_CLAIMED_BY_WP = "-fno-sanitize=alignment,function,nonnull-attribute,pointer-overflow,returns-nonnull-attribute"
 LIMITS_OF_THE_MACHINE = frozenset({"stack-overflow", "out-of-memory", "allocation-size-too-big", RSS_LIMIT_RULE})
+REFUSED_TEXT_RE = re.compile(r"(?:User Error|Failure):\s*(.*)")
 PLACED_CLAUSE_RE = re.compile(r"((.*?):\d+) (.*)")
 
 
@@ -83,8 +85,8 @@ def _with_terms_e_acsl_reads(text: str, terms: str) -> str:
 def _problem(tool: str, proc: ProcResult) -> str | None:
     if proc.ok:
         return None
-    messages = (proc.stderr or proc.stdout).strip().splitlines() or ["no message"]
-    return proc.error or (EXPIRED if proc.timed_out else f"{tool} failed: {messages[-1]}")
+    messages = REFUSED_TEXT_RE.findall(proc.stdout) or (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["no message"]
+    return proc.error or (EXPIRED if proc.timed_out else f"{tool} failed: {messages[0]}")
 
 
 def build_with_e_acsl(
@@ -105,7 +107,7 @@ def build_with_e_acsl(
     language = " ".join([f"-std={spec.language.standard}", *includes, *preprocessor_define_args(spec.compile.defines)])
     argv = [
         E_ACSL_COMPILER, "--compile", "--quiet", "--instrumented-only", KEEPS_ARRAY_READS,
-        f"--frama-c-extra=-no-unicode {KEEPS_BEHAVIORS_ABOUT_NAN} {ENUM_TYPES_FLAG} {gate.enum_types} -e-acsl-functions={functions}",
+        f"--frama-c-extra=-no-unicode {KEEPS_BEHAVIORS_ABOUT_NAN} {ENDS_ON_BOOLEAN_CELLS} {ENUM_TYPES_FLAG} {gate.enum_types} -e-acsl-functions={functions}",
         f"--extra-cpp-args={language} -include {terms}", f"--cpp-flags={language} {SHIFTS_ROUND_DOWN} {STOPS_AT_AN_OVERFLOW} {WARNS_ABOUT_SIGNS} {flags}",
         f"--external-assert={' '.join(map(str, checks))}", f"--ocode={work / CHECKED}.c", f"--oexec-e-acsl={work / CHECKED}",
         *spec.sources.editable, *sources,

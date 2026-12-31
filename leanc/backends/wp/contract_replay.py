@@ -26,7 +26,6 @@ DEFINES = """\
 #define _GNU_SOURCE
 #define LEANC_MARKER "{marker}"
 #define LEANC_TARGET {target}
-#define LEANC_TARGET_NAME "{target}"
 #define LEANC_IS_A_REPORT(code) ((code) == {asan} || (code) == {ubsan})
 """
 NO_INPUTS = "Lean C makes no inputs for the parameters of {}()"

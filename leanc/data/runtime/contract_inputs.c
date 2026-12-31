@@ -31,7 +31,7 @@ static struct block {
 } blocks[MOST_BLOCKS];
 static size_t block_count, last_count;
 static uint64_t random_state, last_value;
-static int is_tame;
+static int is_tame, open_calls;
 
 static uint64_t next_random(void)
 {
@@ -80,9 +80,9 @@ static double some_real(void)
     }
 }
 
-void leanc_fill_reals(const char *name, void *to, size_t size, size_t count, int is_bool)
+void leanc_fill_reals(const char *name, void *to, size_t size, size_t count, int is_unsigned, int is_bool)
 {
-    (void)is_bool;
+    (void)is_unsigned, (void)is_bool;
     note_name(name);
     for (size_t i = 0; i < count; i++) {
         double value = some_real();
@@ -93,7 +93,7 @@ void leanc_fill_reals(const char *name, void *to, size_t size, size_t count, int
     }
 }
 
-void leanc_fill_integers(const char *name, void *to, size_t size, size_t count, int is_bool)
+void leanc_fill_integers(const char *name, void *to, size_t size, size_t count, int is_unsigned, int is_bool)
 {
     int ascends = below(4) == 0, ends_with_zero = count > 1 && below(2);
     unsigned unused = size < 8 ? 64 - 8 * (unsigned)size : 0;
@@ -103,7 +103,8 @@ void leanc_fill_integers(const char *name, void *to, size_t size, size_t count, 
         if (is_bool) last_value &= 1;
         if (ends_with_zero && i + 1 == count) last_value = 0;
         memcpy((char *)to + i * size, &last_value, size < 8 ? size : 8);
-        note(" %lld", (long long)((int64_t)(last_value << unused) >> unused));
+        if (is_unsigned) note(" %llu", (unsigned long long)(last_value << unused >> unused));
+        else note(" %lld", (long long)((int64_t)(last_value << unused) >> unused));
     }
 }
 
@@ -138,10 +139,16 @@ int LEANC_TARGET(void);
 __attribute__((no_instrument_function)) void __cyg_profile_func_enter(void *function, void *place)
 {
     (void)place;
-    if (function == (void *)LEANC_TARGET && shared != NULL) shared->is_inside = 1;
+    if (function != (void *)LEANC_TARGET || shared == NULL) return;
+    shared->is_inside = 1;
+    open_calls++;
 }
 
-__attribute__((no_instrument_function)) void __cyg_profile_func_exit(void *function, void *place) { (void)function, (void)place; }
+__attribute__((no_instrument_function)) void __cyg_profile_func_exit(void *function, void *place)
+{
+    (void)place;
+    open_calls -= function == (void *)LEANC_TARGET;
+}
 
 void __e_acsl_assert(int holds, __e_acsl_assert_data_t *data)
 {
@@ -155,7 +162,7 @@ void __e_acsl_assert(int holds, __e_acsl_assert_data_t *data)
     if (!shared->is_inside && !(is_known && holds)) _exit(is_known ? NOT_ALLOWED : UNDECIDED);
     if (!is_known) return;
     if (holds) {
-        if (strcmp(data->kind, "Postcondition") != 0 || strcmp(data->fct, LEANC_TARGET_NAME) != 0) return;
+        if (open_calls > 0 || strcmp(data->kind, "Postcondition") != 0) return;
         for (i = 0; shared->evaluated[i] != NULL && shared->evaluated[i] != data->pred_txt; i++) {}
         if (i < MOST_CLAUSES) shared->evaluated[i] = data->pred_txt;
         return;

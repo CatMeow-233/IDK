@@ -40,12 +40,12 @@ INPUTS_TEXT = """\
 #include <stdint.h>
 #include <string.h>
 #include "{header}"
-void leanc_fill_integers(const char *name, void *to, size_t size, size_t count, int is_bool);
-void leanc_fill_reals(const char *name, void *to, size_t size, size_t count, int is_bool);
+void leanc_fill_integers(const char *name, void *to, size_t size, size_t count, int is_unsigned, int is_bool);
+void leanc_fill_reals(const char *name, void *to, size_t size, size_t count, int is_unsigned, int is_bool);
 void *leanc_block(const char *name, const char *type, size_t size, size_t *count);
 #define FILL(name, first, count) \\
     _Generic((first), float: leanc_fill_reals, double: leanc_fill_reals, long double: leanc_fill_reals, default: leanc_fill_integers) \\
-    (name, (void *)&(first), sizeof(first), count, _Generic((first), _Bool: 1, default: 0))
+    (name, (void *)&(first), sizeof(first), count, (__typeof__(first))-1 > 0, (__typeof__(first))2 == 1)
 const uint64_t leanc_integers[] = {{{integers}}};
 const size_t leanc_integer_count = sizeof leanc_integers / sizeof *leanc_integers;
 const double leanc_reals[] = {{{reals}}};

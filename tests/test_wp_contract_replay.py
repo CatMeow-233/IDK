@@ -25,6 +25,8 @@ GRID = "struct grid { int m[2][2]; };"
 WRONG = {
     "postcondition": ("int f(int n)", "requires n > 0; assigns \\nothing; ensures \\result > 0;", "return n >> 1;", "", "",
                       "makes the proved clause at include/f.h:4 false, which E-ACSL reads as `\\result > 0`", "n = 1"),
+    "largest-unsigned": ("unsigned f(unsigned n)", "requires n > 4294967294; assigns \\nothing; ensures \\result == 0;", "return n;", "", "",
+                         "makes the proved clause", "n = 4294967295"),
     "variant": ("int f(int n)", "requires 0 <= n <= 9; assigns \\nothing; ensures \\result >= 0;",
                 "/*@ loop invariant 0 <= n <= 9; loop assigns n; loop variant n; */\n    while (n >> 1 > 0) n -= n >> 2;\n    return n;",
                 "", "", "makes the proved clause at src/impl.c:6 false, which E-ACSL reads as `(old n) > n`", None),
@@ -53,9 +55,13 @@ RIGHT = {
                          "return n / 3.0;", "", "", 0),
     "float-constant": ("float f(float x)", "requires \\is_finite(x) && -8.0 <= x <= 2.0f; assigns \\nothing; ensures x > 0.1f ==> \\result == 0.1f; "
                        "ensures x <= 0.0f ==> \\result == x;", "return x > 0.1f ? 0.1f : x;", "", "", 1),
+    "boolean-members": ("_Bool f(struct state *s)", "requires \\valid(s); assigns s->on; ensures \\result == \\old(s->on) && s->on == 1;",
+                        "_Bool before = s->on;\n    s->on = 1;\n    return before;", "struct state { short count; _Bool on; };", "", 1),
     "text": ("int f(const char *s)", "requires valid_read_string(s); assigns \\nothing; ensures \\result == 1 <==> s[0] == 0;", "return !s[0];",
              "#include <string.h>", "", 1),
     "large-product-of-a-quotient": ("long f(int a, int b)", "assigns \\nothing; ensures \\result == (a / 2) * b;", "return (long)(a / 2) * b;", "", "", 1),
+    "postcondition-of-a-statement": ("int f(int n)", "requires 0 <= n <= 5; assigns \\nothing; ensures \\result == 0; ensures \\result <= n;",
+                                     "/*@ ensures n == 0; assigns n; */\n    n = 0;\n    return n > 0 ? f(n - 1) : n;", "", "", 2),
     "shifted-negative": ("int f(int x)", "assigns \\nothing; ensures \\result == (x >> 2); ensures 4 * \\result <= x;", "return x >> 2;", "", "", 2),
     "cast": ("unsigned char f(int x)", "assigns \\nothing; ensures \\result == (unsigned char)x; ensures \\result == (x & 255);",
              "return (unsigned char)x;", "", "", 2),
@@ -92,7 +98,9 @@ SAYS_NOTHING = {
                                         "ensures (\\exists integer i; 0 <= i < n && n > 9 && a[i] == a[i]) ==> \\result == 1;", "return 0;",
                                         "the contract holds a term that E-ACSL is known to evaluate wrongly"),
     "variable-arguments": ("int f(int n, ...)", "assigns \\nothing; ensures \\result == 0;", "return n;", "Lean C makes no inputs for the parameters of f()"),
-    "open-range": ("int f(int *p, int *q)", "requires \\separated(p + (0 ..), q); assigns \\nothing; ensures \\result == 0;", "return 1;", "e-acsl-gcc failed"),
+    "open-range": ("int f(int *p, int *q)", "requires \\separated(p + (0 ..), q); assigns \\nothing; ensures \\result == 0;", "return 1;", "e-acsl-gcc failed: unbounded ranges"),
+    "logic-function-of-the-library": ("unsigned long f(const char *s)", "assigns \\nothing; ensures \\result == strlen(s);", "return 0;",
+                                      "e-acsl-gcc failed: unbound logic function strlen"),
 }
 
 CONTRACT = "/*@ ensures \\result < n; */\nint __gen_e_acsl_f(unsigned int n)\n{\n  int __retres;\n  __retres = f(n);\n  {code}\n  return __retres;\n}\n"
