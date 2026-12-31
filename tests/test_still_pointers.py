@@ -188,7 +188,7 @@ def test_the_line_of_the_reason_is_named(tmp_path, why):
 
 
 def test_a_struct_that_only_a_size_declares_leaves_no_name_to_go_by(tmp_path):
-    assert _ways(tmp_path, "", "(void)sizeof(struct pair { long a, b; }); memset(&first.pair, 0, sizeof(struct pair));") == [HIDDEN_TYPE]
+    assert _ways(tmp_path, "", "memset(&first.pair, 0, sizeof(struct pair { long a, b; }));") == [HIDDEN_TYPE]
 
 
 @pytest.mark.parametrize("name", ONE_NAME_FOR_TWO_TYPES)

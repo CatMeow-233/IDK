@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
+from array_length_support import is_misread_at
 from check_agreement_support import checked_text, whole_program
 from enum_operand_support import is_refused_at
 from inductive_outcome_support import inductive_outcome
@@ -21,6 +22,7 @@ from leanc.backends.cbmc.symbol_records import cbmc_records, misread_unions
 from leanc.foundation.status import Outcome
 from leanc.rules.array_check_functions import ARRAY_STORED
 from leanc.rules.record_layout import compare_layouts
+from leanc.rules.reused_tags import DEFINED_IN_PASSING
 from leanc.rules.union_arrays import ADDED_MEMBER, CAST, MARK_OF_AN_ADDED_RECORD, MISREAD_UNION, NO_END
 from leanc.toolchain.tools import find_cbmc
 
@@ -304,17 +306,16 @@ HIDDEN_BY_AN_EXPRESSION = {
     "with a type that typeof names": "struct text t; union box *m = malloc(sizeof(union box { unsigned kind; __typeof__(t) body; })); m->kind = 1;",
     "in typeof": f"__typeof__({HOLDING_TEXT}) m; m.kind = 1;",
     "of two texts": "union box *m = malloc(sizeof(union box { unsigned kind; struct text body[2]; })); m->kind = 1;",
-    "with an object behind it": f"unsigned long size = sizeof({HOLDING_TEXT}); union box m; m.kind = size;",
-    "of a hidden struct": (
-        "unsigned long size = sizeof(struct __attribute__((packed)) page { unsigned char bytes[90]; }); "
-        "union box *m = malloc(sizeof(union box { unsigned kind; struct page body; })); m->kind = size;"
-    ),
+    "of a hidden struct": "union box *m = malloc(sizeof(union box { unsigned kind; struct __attribute__((packed)) page { unsigned char bytes[90]; } body; })); m->kind = 1;",
     "of a constant that hides another one": (
         "enum { ROOM = 3 }; struct part { char name[ROOM]; char text[90]; int end; }; { enum { ROOM = 5 }; union box { unsigned kind; struct part body; } m; m.kind = 1; }"
     ),
 }
 NOT_SET_APART = {
     "two members in one declaration": "union box *m = malloc(sizeof(union box { unsigned kind; struct text *next, body; })); m->kind = 1;",
+}
+NAMED_AGAIN = {
+    "with an object behind it": f"unsigned long size = sizeof({HOLDING_TEXT}); union box m; m.kind = size;",
     "a struct that hides another one": (
         "struct part { unsigned kind, more; }; { unsigned long size = sizeof(struct part { char bytes[90]; }); "
         "union box { unsigned kind; struct part body; } m; m.kind = size; }"
@@ -334,6 +335,12 @@ def test_the_symbol_table_shows_a_union_that_is_not_set_apart(tmp_path, name, co
         assert bool(misread_unions(symbol_table(tmp_path, file), may_name_pointers=True)) is is_found
 
 
+@pytest.mark.parametrize("name, tag", zip(NAMED_AGAIN, ("box", "part")))
+def test_a_type_that_an_expression_defines_is_not_named_again(tmp_path, name, tag):
+    text = f'# 1 "src/impl.c"\n\nstruct text {{ char letters[100]; }};\nint main(void) {{ {NAMED_AGAIN[name]} return 0; }}\n'
+    assert is_misread_at(checked_text(tmp_path, text, ()).text, 3, DEFINED_IN_PASSING.format(tag=tag, function="main"))
+
+
 HIDDEN_IN_THE_HARNESS = """#include <assert.h>
 #include <stdlib.h>
 #include "leanc.h"
@@ -342,7 +349,7 @@ struct part { unsigned kind, more; };
 int main(void)
 {
     unsigned char table[1] = {0};
-    union box *box = malloc(sizeof(union box { unsigned kind; struct TAG { char letters[8]; } body; }));
+    union box *box = malloc(sizeof(union box { unsigned kind; struct text_of_a_box { char letters[10]; } MEMBERS; }));
     union page { unsigned kind; struct part body; } page;
     box->kind = w_tally(table, 1);
     char first = box->body.letters[0];
@@ -355,10 +362,10 @@ int main(void)
 
 
 @pytest.mark.usefixtures("needs_toolchain")
-@pytest.mark.parametrize("tag, outcome", [("part", Outcome.ERROR), ("text_of_a_box", Outcome.FAIL)])
-def test_the_gate_refuses_a_union_that_is_not_set_apart(tmp_path, tag, outcome):
+@pytest.mark.parametrize("members, outcome", [("*next, body", Outcome.ERROR), ("body", Outcome.FAIL)])
+def test_the_gate_refuses_a_union_that_is_not_set_apart(tmp_path, members, outcome):
     ctx = layout_project(
-        tmp_path, source=SOURCE.replace("CLAIM", "1"), header=HEADER.replace("LETTERS", "62"), harness=HIDDEN_IN_THE_HARNESS.replace("TAG", tag),
+        tmp_path, source=SOURCE.replace("CLAIM", "1"), header=HEADER.replace("LETTERS", "62"), harness=HIDDEN_IN_THE_HARNESS.replace("MEMBERS", members),
         more_sources=(("src/clear.c", CLEAR),),
     )
     result = run_cbmc(ctx)
@@ -366,8 +373,9 @@ def test_the_gate_refuses_a_union_that_is_not_set_apart(tmp_path, tag, outcome):
 
 
 def test_a_struct_that_the_syntax_tree_hides_may_hold_an_array(tmp_path):
-    hidden = "int n = sizeof(struct text { byte n; char letters[100]; }); union { struct text text; byte raw[8]; } u = {0};"
-    text = checked_text(tmp_path, f'# 1 "src/impl.c"\ntypedef unsigned char byte; int f(void) {{ {hidden} return u.raw[0] + n; }}\n', ()).text
+    hidden = "static const unsigned long n = sizeof(struct text { byte n; char letters[100]; });"
+    union = "union { struct text text; byte raw[8]; } u = {0};"
+    text = checked_text(tmp_path, f'# 1 "src/impl.c"\ntypedef unsigned char byte; {hidden} int f(void) {{ {union} return u.raw[0] + n; }}\n', ()).text
     assert "union { union { struct text text; char lean_c_union_mark_text; }; union { byte raw[8]; char lean_c_union_mark_raw; }; } u = {{{0}}};" in text
 
 
@@ -534,11 +542,8 @@ def test_the_inductive_gate_reads_the_new_bytes(tmp_path, claim, outcome):
 
 
 @pytest.mark.usefixtures("needs_toolchain")
-@pytest.mark.parametrize("tag, outcome", [("part", Outcome.ERROR), ("text", Outcome.PASS)])
-def test_the_inductive_gate_refuses_a_union_that_is_not_set_apart(tmp_path, tag, outcome):
-    hidden = (
-        f"struct part {{ unsigned kind, more; }}; {{ unsigned long size = sizeof(struct {tag} {{ unsigned char letters[10]; }}); "
-        "union box { unsigned kind; struct part body; } *box = 0; (void)box; (void)size; }\n"
-    )
+@pytest.mark.parametrize("members, outcome", [("*next, body", Outcome.ERROR), ("body", Outcome.PASS)])
+def test_the_inductive_gate_refuses_a_union_that_is_not_set_apart(tmp_path, members, outcome):
+    hidden = f"(void)sizeof(union box {{ unsigned kind; struct text {{ unsigned char letters[10]; }} {members}; }});\n"
     result = inductive_outcome(tmp_path, COUNTED.replace("CLAIM", "1"), COUNTDOWN, in_the_harness=hidden)
     assert result.outcome is outcome and (MISREAD_UNION in result.summary) is (outcome is Outcome.ERROR), result.summary
