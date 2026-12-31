@@ -1,0 +1,11 @@
+leanc_spec: 1
+spec_id: one-state-too-many
+version: 1
+title: a list of jobs with their states
+requirement: job_count() counts the jobs that it links, whatever states it clears, and frees them
+language: {name: c, standard: c17}
+target: {function: job_count, signature: "int job_count(int first, int second, unsigned share)", returns: {type: int}}
+sources: {editable: [src/w.c], headers: [include/w.h], include_dirs: [include]}
+tests: {driver: tests/t.c, cases: [{name: one, args: []}]}
+verification: {harness: harness/h.c, unwind: 10, timeout_s: 120}
+gates: [compile, static_analysis, cbmc]
