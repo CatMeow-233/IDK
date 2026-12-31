@@ -55,6 +55,7 @@ __all__ = [
     "shown_code",
     "source_offset",
     "spelled_type",
+    "type_or_enum",
     "typedefs_of",
     "types_defined_inside",
     "with_shown_code",
@@ -217,11 +218,17 @@ def spelled_type(described: Any) -> str:
     return _QUALIFIER_RE.sub("", described.get("desugaredQualType") or described.get("qualType") or "").strip()
 
 
-def typedefs_of(root: dict) -> dict[str, set[str]]:
+def type_or_enum(described: dict) -> str:
+    spelled = spelled_type(described)
+    named = f"{ENUM_WORD} {spelled}"
+    return named if described.get("qualType") == named else spelled
+
+
+def typedefs_of(root: dict, meaning: Callable[[dict], str] = spelled_type) -> dict[str, set[str]]:
     named: dict[str, set[str]] = {}
     for node in nodes(root):
         if node["kind"] == TYPEDEF_DECL:
-            named.setdefault(node["name"], set()).add(spelled_type(node["type"]))
+            named.setdefault(node["name"], set()).add(meaning(node["type"]))
     return named
 
 

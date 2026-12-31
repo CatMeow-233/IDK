@@ -31,7 +31,7 @@ from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.byte_flows import byte_flows
 from leanc.rules.called_pointers import called_pointers
 from leanc.rules.clang_nodes import Unit
-from leanc.rules.clang_tree import IntegerType, MisreadCode, RefusedCode, Wrap, integer_types, parsed_tree, wrapped
+from leanc.rules.clang_tree import IntegerType, MisreadCode, RefusedCode, Wrap, integer_types, parsed_tree, type_or_enum, wrapped
 from leanc.rules.constant_objects import constant_objects
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.decayed_arrays import decayed_arrays
@@ -402,7 +402,7 @@ class _Unit:
             if isinstance(decayed, ToolProblem):
                 return ReadUnit(decayed, tree)
             text, root, tree = decayed
-            view, elements = clang_view(text), ElementKinds(names_of_types(root), self.integers)
+            view, elements = clang_view(text), ElementKinds(names_of_types(root, type_or_enum), self.integers)
             inserted = self.insertions(root, view, elements, followed)
         except RefusedCode as refused:
             return ReadUnit(self.refused(refused, view, text), tree)

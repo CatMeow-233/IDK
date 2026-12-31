@@ -41,6 +41,7 @@ ELEMENTS = {
     "struct { enum color { RED, BLUE } c[2]; int z; } f = {{RED}, 1}; f.z = (&f.c[0])[b & 1] == BLUE;": NONE, "struct { _Bool on[2]; int z; } f = {{0}, 1}; if ((&f.on[0])[b & 1]) f.z = 2;": NONE,
     "struct node n = {\"ab\", 5}, *all[2] = {&n, &n}; struct { struct node *list[2]; int end; } two = {{&n, &n}}; (void)&all[b & 1]->value; (void)&(&two.list[0])[b & 1]->key;": NONE,
     "*(struct inner){\"in\"}.code = 1;": NONE, "((struct inner){\"in\"}.code + 1)[b & 1] = 1;": NONE, "char *at = (struct inner){\"in\"}.code; at[b - 1] = 0;": lambda b: b > 4, "char *at = p->name, **to = &at; *to = big; at[b + 8] = 0;": NONE,
+    "typedef enum { OFF, ON } state; struct { state on[4]; int end; } f = {{OFF}, 1}; void *raw = f.on; state *at = raw; at[b - 1] = ON;": lambda b: b > 4,
 }
 UNCHANGED = (
     "d[k] = 0;", "*d = 0;", "p->name[k] = 0;", "p->last = k;", "char *at = p->name; d = at;", "char *at = &p->name[k]; d = &at[1];", "char *at = p->name; k = sizeof(at[k]) + sizeof *at;", "struct item *q = p; q->last = k;",

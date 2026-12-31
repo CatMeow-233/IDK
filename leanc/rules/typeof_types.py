@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from leanc.rules.clang_nodes import inner
 from leanc.rules.clang_tree import CODE_IN_A_TYPE, FIELD_DECL, RECORD_DECL, nodes, spelled_type, typedefs_of, with_shown_code
@@ -85,5 +85,5 @@ def _types_of_typeofs(root: dict) -> dict[str, set[str]]:
     return found
 
 
-def names_of_types(root: dict) -> dict[str, set[str]]:
-    return {**typedefs_of(root), **_types_of_typeofs(root)}
+def names_of_types(root: dict, meaning: Callable[[dict], str] = spelled_type) -> dict[str, set[str]]:
+    return {**typedefs_of(root, meaning), **_types_of_typeofs(root)}
