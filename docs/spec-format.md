@@ -51,7 +51,7 @@ tests:                              # 可信測試（受保護）
     - {name: echo, args: [echo], stdin: "abc", expect_stdout: "abc"}
   sanitizers: [address, undefined, leak]
   timeout_s: 10
-  memory_mb: 1024                   # ASan hard_rss_limit_mb
+  memory_mb: 1024                   # ASan hard_rss_limit_mb；在沒有 sanitizer 的專案建置中是位址空間的上限
   max_output_bytes: 1048576
 
 verification:                       # CBMC
