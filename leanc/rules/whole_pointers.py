@@ -26,9 +26,21 @@ POINTER_BYTES = 8
 SIZE_TYPE, SAME_TYPE = "unsigned long", "__auto_type"
 IS_WHOLE, IS_NOTHING, OTHER_ALIGNMENTS = f"% {POINTER_BYTES} == 0", "== 0", frozenset({"PackedAttr", "MaxFieldAlignmentAttr", "AlignedAttr"})
 IS_NO_POINTER, IS_NO_RECORD = "!= 5", "< 12"
-HAS_A_NAME_RE = re.compile(r"(?:struct )?\w+")
+SCOPES_OF_AN_UNNAMED_TYPE_RE = re.compile(r"(?:\w+::)+(?=\()")
+HAS_A_NAME_RE, HAS_MEMBERS_RE = re.compile(r"(?:struct )?\w+"), re.compile(r"(?:struct )?\w+|struct \(unnamed .+\)")
 
 Records = Mapping[str, list[dict]]
+
+
+def _listed_name(spelled: str) -> str:
+    return SCOPES_OF_AN_UNNAMED_TYPE_RE.sub("", record_name(spelled))
+
+
+def _records_by_listed_name(root: dict) -> Records:
+    records: dict[str, list[dict]] = {}
+    for name, found in records_by_name([inner(root)]).items():
+        records.setdefault(_listed_name(name), []).extend(found)
+    return records
 
 
 class Writer(NamedTuple):
@@ -139,9 +151,9 @@ class _Checks:
         return f"*({self.code(pointer)})"
 
     def may_name_two_types(self, spelled: str) -> bool:
-        definitions = self.records.get(record_name(spelled), [])
+        definitions = self.records.get(_listed_name(spelled), [])
         members = [self.elements.written_out(spelled_type(field["type"])) for record in definitions for field in fields_of(record)]
-        holds_a_pointer = any(POINTER in member or self.elements.is_unknown(member) or record_name(member) in self.records for member in members)
+        holds_a_pointer = any(POINTER in member or self.elements.is_unknown(member) or _listed_name(member) in self.records for member in members)
         names_another = self.hides_a_type or spelled.partition(LENGTH)[0] in self.names_of_other_types
         return POINTER not in spelled and (names_another or (len(definitions) > 1 and holds_a_pointer))
 
@@ -150,7 +162,7 @@ class _Checks:
         return self.elements.is_unknown(spelled) or (is_a_record and self.may_name_two_types(spelled))
 
     def pointer_members(self, spelled: str, path: str = "") -> Iterator[_Member]:
-        definitions = self.records.get(record_name(spelled), []) if LENGTH not in spelled else []
+        definitions = self.records.get(_listed_name(spelled), []) if LENGTH not in spelled else []
         for record in definitions if len(definitions) == 1 else ():
             for field in fields_of(record) if record.get("tagUsed") != UNION else ():
                 named, member = f"{path}{field.get(NAME_KEY)}", self.elements.written_out(spelled_type(field["type"]))
@@ -181,7 +193,7 @@ class _Checks:
             yield checked_value(length, SIZE_TYPE, f"{other}{CHECKED_VALUE} {IS_WHOLE}", CUT_POINTER)
             for place in moved:
                 yield checked_value(place, SAME_TYPE, f"{other}__CPROVER_POINTER_OFFSET({CHECKED_VALUE}) {IS_WHOLE}", CUT_POINTER)
-        members = [list(self.pointer_members(spelled)) if POINTER not in spelled else [] for spelled in types]
+        members = [list(self.pointer_members(spelled)) if HAS_MEMBERS_RE.fullmatch(spelled) else [] for spelled in types]
         if moved or not all(found or unknown(spelled) for found, spelled in zip(members, types)):
             return
         element = self.element(starts[0])
@@ -195,7 +207,7 @@ def whole_pointer_checks(code: EvaluatedCode, elements: ElementKinds) -> tuple[W
     root, hides_a_type = code.root, hides_a_named_type(code.root, code.text)
     may_split_eight_bytes = hides_a_type or any(node["kind"] in OTHER_ALIGNMENTS for node in clang_tree.nodes(root))
     writers, checks = {**LIBRARY, **_writers_of_the_project(root)}, _Checks(
-        code.text.encode("utf-8"), elements, records_by_name([inner(root)]), names_of_other_types(inner(root)), hides_a_type,
+        code.text.encode("utf-8"), elements, _records_by_listed_name(root), names_of_other_types(inner(root)), hides_a_type,
         IS_NOTHING if may_split_eight_bytes else IS_WHOLE,
     )
     found: list[Wrap] = []
