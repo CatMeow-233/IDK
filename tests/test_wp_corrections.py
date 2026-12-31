@@ -25,14 +25,28 @@ FALSE_CONTRACTS = {
     "amount": "/*@ requires 0 < n && c == 1; assigns \\nothing; ensures (n >> c) > 0; */\nstatic void amount(int n, int c) { (void)n; (void)c; }",
     "large": "/*@ assigns \\nothing; ensures \\result == 0; */\nstatic int large(void) { double d = 5e18; long n = (long)d; return n > 0; }",
     "cut": "/*@ assigns \\nothing; ensures \\truncate(0.99999999999999999999) == 1; */\nstatic void cut(void) { }",
+    "below": "/*@ assigns \\nothing; ensures \\floor(5e18) < 0; */\nstatic void below(void) { }",
+    "above": "/*@ assigns \\nothing; ensures \\ceil(5e18) < 0; */\nstatic void above(void) { }",
     "returned": "/*@ requires \\valid(p); assigns \\nothing; ensures \\valid(\\result); */\nstatic int *itself(int *p) { return p; }\n"
                 "/*@ requires 0 <= v <= 9; assigns \\nothing; ensures \\result == 0; */\n"
                 "static int returned(int v) { { int x = 1; (void)x; } int x = v; int *q = itself(&x); int before = *q; x = 5; return *q - before; }",
     "overrun": "/*@ requires \\valid(p + (0 .. 5)); assigns p[0 .. 5]; */\n"
                "static void cleared(int *p) { p[0] = p[1] = p[2] = p[3] = p[4] = p[5] = 0; }\n"
                "/*@ assigns \\nothing; */\nstatic void overrun(void) { int t[2][3]; cleared(t[1]); }",
+    "beyond": "struct board { int m[2][3]; };\n/*@ assigns \\nothing; */\n"
+              "static void beyond(void) { struct board both[2]; cleared(both[1].m[1]); }",
     "constant": "/*@ requires \\valid(p); assigns *p; ensures *p == 2; */\nstatic void two(int *p) { *p = 2; }\n"
                 "/*@ assigns \\nothing; ensures \\result == 2; */\nstatic int constant(void) { const int x = 1; two((int *)&x); return x; }",
+    "dead_local": "/*@ requires 0 <= i <= 9; assigns \\nothing; ensures *\\result == i; */\n"
+                  "static int *dead_local(int i) { int k = i; int *p = &k; return p; }",
+    "dead_parameter": "/*@ requires \\valid(at); assigns *at; ensures **at == i; */\n"
+                      "static void dead_parameter(int **at, int i) { int *p = &i; *at = p; }",
+    "dead_array": "/*@ requires 0 <= i <= 9; assigns \\nothing; ensures \\result[1] == i; */\n"
+                  "static int *dead_array(int i) { int k[2] = {0, i}; int *p = k; return p; }",
+    "dead_block": "/*@ requires 0 <= i <= 9 && \\valid(q); assigns \\nothing; ensures \\result == q || *\\result == i; */\n"
+                  "static int *dead_block(int i, int *q) { int *p = q; if (i > 3) { int k = i; p = &k; } return p; }",
+    "jumped": "/*@ requires 0 <= i <= 9; assigns \\nothing; ensures *\\result == i + 1; */\n"
+              "static int *jumped(int i) { switch (i) { int k; default: k = i; int *p = &k; return p; } }",
 }
 TRUE_CONTRACTS_C = """\
 #include "add.h"
@@ -61,6 +75,52 @@ static int all(int v)
 }
 /*@ assigns \\nothing; ensures \\result.m[0][1] == v && \\result.m[1][0] == 0; */
 static struct grid corner(int v) { struct grid g = {{{0, v}, {0, 0}}}; return g; }
+static int calls;
+/*@ requires \\valid(p); assigns *p, calls; ensures *p == 1 && calls == 2; */
+static void one(int *p) { calls = 2; *p = 1; }
+/*@ requires \\valid(a + (0 .. 3)) && 0 <= b < 4; assigns \\nothing; ensures \\result == a + b && \\subset(\\result, \\union(a + (0 .. 1), a + (2 .. 3))); */
+static int *slot(int *a, int b) { return a + b; }
+/*@ requires \\valid(a + (0 .. 3)); assigns a[1], calls; ensures a[1] == 1; */
+static void marked(int *a) { int b = 0; one(&b); *slot(a, b) = b; }
+/*@ requires \\valid(s) && \\valid_read(*s) && \\valid_read(*s + 1); assigns *s; ensures *s == \\old(*s) + 1; */
+static void skip(const char **s) { ++*s; }
+/*@ requires \\object_pointer(s) && \\valid_read(s + (0 .. 1)); assigns \\nothing; ensures \\result == s + 1; */
+static const char *second(const char *s) { skip(&s); return s; }
+/*@ requires \\valid_read(p + (0 .. 1)); assigns \\nothing; ensures \\result == p[0]; */
+static int head(const int *p) { return p[0]; }
+/*@ requires 0 <= k <= 2; assigns \\nothing; */
+static int chosen(int k)
+{
+    static const int t[3][2] = {{1, 2}, {3, 4}, {5, 6}};
+    int r = (int)(sizeof t / sizeof t[0]);
+    switch (k) {
+    case 0: r = head(t[0]); break;
+    default: r = head(t[2]);
+    }
+    return r;
+}
+/*@ requires 0 <= n <= 9; assigns calls; ensures 0 <= \\result <= 9; */
+static int early(int n)
+{
+    int last = 0;
+    /*@ loop invariant 0 <= i <= n && 0 <= last <= 9; loop assigns i, last, calls; loop variant n - i; */
+    for (int i = 0; i < n; i++) {
+        int row[3];
+        fill(row, i);
+        if (i == 5) {
+            int here = 7;
+            one(&here);
+            return here;
+        }
+        last = row[1];
+    }
+    return last;
+}
+/*@ requires \\is_finite(x); assigns \\nothing;
+    behavior below: assumes x < 0.0; ensures \\is_finite(\\result) && !(\\result < 0.0);
+    behavior above: assumes x >= 0.0; ensures \\result == x;
+    complete behaviors; disjoint behaviors; */
+static double natural(double x) { return x < 0.0 ? 0.0 : x; }
 int same(int a)
 {
     int t[2][3], x = 1, y = a;
@@ -80,6 +140,7 @@ int same(int a)
 """
 MATRIX_H = """\
 struct grid { int m[2][2]; };
+struct pair { int n; struct grid g[2]; };
 /*@ requires \\valid_read(g) && 0 <= r < 2 && 0 <= c < 2;
     assigns \\nothing;
     ensures \\result == \\old(*g).m[r][c]; */
@@ -94,6 +155,18 @@ static void clear(struct grid *g) { g->m[0][1] = 0; kept.m[0][1] = 0; }
 static struct grid first(void) { struct grid g = {{{0, 5}, {7, 0}}}; return g; }
 /*@ requires \\valid(g); assigns *g; */
 static void start(struct grid *g) { *g = first(); }
+/*@ requires \\valid(g); assigns *g; ensures g->m[0][0] == n; */
+static void put(struct grid *g, int n) { struct grid own = {{{n, 0}, {0, 0}}}; *g = own; }
+/*@ assigns \\nothing; ensures \\result == \\old(kept).m[0][1]; */
+static int global(void) { return kept.m[0][1]; }
+/*@ assigns \\nothing; */
+static int copied(void) { struct grid own = kept; return own.m[1][0]; }
+/*@ assigns kept; */
+static int nested(void) { struct pair p = {1, {first(), {{{0}}}}}; clear(&p.g[1]); return p.g[0].m[1][0]; }
+/*@ assigns kept; */
+static int called(void) { struct grid own = first(); clear(&own); return own.m[1][0]; }
+/*@ assigns \\nothing; ensures \\result == sizeof(*g) + sizeof(g->m); */
+static unsigned long size(const struct grid *g) { return sizeof(*g) + sizeof(g->m); }
 int cell(const struct grid *g, int r, int c)
 {
     struct grid s =
@@ -141,10 +214,11 @@ def test_a_false_contract_that_only_wps_own_rules_prove_stays_unproved(tmp_path,
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     unproved = {goal["function"] for goal in res.details["goals"] if not goal["passed"]}
     assert unproved == FALSE_CONTRACTS.keys()
+    assert any("a default label jumps past" in gap["problem"] for gap in res.details["model_gaps"])
 
 
 def test_the_honest_neighbours_of_the_corrected_rules_are_proved(tmp_path, needs_framac):
-    res = run_wp(make_project(tmp_path, header=SAME_H, src=TRUE_CONTRACTS_C, function="same", wp={"prover_timeout_s": 10}))
+    res = run_wp(make_project(tmp_path, header=SAME_H, src=TRUE_CONTRACTS_C, function="same", wp={"prover_timeout_s": 10, "timeout_s": 600}))
     assert res.outcome is Outcome.PASS, res.summary
 
 
@@ -152,7 +226,40 @@ def test_an_array_of_arrays_that_is_read_as_a_whole_is_a_gap(tmp_path, needs_fra
     res = run_wp(make_project(tmp_path, header=MATRIX_H, src=MATRIX_C, function="cell"))
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     gaps = {(gap["file"], gap["line"]) for gap in res.details["model_gaps"] if "array of arrays" in gap["problem"]}
-    assert gaps == {("include/add.h", 4), ("src/impl.c", 8), ("src/impl.c", 12)}
+    assert gaps == {("include/add.h", 5), *(("src/impl.c", line) for line in (8, 10, 11, 14, 16, 18, 24))}
+
+
+MISREAD_C = """\
+#include "add.h"
+/*@ requires \\valid(p + (0 .. 9)) && \\valid(q) && \\separated(p + 3 + (0 ..), q); assigns *q; ensures p[1] == \\old(p[1]); */
+static void after(int *p, int *q) { *q = 5; }
+/*@ requires \\valid(p + (0 .. 3)); assigns p[.. 2]; */
+static void before(int *p) { p[0] = 1; }
+/*@ requires \\subset(p + (0 .. 1), \\union(a + (0 .. 0), a + (1 .. 3))); assigns \\nothing; ensures \\result == 0; */
+static int inside(const int *p, const int *a) { return p == a; }
+/*@ requires 0 <= k <= 3; assigns \\nothing; ensures \\let cells = \\result + (0 .. 100); \\object_pointer(cells); */
+static int *cells(int k) { static int one[4]; return &one[k]; }
+/*@ requires \\is_finite(x) && \\valid(out); assigns *out;
+    behavior good: assumes x >= 0.0; ensures \\result == 0;
+    behavior bad: assumes x < 0.0; ensures \\result == -1; ensures !\\is_finite(*out);
+    complete behaviors; disjoint behaviors; */
+static int merged(double x, double *out) { *out = 1.0; return 0; }
+/*@ requires \\is_finite(x); assigns \\nothing;
+    behavior good: assumes x > 0.0; ensures \\result == 0;
+    behavior zero: assumes x == 0.0; ensures \\result == 0;
+    behavior bad: assumes x < 0.0; ensures \\result == -1 && \\u00AC\\is_finite(x); */
+static int removed(double x) { return x != x; }
+int same(int a) { return a; }
+"""
+PROBLEMS = {2: "a range with one bound", 4: "a range with one bound", 6: "\\subset of a set", 8: "\\object_pointer of a range",
+            12: "drops this clause", 18: "drops this clause"}
+
+
+def test_an_annotation_that_frama_c_misreads_is_a_gap(tmp_path, needs_framac):
+    res = run_wp(make_project(tmp_path, header=SAME_H, src=MISREAD_C, function="same"))
+    assert res.outcome is Outcome.INCONCLUSIVE, res.summary
+    found = {gap["line"]: gap["problem"] for gap in res.details["model_gaps"] if gap["file"] == "src/impl.c"}
+    assert found.keys() == PROBLEMS.keys() and all(problem in found[line] for line, problem in PROBLEMS.items())
 
 
 @pytest.mark.parametrize(("answer", "outcome"), [

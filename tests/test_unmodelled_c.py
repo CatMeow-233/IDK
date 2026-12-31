@@ -202,6 +202,8 @@ CONSTANT_MEMBERS_BEHIND_A_POINTER = {
     "a member behind a pointer": "int f(struct pair *n) { int *p = (int *)&n->a; return next(p); }",
     "an array of a typedef": "int f(struct pair *n) { const int *p = n->c; return next((int *)p); }",
     "a constant pointer": "int f(struct pair *n) { int **q = (int **)&n->d; *q = 0; return n->a; }",
+    "a member of a type name with two meanings": "typedef const int word; struct held { word a; }; int g(void) { typedef int word; word n = 1; "
+                                                "return n; } int f(struct held *h) { return next((int *)&h->a); }",
     "a conversion elsewhere": "int *at(const int *p) { return (int *)p; } int f(struct pair *n) { return next(at(&n->a)); }",
 }
 NO_CONSTANT_MEMBER = {

@@ -17,7 +17,7 @@ from leanc.backends.wp.frama_c_warnings import (
     WHAT_TO_DO,
     warning_gap,
 )
-from leanc.backends.wp.model_gaps import OVERRIDDEN_INITIALIZER
+from leanc.backends.wp.model_gaps import OVERRIDDEN_INITIALIZER, ModelGap
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Outcome, Status
 from leanc.pipeline.repair_progress import proof_repairable
@@ -206,6 +206,26 @@ def test_an_argument_that_keeps_its_size_and_a_speed_hint_are_harmless(warning, 
 def test_a_warning_with_a_known_remedy_names_it(text):
     advice = next(advice for sign, advice in WHAT_TO_DO.items() if sign in text)
     assert warning_gap(f"[wp] src/impl.c:2: Warning: {text}").problem == f"[wp] {text}: {advice}"
+
+
+HYPOTHESES = "[wp] src/impl.c:2: Warning: Memory model hypotheses for function 'at': /*@ behavior wp_typed_nocast: {} */ int *at(int *p, int i);"
+
+
+@pytest.mark.parametrize(("clauses", "harmless"), [
+    (r"ensures \separated(\result, &i_in_memory_30);", True),
+    (r"ensures \separated(p, &i_in_memory_30, &k_in_memory_7); ensures \separated(\result, &i_in_memory_30);", True),
+    (r"ensures \separated(\result, &calls, &i_in_memory_30);", False),
+    (r"ensures \separated(\result, &i_in_memory_30, &calls);", False),
+    (r"ensures \separated(\result, &i_in_memory_30); ensures \separated(\result, &calls);", False),
+    (r"requires \separated(p, &i_in_memory_30); ensures \separated(\result, &i_in_memory_30);", False),
+])
+def test_only_the_separation_from_addressed_parameters_is_harmless(clauses, harmless):
+    assert (warning_gap(HYPOTHESES.format(clauses)) is None) is harmless
+
+
+def test_a_warning_of_lean_c_s_own_module_holds_its_advice():
+    assert warning_gap("[wp] src/impl.c:2: Warning: leanc: read the cells one by one") == ModelGap("src/impl.c", 2, "read the cells one by one")
+    assert warning_gap("[kernel] src/impl.c:2: Warning: leanc: read the cells one by one").problem.startswith("[kernel] leanc: ")
 
 
 def test_a_line_with_a_warning_in_another_form_is_a_gap():

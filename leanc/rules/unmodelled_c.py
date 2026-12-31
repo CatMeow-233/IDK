@@ -150,7 +150,13 @@ def _continued_loops(unit: Unit) -> Iterator[UnmodelledCode]:
 def unmodelled_code(declarations: Mapping[str, list[dict]]) -> list[UnmodelledCode]:
     units = [Unit(name, declared) for name, declared in declarations.items()]
     by_unit = chain.from_iterable(
-        chain(_used_bit_fields(unit), _members_of_hidden_types(unit), _lost_qualifiers(unit, _QualifiedTypes(unit), MAYBE_VOLATILE_RE, VOLATILE_DROPPED), _continued_loops(unit)) for unit in units
+        chain(
+            _used_bit_fields(unit),
+            _members_of_hidden_types(unit),
+            _lost_qualifiers(unit, _QualifiedTypes(unit), MAYBE_VOLATILE_RE, VOLATILE_DROPPED),
+            _continued_loops(unit),
+        )
+        for unit in units
     )
     misread = (UnmodelledCode(*node[PLACE_KEY], problem) for unit in units for node, problem in misread_conversions(unit))
     members = (UnmodelledCode(*node[PLACE_KEY], MEMBER_POINTER) for node in pointers_out_of_a_member(units))
