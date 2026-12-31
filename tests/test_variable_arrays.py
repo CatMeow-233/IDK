@@ -197,6 +197,12 @@ TEXT_IN_THE_HARNESS = "const long length = nondet_int();\nLEANC_ASSUME(length > 
 
 
 @pytest.mark.usefixtures("needs_toolchain")
+def test_the_inductive_gate_refuses_a_length_that_cbmc_takes_too_early(tmp_path):
+    result = inductive_outcome(tmp_path, COUNTDOWN_SOURCE, COUNTDOWN, in_the_harness="int length = 3, text[length];\ntext[2] = 1;\n")
+    assert result.outcome is Outcome.INCONCLUSIVE and SHARED_DECLARATION.format(array="text", name="length") in result.summary
+
+
+@pytest.mark.usefixtures("needs_toolchain")
 @pytest.mark.parametrize("claim, outcome", [("text[1] == was", Outcome.PASS), ("text[1] == 1", Outcome.INCONCLUSIVE)])
 def test_the_inductive_gate_reads_the_element_that_was_stored(tmp_path, claim, outcome):
     in_the_harness = f"{TEXT_IN_THE_HARNESS}if (length == 4) {{ assert({claim}); }}\n"
