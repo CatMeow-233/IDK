@@ -121,6 +121,11 @@ def test_a_text_is_unseen_only_where_one_can_reach_a_copy():
     assert all(map(copies_a_text_unseen, ({copied, noted}, {noted, flow("member at", slot("set", 0)), flow(slot("set", 0), COPIED)}, of_the_struct)))
 
 
+def test_a_struct_without_a_named_member_ends_in_no_open_array(tmp_path):
+    code = "struct gap { int : 0; }; struct frame { int key; struct gap gaps[1]; int level; }; int f(struct frame *frame) { return frame->level; }\n"
+    assert not any(IN_FRONT_OF_MORE in step for step in checked_text(tmp_path, code, ()).tells.array_flows)
+
+
 THROUGH_A_POINTER = """#include "w.h"
 #include <string.h>
 struct line { char mark[SIZE]; int gap; char text[12]; };

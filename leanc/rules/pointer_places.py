@@ -87,7 +87,8 @@ class MemoryPlaces:
         unnamed = _UNNAMED_RE.search(spelled)
         records = self.records.get(unnamed[1] if unnamed else type_name(spelled), ())
         listed = ([part for part in children(record) if part["kind"] == FIELD_DECL] for record in records)
-        return [[part for part in fields if "name" in part or BIT_FIELD_MARK not in part] for fields in listed if fields]
+        named = ([part for part in fields if "name" in part or BIT_FIELD_MARK not in part] for fields in listed)
+        return list(filter(None, named))
 
     def places_of_a_list(self, values: dict) -> list[Collection[str]]:
         if "field" in values:
