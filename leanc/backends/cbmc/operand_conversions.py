@@ -347,7 +347,7 @@ class _Unit:
             *dropped_operands(code),
             *pointer_checks(root),
             *whole_pointer_checks(code, elements),
-            *variable_array_checks(root, view),
+            *variable_array_checks(code),
             *argument_lists(code),
         )
 

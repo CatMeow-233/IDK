@@ -9,7 +9,7 @@ from record_layout_support import HARNESS, layout_project, tally_source
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import NO_LENGTH_OF_AN_ARRAY
-from leanc.rules.variable_arrays import LENGTH_OF_A_VARIABLE, QUOTIENT_IN_A_LENGTH, SHOWN_SIZE, STEP_IN_A_LENGTH, VARIABLE_ROWS
+from leanc.rules.variable_arrays import LENGTH_OF_A_VARIABLE, QUOTIENT_IN_A_LENGTH, SHARED_DECLARATION, SHOWN_SIZE, STEP_IN_A_LENGTH, VARIABLE_ROWS
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 
@@ -34,6 +34,7 @@ VARIABLES = {
     "rows of a constant length": ("", f"{KNOWN}char a[n][3]; for (long i = 0; i < n; i++) a[i][1] = i; int x = 2; if (n == 4) x = a[2][1];", "x == 2", "x != 2", UNKNOWN),
     "two arrays in one declaration": (SUM, f"{KNOWN}char b[n + 1], a[n]; {FILL}b[n] = 5; if (n == 4) a[2] = 9;", "sum(a, n) == n + (n == 4 ? 8 : 0) && b[n] == 5", "sum(a, n) == n", LOST),
     "a length that the program does not compare": (SUM, f"{SIZES}char a[n]; {FILL}a[at] = 3;", "sum(a, n) == (int)n + 2", "sum(a, n) == (int)n", RIGHT),
+    "numbers in the declaration of the array": (SUM, f"{SIZES}char k = -1, a[n], j = 2 * 2; {FILL}a[at] = 3;", "sum(a, n) == (int)n + 2 && k + j == 3", "sum(a, n) == (int)n", RIGHT),
     "a new array in each step of a loop": (
         SUM, "int s = 0; for (int k = 1; k <= 4; k++) { const long n = k; char a[n]; " + FILL + "if (n == 3) a[1] = v & 1; s += sum(a, n); }", "s == 9 + (v & 1)", "s == 10", RIGHT,
     ),
@@ -101,6 +102,25 @@ def test_a_quotient_of_sizes_is_accepted_as_a_length(tmp_path, length):
     assert converted(tmp_path, text) == text
 
 
+SHARED = {
+    "a step in front of the array": ("long n = 4; int last = (int)n--, a[n]; a[last - 1] = v;", "last", "missed"),
+    "a call in front of the array": ("long n = 2; int seen = more(&n), a[n]; a[3] = seen;", "seen", "invented"),
+    "the length in front of the array": ("int n = 4, a[n]; a[3] = v;", "n", "invented"),
+    "the length in a loop header": ("for (int n = 4, a[n]; n > 0; n = 0) a[3] = v;", "n", "invented"),
+    "a length with an accent": ("int länge = 4, a[2 + länge]; a[5] = v;", "länge", "invented"),
+    "a statement expression behind the array": ("long n = 4; int a[n], b = ({ int z = v; z; }); a[3] = b;", "b", "invented"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SHARED))
+def test_a_length_that_cbmc_takes_too_early_ends_the_gate(tmp_path, name):
+    body, beside, violation = SHARED[name]
+    text = f"{START}static int more(long *n) {{ return (int)(*n += 2); }} int main(void) {{ int v = nondet_int(); {body} return 0; }}\n"
+    assert bool(bounds_that_fail(tmp_path, text)) is (violation == "invented")
+    problem = checked_text(tmp_path, text, ()).text
+    assert is_misread_at(problem, 3, SHARED_DECLARATION.format(array="a", name=beside)), problem
+
+
 def test_cbmc_reads_other_rows_wrong_and_stops_at_a_pointer_to_them(tmp_path):
     body = "for (int i = 0; i < 3; i++) for (int j = 0; j < v; j++) a[i][j] = i * v + j; int x = v == 4 ? a[2][1] : 9;"
     assert judged(tmp_path, program("", f"__CPROVER_assume(1 <= v && v < 5); char a[3][v]; {body}", "x == 9", "x != 9")) == UNKNOWN
@@ -154,6 +174,14 @@ def test_the_gate_judges_a_harness_with_a_variable_length(tmp_path, claim):
     result = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=HARNESS.replace(CALLED, f"{TEXT}{claimed}{CALLED}")))
     assert result.outcome is outcome, result.summary
     assert (SHOWN_SIZE.format(code="sizeof text") in result.summary) is (outcome is Outcome.INCONCLUSIVE)
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_no_counterexample_comes_from_a_length_that_cbmc_takes_too_early(tmp_path):
+    declared = "    int length = 3, text[length];\n    text[2] = 5;\n    assert(text[2] == 5);\n"
+    result = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=HARNESS.replace(CALLED, f"{declared}{CALLED}")))
+    assert result.outcome is Outcome.INCONCLUSIVE and not result.failures, result.summary
+    assert SHARED_DECLARATION.format(array="text", name="length") in result.summary
 
 
 COUNTDOWN_SOURCE = """#include "tally.h"

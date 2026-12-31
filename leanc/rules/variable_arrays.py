@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from itertools import chain, repeat
+from itertools import chain, product, repeat
 
 from leanc.lang.clang_ast import VAR_DECL
 from leanc.rules.array_lengths import array_type, start_of_the_lengths
@@ -10,23 +10,28 @@ from leanc.rules.array_sizes import VARIABLE_SIZE_RE, variable_size_in
 from leanc.rules.c_text import LITERAL, WORD_RE, without_directives
 from leanc.rules.clang_nodes import REFERENCE, UNEVALUATED, type_text
 from leanc.rules.clang_tree import (
-    FIELD_DECL, PARENTHESES, TYPEDEF_DECL, MisreadCode, Wrap, children, end_of_the_name, end_offset, has_source, nodes, shortened, shown_code, source_offset,
+    ATTRIBUTE_SUFFIX, FIELD_DECL, PARENTHESES, TYPEDEF_DECL, MisreadCode, Wrap, children, end_of_the_name, end_offset, has_source, nodes, shortened, shown_code, source_offset,
     with_shown_code,
 )
+from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.initialisers import without_digraphs
 from leanc.rules.inserted_checks import NO_LENGTH_OF_AN_ARRAY, copied
 
-__all__ = ["LENGTH_OF_A_VARIABLE", "QUOTIENT_IN_A_LENGTH", "SHOWN_SIZE", "STEP_IN_A_LENGTH", "VARIABLE_ROWS", "lengths_of_constants", "refuse_hidden_quotients", "variable_array_checks"]
+__all__ = ["LENGTH_OF_A_VARIABLE", "QUOTIENT_IN_A_LENGTH", "SHARED_DECLARATION", "SHOWN_SIZE", "STEP_IN_A_LENGTH", "VARIABLE_ROWS", "lengths_of_constants", "refuse_hidden_quotients", "variable_array_checks"]
 
 WITH_A_FIXED_TYPE, BRACKET, CONSTANT = frozenset({VAR_DECL, FIELD_DECL, TYPEDEF_DECL}), "[", "const "
 DIVISION, DIVISIONS = "/", frozenset({"/", "/="})
-MOST_ELEMENTS = 0x7FFFFFFF
+DECLARATIONS, MOST_ELEMENTS = "DeclStmt", 0x7FFFFFFF
 NO_EXPRESSIONS = ("Decl", "Type", "Attr")
 VARIABLE_ROWS = (
     "CBMC stores and reads the wrong elements, or stops, where the type `{type}` has a variable size; it is right only for a variable that is "
     "declared with one variable length, the first one, as in `char text[length][8];`; take a constant length, or a block of malloc"
 )
 STEP_IN_A_LENGTH = "`{length}` is the length of an array and changes a variable; write the change in a statement of its own"
+SHARED_DECLARATION = (
+    "the array `{array}` has a variable length and is declared together with `{name}`, which has an initial value; CBMC can take the length before it "
+    "computes that value, or lose the length there; declare the array in a statement of its own"
+)
 QUOTIENT_IN_A_LENGTH = (
     "`{length}` is a length or a place in an array type or an initialiser and divides floating-point numbers, which CBMC can round wrongly "
     "there; compute it in a variable first, or write the number"
@@ -40,7 +45,7 @@ LENGTH_OF_A_VARIABLE = (
     "make it an enumeration constant or a macro"
 )
 _OPENING_RE = re.compile(r"[\s)]*\[")
-_STEP_RE = re.compile(r"\+\+|--")
+_STEP_RE, _NAME_RE = re.compile(r"\+\+|--"), re.compile(r"[\w$]+")
 _FLOATING_TYPE_RE, _FLOATING_NUMBER_RE = re.compile(r"\b(?:float|double)\b"), re.compile(r"(?<![\w$])(?:\d+\.\d*|\.\d+|\d+[eE][+-]?\d)|\b0[xX][\w.]*[pP]")
 _BRACKET_RE = re.compile(rf"{LITERAL}|(?P<open>\[)|(?P<close>\])")
 _BRACKET_OR_DIVISION_RE = re.compile(rf"{_BRACKET_RE.pattern}|(?P<division>/)")
@@ -83,8 +88,20 @@ def _positive_length(declaration: dict, code: str) -> Wrap:
     return Wrap(begin, end, f"({checked}, (unsigned long)(", "))")
 
 
-def _checks(root: dict, text: str, code: str) -> Iterator[Wrap]:
-    for node in nodes(root):
+def _refuse_a_shared_declaration(declared: list[dict], read: EvaluatedCode) -> None:
+    arrays = [node for node in declared if variable_size_in(node.get("type") or {})]
+    for array, other in product(arrays, [node for node in declared if node.get("init")]):
+        length = _NAME_RE.findall(read.text.encode("utf-8")[end_of_the_name(array) : end_offset(array)].decode("utf-8"))
+        value = next(part for part in children(other) if not part["kind"].endswith(ATTRIBUTE_SUFFIX))
+        if other is not array and (other["name"] in length or read.value(value) is None):
+            raise MisreadCode(SHARED_DECLARATION.format(array=array["name"], name=other["name"]), source_offset(array))
+
+
+def _checks(read: EvaluatedCode, code: str) -> Iterator[Wrap]:
+    text = read.text
+    for node in nodes(read.root):
+        if node["kind"] == DECLARATIONS:
+            _refuse_a_shared_declaration(children(node), read)
         if node["kind"] == UNEVALUATED and any(variable_size_in(operand.get("type") or {}) for operand in children(node)):
             raise MisreadCode(SHOWN_SIZE.format(code=shown_code(text, node)), source_offset(node))
         if not variable_size_in(node.get("type") or {}):
@@ -164,9 +181,9 @@ def lengths_of_constants(root: dict, text: str) -> tuple[Wrap, ...]:
     return tuple(_numbers_for_constants(root, _code(text)))
 
 
-def variable_array_checks(root: dict, text: str) -> tuple[Wrap, ...]:
-    code = _code(text)
-    checks = tuple(_checks(root, text, code))
+def variable_array_checks(read: EvaluatedCode) -> tuple[Wrap, ...]:
+    code = _code(read.text)
+    checks = tuple(_checks(read, code))
     shown = _OBJECT_SIZE_RE.search(code) if checks else None
     if shown is not None:
         raise MisreadCode(SHOWN_SIZE.format(code=shown.group()), shown.start())
