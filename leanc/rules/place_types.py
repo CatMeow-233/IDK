@@ -9,7 +9,7 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY, RECORD_DECL, TYPEDEF_DECL
 from leanc.rules.clang_nodes import nodes
 from leanc.rules.clang_tree import BIT_FIELD_MARK, INTEGERS, WIDE_INTEGERS, spelled_type
-from leanc.rules.pointer_bytes import UNION, fields_of, record_name, records_by_name
+from leanc.rules.pointer_bytes import UNION, fields_of, record_name, records_by_name, spelled_name
 from leanc.rules.pointer_checks import VECTOR_LENGTH
 from leanc.rules.typeof_types import names_of_types
 
@@ -25,7 +25,7 @@ FLOATS = frozenset({"float", "double", "long double", "_Float16", "_Float32", "_
 SCALARS = frozenset({VOID, *INTEGERS, *WIDE_INTEGERS, *FLOATS, *(f"_Complex {name}" for name in ("float", "double", "long double"))})
 AS_WIDE_AS_A_POINTER = frozenset({"long", "unsigned long", "long long", "unsigned long long", "double"})
 ENUM, UNNAMED_ENUM = "enum ", "enum without a name"
-UNNAMED_RECORD = "Shape("
+UNNAMED_RECORD, WITHOUT_MEMBERS = "Shape(", "without members: "
 SHOWN = {UNKNOWN_TYPE: "a type that Lean C cannot read", FUNCTION: "a function", UNNAMED_RECORD: "a record without a name"}
 _DECLARATOR_RE, _ARRAY_RE = re.compile(r"\((\*+)((?:\[\d*\])*)\)"), re.compile(r"(.*?)((?:\[[^][]*\])+)")
 _UNNAMED_RE = re.compile(r".*\((?:unnamed|anonymous)(?: (?:struct|union|enum))? at (.*)\)")
@@ -66,7 +66,7 @@ def bytes_of_a_number(place: str) -> int | None:
 
 
 def shown(place: str) -> str:
-    name = _SCOPE_RE.sub("", place)
+    name = _SCOPE_RE.sub("", place).removeprefix(WITHOUT_MEMBERS)
     unnamed = next((text for start, text in SHOWN.items() if name.startswith(start)), None)
     return f"`{name}`" if unnamed is None else f"{'a pointer to ' * is_a_pointer_type(name)}{unnamed}"
 
@@ -143,6 +143,12 @@ def _is_a_function(spelled: str) -> bool:
     return False
 
 
+def _names_without_members(declarations: list[dict]) -> set[str]:
+    written = [node for node in chain.from_iterable(map(nodes, declarations)) if NAME_KEY in node]
+    typedefs = {node[NAME_KEY] for node in written if node["kind"] == TYPEDEF_DECL and spelled_type(node["type"]) == node[NAME_KEY]}
+    return typedefs | {spelled_name(node) for node in written if node.get("completeDefinition") and not fields_of(node)}
+
+
 class PlaceTypes:
     def __init__(self, declarations: list[dict], shapes: Shapes, scope: str) -> None:
         self.names, self.shapes, self.scope = names_of_types({"kind": "", "inner": declarations}) | LIST_OF_ARGUMENTS, shapes, scope
@@ -153,7 +159,8 @@ class PlaceTypes:
         self.own: dict[str, Shape] = {}
         for name, record in listed:
             if NAME_KEY in record or _UNNAMED_RE.fullmatch(name) is None:
-                self.named.setdefault(f"{record['tagUsed']} {record[NAME_KEY]}" if NAME_KEY in record else name, []).append(record)
+                self.named.setdefault(spelled_name(record) if NAME_KEY in record else name, []).append(record)
+        self.without_members = _names_without_members(declarations) - self.named.keys()
         own = {name: self._shape(records[0]) for name, records in self.named.items() if len(records) == 1}
         for name, shape in own.items():
             shapes.known.setdefault(name, set()).add(shape)
@@ -181,6 +188,8 @@ class PlaceTypes:
     def _of_a_record(self, name: str) -> str:
         if len(self.named.get(name, ())) > 1:
             return UNKNOWN_TYPE
+        if name in self.without_members:
+            return f"{WITHOUT_MEMBERS}{name}"
         if name not in self.own or not self.shapes.is_another_in_each_scope(name):
             return name
         self.shapes.known[f"{name}@{self.scope}"] = {self.own[name]}
@@ -218,7 +227,7 @@ class PlaceTypes:
             return name if self.of(vector[2] or vector[3]) in SCALARS else UNKNOWN_TYPE
         if atomic is not None:
             return self.of(atomic[1])
-        if name in SCALARS or name.startswith(ENUM):
+        if name in SCALARS or name.startswith((ENUM, WITHOUT_MEMBERS)):
             return name
         if _RECORD_RE.fullmatch(name) is not None:
             return self._of_a_record(name)

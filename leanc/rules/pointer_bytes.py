@@ -19,7 +19,7 @@ from leanc.rules.typeof_types import is_a_typeof, names_of_types
 
 __all__ = [
     "COMPARISON", "COPIERS", "UNION", "WRITERS", "CopiedPointers", "Layouts", "are_bytes", "copied_pointers", "fields_of",
-    "holds_a_pointer", "library_name", "names_of_other_types", "pointee", "pointer_before", "pointers_in", "record_name", "records_by_name", "start_of",
+    "holds_a_pointer", "library_name", "names_of_other_types", "pointee", "pointer_before", "pointers_in", "record_name", "records_by_name", "spelled_name", "start_of",
 ]
 
 POINTER, SEVERAL, VOID, FUNCTION_END, UNION = "*", "?", "void", ")", "union"

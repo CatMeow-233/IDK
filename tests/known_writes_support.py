@@ -381,6 +381,7 @@ TYPES = {
 
 
 CALLS_SWAB = "void swab(const void *, void *, long); void set(void); int main(void) { swab(&end, &one.level, 12); set(); return 0; }"
+TAKES_ITS_OWN_KIND = "struct { size low, high; } kind; void take(void *place) { kind *own = place; own->low = 1; }"
 ITEM = "struct item { size level; union { size *at; struct cell *cell; } as; struct item *next; }; void set(struct item *item)"
 OTHER_RECORD = "struct other { size low, high; struct cell *link; };"
 SETS_ITS_OWN = f"{OTHER_RECORD} static struct other own; static void put(struct other *other) {{ other->low = 1; }} void set(void) {{ put(&own); }}"
@@ -394,6 +395,10 @@ FILES = {
         " int main(void) { __typeof__(wrap.in) *in = (void *)&wrap; in->count = 1; set(); return 0; }", True,
     ),
     "one name for two records behind void": ("void take(void *); static struct other kept; int main(void) { take(&kept); return 0; }", False),
+    "one name for an enum and a struct behind void": ("typedef enum { FEW, MANY } kind; void take(void *); static kind kept; int main(void) { take(&kept); return 0; }", False),
+    "one name for a struct without members and another behind void": ("typedef struct { } kind; void take(void *); static kind kept[2]; int main(void) { take(kept); return 0; }", False),
+    "one tag for a struct without members and another behind void": ("struct kind { }; void take(void *); static struct kind kept; int main(void) { take(&kept); return 0; }", False),
+    "one enum of both files": ("typedef enum { FEW, MANY } kind; void take(void *); static kind kept; int main(void) { take(&kept); return 0; }", True),
     "a private function of another file": (CALLS_SWAB, False),
     "a private variable of one name": ("static void *kept; void set(void); int main(void) { kept = &one; ((struct cell *)kept)->level = 1; set(); return 0; }", True),
     "a function that no file calls": ("static void work(void) { one.level = 1; } int main(void) { work(); return 0; }", True),
@@ -411,6 +416,10 @@ OTHER_FILES = {
     "one name for two records": (SETS_ITS_OWN,),
     "a record without a name beside two records of one name": (SETS_ITS_OWN,),
     "one name for two records behind void": (f"{OTHER_RECORD} void take(void *place) {{ struct other *other = place; other->low = 1; }}",),
+    "one name for an enum and a struct behind void": (f"typedef {TAKES_ITS_OWN_KIND}",),
+    "one name for a struct without members and another behind void": (f"typedef {TAKES_ITS_OWN_KIND}",),
+    "one tag for a struct without members and another behind void": ("struct kind { size low, high; }; void take(void *place) { struct kind *own = place; own->low = 1; }",),
+    "one enum of both files": ("typedef enum { FEW, MANY } kind; void take(void *place) { kind *own = place; *own = MANY; }",),
     "a private function of another file": ("static void swab(const void *from, void *to, long length) { (void)from; (void)to; (void)length; } void set(void) { swab(0, 0, 0); }",),
     "a private variable of one name": (f"{OTHER_RECORD} static struct other own; static void *kept; void set(void) {{ kept = &own; ((struct other *)kept)->low = 1; }}",),
     "a function that no file calls": ("void swab(const void *, void *, long); static void work(void) { static size from[4], to[4]; swab(from, to, 12); } void apart(void) { work(); }",),
