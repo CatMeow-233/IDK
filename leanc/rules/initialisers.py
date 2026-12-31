@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 
 from leanc.rules.array_lengths import length_of
 from leanc.rules.c_text import LITERAL
 from leanc.rules.clang_tree import (
-    BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST, RECORD_DECL, MisreadCode, RefusedCode, children, end_offset, has_source, nodes, shown_code,
-    source_offset, spelled_type, without_casts, without_parentheses,
+    BIT_FIELD_MARK, ENUM_DECL, FIELD_DECL, INITIALISER_LIST, RECORD_DECL, MisreadCode, RefusedCode, children, end_offset, enumerators_of, has_source,
+    nodes, shown_code, source_offset, spelled_type, without_casts, without_parentheses,
 )
 
 __all__ = [
@@ -21,7 +21,7 @@ INITIALISED_MEMBER_OF_A_UNION = "field"
 NO_UNION = ""
 OPEN, SEPARATOR, QUOTE, ARRAY_END = "{", ",", '"', "]"
 DESIGNATOR_STARTS = (".", "[")
-UNION, STRING = "union", "StringLiteral"
+STRING = "StringLiteral"
 ZERO, ZEROS = "0", ("0", 0)
 MOST_ELEMENTS_CBMC_LISTS = 1000
 CHARACTERS = frozenset({"char", "signed char", "unsigned char"})
@@ -97,18 +97,14 @@ def _is_a_long_array(node: dict) -> bool:
     return length.isdecimal() and int(length) > MOST_ELEMENTS_CBMC_LISTS
 
 
-def _listed_values(node: dict) -> list[dict]:
-    return children(node) if node["kind"] == INITIALISER_LIST else []
-
-
-def _starts_with_zero(array: dict) -> bool:
-    values = (node for node in nodes(array, _listed_values) if node["kind"] != INITIALISER_LIST and has_source(node))
-    return without_casts(next(values, array)).get("value") in ZEROS
+def _starts_with_zero(array: dict, zeros: Collection[str]) -> bool:
+    values = (node for node in nodes(array) if node["kind"] != INITIALISER_LIST and has_source(node))
+    first = without_casts(next(values, array))
+    return first.get("value") in ZEROS or (first.get("referencedDecl") or {}).get("id") in zeros
 
 
 def _members_behind_an_unnamed_bit_field(written: list[dict]) -> set[str]:
-    unions = (node for node in written if node["kind"] == RECORD_DECL and node.get("tagUsed") == UNION)
-    members = ([part for part in children(union) if part["kind"] == FIELD_DECL] for union in unions)
+    members = ([part for part in children(node) if part["kind"] == FIELD_DECL] for node in written if node["kind"] == RECORD_DECL)
     return {member["id"] for first, *others in filter(None, members) if first.get(BIT_FIELD_MARK) and "name" not in first for member in others}
 
 
@@ -120,6 +116,7 @@ def _places_a_string_by_position(written: list[_Written]) -> bool:
 @dataclass(frozen=True)
 class _Text:
     code: str
+    zeros: Collection[str]
 
     def is_braced(self, node: dict) -> bool:
         return self.code.startswith(OPEN, source_offset(node))
@@ -152,18 +149,18 @@ class _Text:
 
     def long_arrays_entered_by_position(self, node: dict) -> Iterator[dict]:
         for part in filter(self.is_filled_in_place, children(node)):
-            if _is_a_long_array(part) and (self.is_elided(part) or not has_source(part)):
+            if _is_a_long_array(part) and self.is_elided(part):
                 yield part
             yield from self.long_arrays_entered_by_position(part)
 
     def repeats_a_value(self, node: dict) -> bool:
-        arrays = list(self.long_arrays_entered_by_position(node))
-        if not arrays and not _is_a_long_array(node):
-            return False
-        places = set(self.places(node))
-        if places and not source_offset(node) <= min(places) <= max(places) < end_offset(node):
+        inside, entered = range(source_offset(node), end_offset(node)), list(self.long_arrays_entered_by_position(node))
+        arrays = [*entered, node] if _is_a_long_array(node) else entered
+        if any(place not in inside for array in arrays for place in self.places(array)):
             return True
-        return bool(arrays) and (len(self.written_values(node)) != len(places) or not all(map(_starts_with_zero, arrays)))
+        if not all(_starts_with_zero(array, self.zeros) for array in entered):
+            return True
+        return bool(entered) and len(self.written_values(node)) != len(set(self.places(node)).intersection(inside))
 
     def starts_by_position(self, node: dict) -> bool:
         if self.is_implied(node):
@@ -244,8 +241,9 @@ def _misread_by_cbmc(written: list[dict], source: _Text) -> Iterator[tuple[str, 
 
 
 def refuse_misread_initialisers(root: dict, text: str) -> None:
-    source = _Text(without_digraphs(text.encode("utf-8").decode("latin-1")))
     written = list(nodes(root))
+    zeros = frozenset(constant["id"] for node in written if node["kind"] == ENUM_DECL for constant, value in enumerators_of(node) if value == 0)
+    source = _Text(without_digraphs(text.encode("utf-8").decode("latin-1")), zeros)
     for why, node in _misread_by_cbmc(written, source):
         raise MisreadCode(why.format(code=shown_code(text, node)), source_offset(node))
     lists = [node for node in written if node["kind"] == INITIALISER_LIST]

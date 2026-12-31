@@ -26,6 +26,7 @@ struct sheet { int kind; struct row in; int last; };
 struct pairs { struct pair a[1001]; };
 struct page { char t[1001]; int n; };
 union hole { unsigned : 8; int value; };
+enum mark { UNSET, SET };
 struct holes { int kind; union { unsigned : 0; int j; }; int last; };
 """
 PROBE = "{types}static {declared} = {initialiser};\nstatic long probe(void)\n{{\n    return {value};\n}}\n"
@@ -74,6 +75,8 @@ FIRST_VALUE_REPEATED = {
     "a_row_with_an_index": ("int v[2][1001]", "{[1] = 1}", "v[1][5]"),
     "structures": ("struct pairs v", "{1, 2, 3}", "v.a[5].x"),
     "characters": ("struct page v", "{'a', 'b'}", "v.t[5]"),
+    "the_second_of_two_long_arrays": ("struct { int a[1001], b[1001]; } v", "{0, .b = 1}", "v.b[5]"),
+    "an_enumerator": ("struct { enum mark a[1001]; } v", "{SET}", "v.a[5]"),
 }
 FIRST_VALUE_FROM_OUTSIDE = {
     "an_element_of_a_braced_member": ("struct sheet v", "{.in = {1}, .in.a[0] = 0}", "v.in.a[5]", "{1}"),
@@ -129,6 +132,9 @@ READ_ALIKE = {
     "long_array_of_zeros": ("struct pairs v[2]", "{0}", "v[1].a[5].x"),
     "long_array_that_starts_with_zero": ("struct row v", "{0, 1, .a[7] = 2}", "v.a[1] * 100 + v.a[5] * 10 + v.a[7]"),
     "structures_that_start_with_zero": ("struct pairs v", "{0, 2, 3}", "v.a[0].y * 100 + v.a[1].x * 10 + v.a[5].y"),
+    "long_array_that_starts_with_the_character_zero": ("struct page v", r"{'\0', 'b'}", "v.t[1] * 100 + v.t[5]"),
+    "long_array_that_starts_with_an_enumerator": ("struct row v", "{UNSET, SET}", "v.a[1] * 100 + v.a[5]"),
+    "member_beside_a_long_array_of_zeros": ("struct { struct page p; int last; } v", "{.p = {0}, .p.n = 3, .last = 1}", "v.p.t[5] * 100 + v.p.n * 10 + v.last"),
     "elements_of_a_long_array_by_name": ("struct sheet v", "{.in.a[1] = 1, 2, .last = 3}", "v.in.a[2] * 100 + v.in.a[5] * 10 + v.last"),
     "element_of_a_row_by_index": ("int v[2][1001]", "{[1][0] = 1, 2}", "v[1][1] * 10 + v[1][5]"),
     "long_array_on_its_own": ("struct pair v[1001]", "{1, 2, 3}", "v[1].x * 100 + v[5].y"),
@@ -139,6 +145,8 @@ READ_ALIKE = {
     "whole_value_replaced_as_a_whole": ("struct held v", "{.p = {1, 2}, .p = {3}}", "v.p.x * 10 + v.p.y"),
     "named_member_behind_a_hole": ("struct holes v", "{1, {.j = 300}, 2}", "v.j + v.last"),
     "nothing_for_a_hole": ("union hole v", "{}", "v.value"),
+    "named_member_of_an_element_behind_a_hole": ("union hole v[2]", "{[1].value = 300}", "v[1].value"),
+    "named_bit_field_at_the_start": ("union { unsigned low : 4; int value; } v", "{5}", "v.low"),
 }
 
 
