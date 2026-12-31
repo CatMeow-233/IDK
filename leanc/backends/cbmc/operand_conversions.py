@@ -42,7 +42,7 @@ from leanc.rules.failing_ends import failing_ends
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.float_updates import float_updates
-from leanc.rules.folded_literals import refuse_folded_literals
+from leanc.rules.folded_literals import refuse_folded_literals, refuse_stores_in_literals
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.inserted_checks import INSERTED_NAME_RE, INSERTED_PREFIX
 from leanc.rules.loop_callees import functions_main_may_run
@@ -313,6 +313,7 @@ class _Unit:
         refuse_function_pointers_of_another_type(root, view)
         refuse_outliving_temporaries(root, view)
         refuse_folded_literals(root, view)
+        refuse_stores_in_literals(root, view)
         refuse_hidden_quotients(root, view)
         code = EvaluatedCode.of(root, view, elements.integers)
         written = (

@@ -4,17 +4,26 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, TYPEDEF_DECL, VAR_DECL, is_constant_object
-from leanc.rules.clang_nodes import LOAD, inner, nodes, parts_of_the_object, type_text
-from leanc.rules.clang_tree import RefusedCode, shown_code, source_offset
+from leanc.rules import clang_tree
+from leanc.rules.clang_nodes import ARRAY_DECAY, DEREFERENCE, LOAD, STEPS, SUBSCRIPT, inner, nodes, parts_of_the_object, type_text
+from leanc.rules.clang_tree import (
+    COMPOUND_ASSIGNMENT, EXTENSION, MEMBER, PARENTHESES, SELECTIONS, MisreadCode, RefusedCode, shown_code, source_offset,
+)
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL
 
-__all__ = ["FOLDED_LITERAL", "folded_literals", "refuse_folded_literals"]
+__all__ = ["FOLDED_LITERAL", "STORED_IN_A_LITERAL", "folded_literals", "refuse_folded_literals", "refuse_stores_in_literals"]
+
+CHANGES, PARTS_OF_A_PLACE = STEPS | {"="}, SELECTIONS | {PARENTHESES, MEMBER, SUBSCRIPT}
 
 _CONSTANT_RE, _UNNAMED_RE = re.compile(r"\bconst\b[^*]*$"), re.compile(r"\((?:unnamed|anonymous) [^()]*\)")
 _ARRAY_RE = re.compile(r"[^(]*\]$")
 FOLDED_LITERAL = (
     "clang takes a compound literal behind a constant object for a constant: it reads the first value also after the program wrote to the "
     "literal; give the object a name (`static struct point start = {1, 2};`, then `&start`), or make the literal const"
+)
+STORED_IN_A_LITERAL = (
+    "`{code}` changes a compound literal, which nothing can read afterwards; CBMC changes the variable that its list names instead; delete the change, "
+    "or give the object a name"
 )
 
 
@@ -54,3 +63,15 @@ def refuse_folded_literals(root: dict, text: str) -> None:
     literal = next(folded_literals(inner(root)), None)
     if literal is not None:
         raise RefusedCode(f"`{shown_code(text, literal)}`: {FOLDED_LITERAL}", source_offset(literal))
+
+
+def _parts_of_the_place(node: dict) -> list[dict]:
+    is_a_part = node[KIND_KEY] in PARTS_OF_A_PLACE or node.get("opcode") in (DEREFERENCE, EXTENSION) or node.get("castKind") == ARRAY_DECAY
+    return inner(node) if is_a_part else []
+
+
+def refuse_stores_in_literals(root: dict, text: str) -> None:
+    for node in nodes(root):
+        if node[KIND_KEY] == COMPOUND_ASSIGNMENT or node.get("opcode") in CHANGES:
+            if any(part[KIND_KEY] == COMPOUND_LITERAL for part in clang_tree.nodes(inner(node)[0], _parts_of_the_place)):
+                raise MisreadCode(STORED_IN_A_LITERAL.format(code=shown_code(text, node)), source_offset(node))

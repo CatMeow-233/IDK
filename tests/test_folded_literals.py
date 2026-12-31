@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import pytest
+from array_length_support import START, is_misread_at
 from clang_tree_support import problems_at_lines
 from enum_operand_support import SOURCE, converted, enum_context, is_refused_at
-from front_end_words_support import run_in
+from front_end_words_support import cbmc_agrees, cbmc_disagrees, run_in
 
-from leanc.rules.folded_literals import FOLDED_LITERAL
+from leanc.rules.folded_literals import FOLDED_LITERAL, STORED_IN_A_LITERAL
 from leanc.toolchain.tools import find_clang
 
 TYPES = (
@@ -87,3 +88,36 @@ def test_only_a_literal_that_clang_folds_is_refused(tmp_path, name):
         assert in_wp == [3] and FOLDED_LITERAL in problem.summary and is_refused_at(problem, 3, "`(")
     else:
         assert in_wp == [] and isinstance(problem, str), problem
+
+
+STORES = [
+    "(int){n} = 5", "((int){n}) += 5", "(int){n} *= 5", "(int){n}++", "--(int){n}", "(struct point){n, 2}.x = 5", "((struct line){{n, 2}, {3, 4}}).from.x = 5",
+    "((union word){n}).i = 5", "((int[2]){n, 2})[0] = 5", "0[(int[2]){n, 2}] = 5", "*(int[2]){n, 2} = 5", "((struct point[1]){{n, 2}})->x = 5",
+    "__extension__ (int){n} = 5", "((lanes){n, 2, 3, 4})[0] = 5", "(int){known} = 5",
+]
+KEPT = [
+    "*&(int){n} = 5", "(&(struct point){n, 2})->x = 5", "put((int[2]){n, 2})", "put(&(struct point){n, 2}.x)", "for (int *p = (int[2]){n, 2}; *p != 9; *p = 9) { }",
+    "struct point p = (struct point){n, 2}; p.x = (int){n}",
+]
+STORED = """struct point {{ int x, y; }}; struct line {{ struct point from, to; }}; union word {{ int i; char c; }}; typedef int lanes __attribute__((vector_size(16)));
+static int known = 1; static void put(int *p) {{ *p = 5; }}
+static long probe(void) {{ int n = 1; {{ {code}; }} put((int[1]){{n}}); return n * 10 + known; }}
+"""
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("code", STORES)
+def test_a_store_in_a_literal_ends_the_gate(tmp_path, code):
+    text = STORED.format(code=code)
+    problem, _ = converted(enum_context(tmp_path), f"{START}{text}")
+    assert is_misread_at(problem, 5, STORED_IN_A_LITERAL.format(code=code)), problem
+    assert cbmc_disagrees(tmp_path, text)
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("code", KEPT)
+def test_a_literal_with_an_address_keeps_its_own_value(tmp_path, code):
+    text = STORED.format(code=code)
+    result, _ = converted(enum_context(tmp_path), f"{START}{text}")
+    assert isinstance(result, str), result
+    assert cbmc_agrees(tmp_path, text)
