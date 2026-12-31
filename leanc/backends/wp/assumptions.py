@@ -145,6 +145,21 @@ def precondition_statement(target: str, witness: dict) -> str:
     )
 
 
+def replay_statement(target: str, replay: dict) -> str:
+    if replay["calls"] == 0:
+        return f"the proof NOT compared with native runs ({replay['problem'] or 'no generated call returned'}); this does not block the pass"
+    sanitizers = (
+        f"AddressSanitizer and UndefinedBehaviorSanitizer reported nothing in {replay['calls_with_sanitizers']} such calls of a second build"
+        if replay["problem"] is None
+        else f"the calls did not run with AddressSanitizer and UndefinedBehaviorSanitizer ({replay['problem']})"
+    )
+    return (
+        f"the proof compared with native runs (evidence, not proof): {replay['calls']} generated calls of {target}() that satisfy every "
+        f"requires clause returned, no annotation that E-ACSL evaluates was false (in them it evaluated {replay['ensures_evaluated']} of the "
+        f"{replay['ensures']} ensures clauses of the approved contract), and {sanitizers}"
+    )
+
+
 def _build_standard(spec: Spec) -> str:
     return requested_standard(spec.compile.flags) or spec.language.standard
 
@@ -208,6 +223,7 @@ def wp_assumptions(
         "are proof obligations (all proved), not assumptions",
         _non_vacuity_evidence(details.get("smoke_tests") or {}),
         precondition_statement(target, details["precondition_witness"]),
+        replay_statement(target, details["contract_replay"]),
         "the result concerns the C source as preprocessed and parsed by Frama-C with its own C library headers: the "
         "project text and the sizes it spells equal the build's, but the values of library macros (SOMAXCONN is 128 "
         "there and 4096 in glibc) and the width and signedness of library types (clock_t is an unsigned 32-bit type there "
