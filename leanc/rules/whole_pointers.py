@@ -9,9 +9,9 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY
 from leanc.rules import clang_tree
 from leanc.rules.clang_nodes import (
-    BINARY_OPERATOR, CALL, CASTS, LOAD, PARAMETER_DECL, PARENTHESES, REFERENCE, evaluated_nodes, inner, nodes,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, CASTS, LOAD, PARAMETER_DECL, PARENTHESES, REFERENCE, SUBSCRIPT, evaluated_nodes, inner, nodes,
 )
-from leanc.rules.clang_tree import BIT_FIELD_MARK, Wrap, children, end_offset, hides_a_named_type, source_offset, spelled_type
+from leanc.rules.clang_tree import BIT_FIELD_MARK, Wrap, children, end_offset, hides_a_named_type, source_offset, spelled_type, without_parentheses
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, CUT_POINTER, checked_value, copied
 from leanc.rules.member_arrays import ElementKinds
@@ -141,6 +141,13 @@ def _is_moved_by_bytes(place: dict, whole_steps: Collection[str]) -> bool:
     return pointer is not None
 
 
+def _may_lead_behind_the_object(place: dict) -> bool:
+    start = start_of(place)
+    named = without_parentheses(inner(start)[0]) if start.get("opcode") == ADDRESS_OF else start
+    stepped = inner(named) if named["kind"] == SUBSCRIPT else [start] * _is_moved_by_bytes(place, ())
+    return bool(stepped) and all(part.get("castKind") != ARRAY_DECAY for part in stepped)
+
+
 @dataclass(frozen=True)
 class _Checks:
     data: bytes
@@ -185,33 +192,40 @@ class _Checks:
                 else:
                     yield from self.pointer_members(member, f"{named}." if NAME_KEY in field else path)
 
-    def unless(self, elements: list[_Element], is_another: str) -> str:
-        return "".join(_is_another_kind(element.code, is_another) for element in elements if self.is_unknown(element.spelled))
+    def holds_pointers(self, element: _Element) -> bool:
+        return POINTER in element.spelled or self.elements.is_unknown(element.spelled)
+
+    def may_hold_pointers(self, element: _Element) -> bool:
+        return self.holds_pointers(element) or self.is_unknown(element.spelled) or any(self.pointer_members(element.spelled))
+
+    def unless(self, element: _Element, is_another: str) -> str:
+        return _is_another_kind(element.code, is_another) if self.is_unknown(element.spelled) else ""
 
     def of(self, places: list[dict], length: dict) -> Iterator[Wrap]:
         starts = list(map(start_of, places))
-        elements, unknown = list(map(self.element, starts)), self.is_unknown
-        types = [element.spelled for element in elements]
-        is_moved = [_is_moved_by_bytes(place, (pointee(start), element)) for place, start, element in zip(places, starts, types)]
-        size = _size_that_counts(length, types[0], self.elements)
-        if size is not None and not (any(is_moved) or self.elements.is_unknown(types[0])):
-            if self.may_name_two_types(types[0]):
-                one = copied(f"sizeof({elements[0].code})")
-                yield checked_value(length, SIZE_TYPE, f"{copied(self.code(size))} % {one} == 0", CUT_POINTER)
+        elements = list(map(self.element, starts))
+        written, spelled = elements[0], elements[0].spelled
+        moved = [_is_moved_by_bytes(place, (pointee(start), element.spelled)) for place, start, element in zip(places, starts, elements)]
+        size = _size_that_counts(length, spelled, self.elements)
+        if size is not None and not (any(moved) or self.elements.is_unknown(spelled)):
+            if self.may_name_two_types(spelled):
+                yield checked_value(length, SIZE_TYPE, f"{copied(self.code(size))} % {copied(f'sizeof({written.code})')} == 0", CUT_POINTER)
             return
-        if all(POINTER in spelled or self.elements.is_unknown(spelled) for spelled in types):
-            other = self.unless(elements, IS_NO_POINTER)
-            yield checked_value(length, SIZE_TYPE, f"{other}{CHECKED_VALUE} {IS_WHOLE}", CUT_POINTER)
-            for place in compress(places, is_moved):
-                yield checked_value(place, SAME_TYPE, f"{other}__CPROVER_POINTER_OFFSET({CHECKED_VALUE}) {IS_WHOLE}", CUT_POINTER)
-        members = [list(self.pointer_members(spelled)) for spelled in types]
-        if is_moved[0] or not all(found or unknown(spelled) for found, spelled in zip(members, types)):
+        if _may_lead_behind_the_object(places[0]) and not all(map(self.may_hold_pointers, elements)):
             return
-        element = elements[0].code
-        named = types[0] if HAS_A_NAME_RE.fullmatch(types[0]) else f"__typeof__({element})"
-        whole = f"{CHECKED_VALUE} % {copied(f'sizeof({element})')} {self.keeps_pointers_whole}"
-        inside = whole if unknown(types[0]) else _ends_in_no_member(named, members[0], self.keeps_pointers_whole)
-        yield checked_value(length, SIZE_TYPE, f"{self.unless(elements[:1], IS_NO_RECORD)}{inside}", CUT_POINTER)
+        if self.holds_pointers(written):
+            yield checked_value(length, SIZE_TYPE, f"{self.unless(written, IS_NO_POINTER)}{CHECKED_VALUE} {IS_WHOLE}", CUT_POINTER)
+            for place, element in compress(zip(places, elements), moved):
+                if self.holds_pointers(element):
+                    others = "".join(self.unless(one, IS_NO_POINTER) for one in dict.fromkeys((written, element)))
+                    yield checked_value(place, SAME_TYPE, f"{others}__CPROVER_POINTER_OFFSET({CHECKED_VALUE}) {IS_WHOLE}", CUT_POINTER)
+        members, is_unknown = list(self.pointer_members(spelled)), self.is_unknown(spelled)
+        if moved[0] or not (members or is_unknown):
+            return
+        named = spelled if HAS_A_NAME_RE.fullmatch(spelled) else f"__typeof__({written.code})"
+        whole = f"{CHECKED_VALUE} % {copied(f'sizeof({written.code})')} {self.keeps_pointers_whole}"
+        inside = whole if is_unknown else _ends_in_no_member(named, members, self.keeps_pointers_whole)
+        yield checked_value(length, SIZE_TYPE, f"{self.unless(written, IS_NO_RECORD)}{inside}", CUT_POINTER)
 
 
 def whole_pointer_checks(code: EvaluatedCode, elements: ElementKinds) -> tuple[Wrap, ...]:
