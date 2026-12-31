@@ -227,7 +227,7 @@ class PlaceTypes:
             return name if self.of(vector[2] or vector[3]) in SCALARS else UNKNOWN_TYPE
         if atomic is not None:
             return self.of(atomic[1])
-        if name in SCALARS or name.startswith((ENUM, WITHOUT_MEMBERS)):
+        if name in SCALARS or name.startswith(ENUM):
             return name
         if _RECORD_RE.fullmatch(name) is not None:
             return self._of_a_record(name)

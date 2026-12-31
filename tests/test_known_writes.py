@@ -163,6 +163,12 @@ def test_two_records_of_one_name_are_told_apart_in_the_reason(tmp_path):
     assert "made for `struct other` is used here as a pointer to another `struct other`" in loose_pointers(units)[0].why
 
 
+def test_a_struct_without_members_is_shown_by_its_name(tmp_path):
+    name = "one tag for a struct without members and another behind void"
+    units = [read_unit(tmp_path, text).tree for text in (file_of(FILES[name][0]), file_of(OTHER_FILES[name][0], with_records=False))]
+    assert "made for `struct kind` is used here as a pointer to another `struct kind`" in loose_pointers(units)[0].why
+
+
 def test_a_call_without_its_last_argument_is_no_known_call(tmp_path):
     unit = read_unit(tmp_path, alone("memset(&one, 0, sizeof one);")).tree
     assert not the_tables_refuse([unit])
