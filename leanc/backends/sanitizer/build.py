@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import compile_translation
-from leanc.backends.clang import DIAGNOSTIC_FLAGS, define_args
+from leanc.backends.clang import DIAGNOSTIC_FLAGS, define_args, own_flags, own_objects
 from leanc.backends.sanitizer.plan import SanitizerPlan, sanitizer_plan
 from leanc.foundation.models import Diagnostic, Location, PathStep
 from leanc.toolchain.context import BackendContext
@@ -22,6 +22,8 @@ COMPILE_ONLY = "-c"
 LINK_MAP_SUFFIX = ".map"
 BUILD_BUDGET = "compile.timeout_s (one budget for every step of the build and its checks)"
 INPUT_TYPE_BY_SUFFIX = "-xnone"
+WITHOUT_WARNINGS = "-w"
+MATH_LIBRARY = "-lm"
 BUILD_TOOL = "clang"
 UNDEFINED_REFERENCE_RULE = "undefined-reference"
 MULTIPLE_DEFINITION_RULE = "multiple-definition"
@@ -64,6 +66,13 @@ def instrumented_compile_flags(ctx: BackendContext, plan: SanitizerPlan) -> list
         f"-I{os.path.realpath(ctx.include_dir)}",
         *DIAGNOSTIC_FLAGS,
     ]
+
+
+def own_build_command(ctx: BackendContext, binary: Path, *driver: str) -> list[str]:
+    language_driver = compiler(ctx)
+    assert language_driver
+    flags = [flag for flag in own_flags(ctx) if not flag.startswith(SAVE_TEMPS_PREFIXES)]
+    return [language_driver, *flags, WITHOUT_WARNINGS, *driver, INPUT_TYPE_BY_SUFFIX, *own_objects(ctx), MATH_LIBRARY, "-o", str(binary)]
 
 
 def assertions_kept(ctx: BackendContext) -> list[str]:

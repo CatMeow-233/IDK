@@ -49,6 +49,9 @@ STANDARD_LIMITATIONS = [
     "CBMC results are bounded: they hold only for the approved harness, its input constraints, the unwind bound and "
     "the checked property classes, under CBMC's C semantics and memory model.",
     "Properties that are not encoded as assertions in the approved harness (or as enabled CBMC checks) are not verified.",
+    "The compiler is trusted: every formal result is about the C source. Only the test cases of the sanitizer gate, Lean test vectors and "
+    "the native replay of the cbmc and inductive gates run compiled code, for the inputs they try; a wrong translation, most likely with an optimisation level in "
+    "compile.flags, can stay unseen for every other input.",
     "The correctness of the verdict depends on the human-approved specification and harness being adequate.",
 ]
 WP_LIMITATION = (
@@ -358,7 +361,8 @@ def _assumptions(spec: Spec, stages: list[StageResult], approval: ApprovalCheck)
     if sanitizer is not None and sanitizer.outcome is Outcome.PASS:
         assumptions.append(
             f"runtime checks: {len(spec.tests.cases)} trusted test case(s) under "
-            f"{', '.join(spec.tests.sanitizers)} sanitizer(s)"
+            f"{', '.join(spec.tests.sanitizers)} sanitizer(s), and again with the editable sources compiled exactly as the project does "
+            "(compile.flags as they are, no sanitizers)"
         )
     return assumptions
 

@@ -56,8 +56,9 @@ def test_passing_program(tmp_path, needs_clang, needs_bwrap):
     assert case["status"] == "pass" and case["duration_s"] >= 0
     assert "detect_leaks=1" in d["env"]["ASAN_OPTIONS"]
     assert d["counts"] == {"cases": 1, "passed": 1, "failed": 0, "timed_out": 0, "errors": 0, "findings": 0}
-    assert [i.tool for i in res.invocations] == ["clang", "clang", "nm", "sanitizer-test", "clang"]
-    assert res.invocations[0].argv == res.invocations[-1].argv == d["build"]["driver_argv"]
+    own_build = ["clang", "clang", "sanitizer-test"]
+    assert [i.tool for i in res.invocations] == ["clang", "clang", "nm", "sanitizer-test", "clang", *own_build]
+    assert res.invocations[0].argv == res.invocations[4].argv == d["build"]["driver_argv"]
     assert d["driver_bindings"]["definitions"] > 0 and d["driver_bindings"]["replaced"] == {}
     assert res.invocations[3].sandbox == "bwrap"
     assert (ctx.run_dir / res.invocations[3].stdout_path).read_text() == "r=42\n"

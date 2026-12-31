@@ -6,7 +6,7 @@ import shlex
 import shutil
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from leanc.backends.clang import MISSING_SOURCE_RULE
@@ -22,6 +22,7 @@ from leanc.backends.sanitizer.control_scan import (
 )
 from leanc.backends.sanitizer.driver_program import DriverProgram
 from leanc.backends.sanitizer.judge import (
+    IN_THE_OWN_BUILD,
     CaseStatus,
     CaseVerdict,
     ExecutedCase,
@@ -115,14 +116,38 @@ class _Layout:
     def binary(self) -> Path:
         return self.out_root / TEST_BINARY_NAME
 
-    @property
-    def cases_root(self) -> Path:
-        return self.out_root / "cases"
+
+@dataclass(frozen=True)
+class _BuildKind:
+    detail_key: str
+    name: str
+    failure: str
+
+
+SANITIZER_BUILD = _BuildKind(
+    "build", "sanitizer build", "the editable sources do not build/link against the trusted test driver with sanitizers"
+)
+OWN_BUILD = _BuildKind(
+    "own_build",
+    "build without sanitizers",
+    "the editable sources and the trusted test driver do not link as the project builds them (language.standard, compile.flags and "
+    "compile.defines as they are), although they do with sanitizers",
+)
+
+
+@dataclass(frozen=True)
+class _TestedProgram:
+    binary: Path
+    cases_root: Path
+    env: dict[str, str]
+    memory_mb: int | None
+    entries: list[dict]
+    where: str = ""
 
 
 @dataclass
 class _CaseTally:
-    failed: int = 0
+    failed: list[str] = field(default_factory=list)
     timed_out: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
@@ -236,11 +261,11 @@ def _report_sanitizer_control(run: _SanitizerRun, layout: _Layout) -> None:
         )
 
 
-def _build_failure(run: _SanitizerRun, proc: ProcResult, build_diagnostics: list[Diagnostic], raw_ref: str) -> StageResult:
+def _build_failure(run: _SanitizerRun, proc: ProcResult, build_diagnostics: list[Diagnostic], raw_ref: str, kind: _BuildKind) -> StageResult:
     run.diagnostics.extend(build_diagnostics)
     first = next((d for d in build_diagnostics if d.severity == "error"), None)
     cause = f": {first.message}" if first else f" (clang exit code {proc.exit_code})"
-    description = "the editable sources do not build/link against the trusted test driver with sanitizers" + cause
+    description = kind.failure + cause
     run.failures.append(
         FailureReport(
             id=unique_id("sanitizer:build", run.seen_ids),
@@ -253,7 +278,7 @@ def _build_failure(run: _SanitizerRun, proc: ProcResult, build_diagnostics: list
             raw_ref=raw_ref,
         )
     )
-    return run.result(Outcome.FAIL, f"sanitizer build failed: {description}", status_override=Status.COMPILE_ERROR)
+    return run.result(Outcome.FAIL, f"{kind.name} failed: {description}", status_override=Status.COMPILE_ERROR)
 
 
 def _build_test_binary(run: _SanitizerRun, layout: _Layout) -> StageResult | None:
@@ -262,29 +287,37 @@ def _build_test_binary(run: _SanitizerRun, layout: _Layout) -> StageResult | Non
     budget_s = ctx.timeout(ctx.spec.compile.timeout_s)
     program = DriverProgram(ctx, run.plan, ctx.spec.tests.driver, binary, STAGE, run.invocations, budget_s, run.details)
     run.program = program
-    build_details: dict = {
+    run.details["build"] = {
         "argv": program.argv, "driver_argv": program.driver.argv, "cwd": "snapshot", "binary": _run_relative(ctx, binary)
     }
-    run.details["build"] = build_details
     unchecked = program.assertion_problem(run.diagnostics)
     if unchecked is not None:
         return run.result(*unchecked)
+    program.start_own_build()
     proc = program.build()
-    build_raw = layout.raw_root / "build.stderr.txt"
-    build_raw.write_text(redact(program.stderr), encoding="utf-8")
-    build_details.update({"exit_code": proc.exit_code, "raw": _run_relative(ctx, build_raw)})
+    return _build_problem(run, layout, SANITIZER_BUILD, proc, program.stderr, binary)
+
+
+def _build_problem(
+    run: _SanitizerRun, layout: _Layout, kind: _BuildKind, proc: ProcResult, stderr: str, binary: Path
+) -> StageResult | None:
+    build_details = run.details[kind.detail_key]
+    build_raw = layout.raw_root / f"{kind.detail_key}.stderr.txt"
+    build_raw.write_text(redact(stderr), encoding="utf-8")
+    raw_ref = _run_relative(run.ctx, build_raw)
+    build_details.update({"exit_code": proc.exit_code, "raw": raw_ref})
     if proc.error:
-        return run.result(Outcome.ERROR, f"sanitizer build could not start: {proc.error}")
+        return run.result(Outcome.ERROR, f"{kind.name} could not start: {proc.error}")
     if proc.timed_out:
-        return run.result(Outcome.TIMEOUT, f"sanitizer build timed out after {budget_s:g}s, {BUILD_BUDGET}")
-    build_diagnostics = parse_build_diagnostics(program.stderr, base_dir=str(layout.snapshot))
+        return run.result(Outcome.TIMEOUT, f"{kind.name} timed out after {run.program.budget_s:g}s, {BUILD_BUDGET}")
+    build_diagnostics = parse_build_diagnostics(stderr, base_dir=str(layout.snapshot))
     crash_signal = untrusted_program_terminating_signal(proc)
     if crash_signal is not None or compiler_crash_reported(proc.stderr):
         why = f"terminated by {signal_name(crash_signal)}" if crash_signal is not None else "compiler crash reported"
-        return run.result(Outcome.ERROR, f"clang crashed while building the sanitizer test binary ({why})")
+        return run.result(Outcome.ERROR, f"clang crashed during the {kind.name} of the test binary ({why})")
     build_details["warnings"] = sum(1 for d in build_diagnostics if d.severity == "warning")
     if proc.exit_code != 0 or not binary.is_file():
-        return _build_failure(run, proc, build_diagnostics, _run_relative(ctx, build_raw))
+        return _build_failure(run, proc, build_diagnostics, raw_ref, kind)
     return None
 
 
@@ -317,11 +350,11 @@ def _fresh_directory(path: Path) -> None:
     path.mkdir(parents=True)
 
 
-def _case_limits(timeout_s: float, plan: SanitizerPlan, tests: TestsConfig) -> Limits:
+def _case_limits(timeout_s: float, memory_mb: int | None, tests: TestsConfig) -> Limits:
     return Limits(
         timeout_s=timeout_s,
         cpu_s=math.ceil(timeout_s),
-        memory_mb=_address_space_limit_mb(plan, tests),
+        memory_mb=memory_mb,
         max_output_bytes=tests.max_output_bytes,
         max_file_mb=UNTRUSTED_MAX_FILE_MB,
     )
@@ -358,23 +391,29 @@ def _apply_verdict(entry: dict, verdict: CaseVerdict) -> None:
         entry["error"] = verdict.error
 
 
-def _run_case(run: _SanitizerRun, layout: _Layout, env: dict[str, str], index: int, case: TestCase) -> None:
+def _run_cases(run: _SanitizerRun, layout: _Layout, program: _TestedProgram) -> None:
+    _fresh_directory(program.cases_root)
+    for index, case in enumerate(run.ctx.spec.tests.cases):
+        _run_case(run, layout, program, index, case)
+
+
+def _run_case(run: _SanitizerRun, layout: _Layout, program: _TestedProgram, index: int, case: TestCase) -> None:
     ctx, tests = run.ctx, run.ctx.spec.tests
     stem = _case_stem(index, case)
-    case_dir = layout.cases_root / stem
+    case_dir = program.cases_root / stem
     case_dir.mkdir()
     timeout_s = ctx.timeout(case.timeout_s or tests.timeout_s)
     proc = ctx.run(
-        [str(layout.binary), *case.args],
-        limits=_case_limits(timeout_s, run.plan, tests),
+        [str(program.binary), *case.args],
+        limits=_case_limits(timeout_s, program.memory_mb, tests),
         cwd=case_dir,
-        env_extra=env,
+        env_extra=program.env,
         stdin_data=case.stdin.encode("utf-8") if case.stdin is not None else None,
         mounts=SandboxMounts(ro=[str(layout.out_root)], rw=[str(case_dir)]),
     )
     run.invocations.append(proc.to_invocation("sanitizer-test", ctx.run_dir, ctx.log_name(STAGE, case.name)))
-    err_raw = layout.raw_root / f"{stem}.stderr.txt"
-    out_raw = layout.raw_root / f"{stem}.stdout.txt"
+    raw_stem = str(layout.raw_root / f"{safe_name(program.where)}{stem}")
+    err_raw, out_raw = Path(f"{raw_stem}.stderr.txt"), Path(f"{raw_stem}.stdout.txt")
     err_raw.write_text(redact(proc.stderr), encoding="utf-8")
     out_raw.write_text(redact(proc.stdout), encoding="utf-8")
     terminating_signal = untrusted_program_terminating_signal(proc)
@@ -390,50 +429,54 @@ def _run_case(run: _SanitizerRun, layout: _Layout, env: dict[str, str], index: i
         raw_ref=_run_relative(ctx, err_raw),
         timeout_s=timeout_s,
         max_output_bytes=tests.max_output_bytes,
+        where=program.where,
     )
     entry = _case_entry(case, proc, executed, case_dir, _run_relative(ctx, out_raw), ctx)
-    run.details["cases"].append(entry)
+    program.entries.append(entry)
     verdict = judge_case(executed, run.seen_ids)
     run.diagnostics.extend(verdict.diagnostics)
     run.failures.extend(verdict.failures)
     _apply_verdict(entry, verdict)
-    _tally(run.tally, case, verdict)
+    _tally(run.tally, f"{case.name}{program.where}", entry["findings"], verdict)
 
 
-def _tally(tally: _CaseTally, case: TestCase, verdict: CaseVerdict) -> None:
+def _tally(tally: _CaseTally, name: str, findings: list[dict], verdict: CaseVerdict) -> None:
     if verdict.status is CaseStatus.FAIL:
-        tally.failed += 1
+        tally.failed.append(_failed_case_description(name, findings))
     elif verdict.status is CaseStatus.ERROR:
-        tally.errors.append(verdict.error or case.name)
+        tally.errors.append(verdict.error or name)
     elif verdict.status is CaseStatus.TIMEOUT:
-        tally.timed_out.append(case.name)
+        tally.timed_out.append(name)
+
+
+def _entries(run: _SanitizerRun) -> list[dict]:
+    return [*run.details["cases"], *run.details.get(OWN_BUILD.detail_key, {}).get("cases", [])]
 
 
 def _counts(run: _SanitizerRun, total: int) -> dict:
     tally = run.tally
     return {
         "cases": total,
-        "passed": total - tally.failed - len(tally.timed_out) - len(tally.errors),
-        "failed": tally.failed,
+        "passed": total - len(tally.failed) - len(tally.timed_out) - len(tally.errors),
+        "failed": len(tally.failed),
         "timed_out": len(tally.timed_out),
         "errors": len(tally.errors),
-        "findings": sum(len(c["findings"]) for c in run.details["cases"]),
+        "findings": sum(len(c["findings"]) for c in _entries(run)),
     }
 
 
-def _failed_case_description(entry: dict) -> str:
-    if not entry["findings"]:
-        return f"{entry['name']} (test oracle)"
-    first = entry["findings"][0]
+def _failed_case_description(name: str, findings: list[dict]) -> str:
+    if not findings:
+        return f"{name} (test oracle)"
+    first = findings[0]
     where = f" at {first['location']}" if first["location"] else ""
-    return f"{entry['name']} ({first['tool']} {first['rule_id']}{where})"
+    return f"{name} ({first['tool']} {first['rule_id']}{where})"
 
 
 def _failure_summary(run: _SanitizerRun, total: int) -> str:
     parts = []
     if run.tally.failed:
-        failed = [_failed_case_description(c) for c in run.details["cases"] if c["status"] == CaseStatus.FAIL]
-        parts.append(f"{run.tally.failed} of {total} test case(s) failed: " + ", ".join(failed))
+        parts.append(f"{len(run.tally.failed)} of {total} test case(s) failed: " + ", ".join(run.tally.failed))
     if run.tally.errors:
         parts.append(f"no verdict for {'; '.join(run.tally.errors)}")
     if run.control:
@@ -441,29 +484,46 @@ def _failure_summary(run: _SanitizerRun, total: int) -> str:
     return "; ".join(parts)
 
 
-def _final_result(run: _SanitizerRun) -> StageResult:
-    ctx = run.ctx
-    total = len(ctx.spec.tests.cases)
+def _failed_cases(run: _SanitizerRun) -> StageResult | None:
+    total = len(run.ctx.spec.tests.cases)
     run.details["counts"] = _counts(run, total)
-    problem = run.program.trust_problem(run.diagnostics)
     if run.control or run.tally.failed:
         return run.result(Outcome.FAIL, _failure_summary(run, total))
     if run.tally.timed_out:
         return run.result(Outcome.TIMEOUT, f"test case(s) timed out: {', '.join(run.tally.timed_out)}")
     if run.tally.errors:
         return run.result(Outcome.ERROR, "; ".join(run.tally.errors))
-    if problem is not None:
-        return run.result(*problem)
+    return None
+
+
+def _run_own_build(run: _SanitizerRun, layout: _Layout) -> StageResult | None:
+    ctx, program = run.ctx, run.program
+    proc = program.build_as_the_project_does()
+    entries: list[dict] = []
+    run.details[OWN_BUILD.detail_key] = {"argv": program.invocations[-1].argv, "cases": entries}
+    stopped = _build_problem(run, layout, OWN_BUILD, proc, proc.stderr, program.own_binary)
+    if stopped is not None:
+        return stopped
+    plan = replace(run.plan, detect_leaks=False)
+    env = sanitizer_env(plan, ctx.spec.tests.memory_mb, run.details["symbolizer"])
+    has_a_shadow = program.own_build_has_the_runtime and plan.uses_shadow_runtime
+    memory_mb = None if has_a_shadow else ctx.spec.tests.memory_mb
+    _run_cases(run, layout, _TestedProgram(program.own_binary, layout.out_root / OWN_BUILD.detail_key, env, memory_mb, entries, IN_THE_OWN_BUILD))
+    return _failed_cases(run)
+
+
+def _passed(run: _SanitizerRun) -> StageResult:
+    ctx, total = run.ctx, len(run.ctx.spec.tests.cases)
     sanitizers = "+".join(run.plan.effective) or "no"
     where = f"sandbox: {ctx.sandbox.kind}" if ctx.sandbox.active else "UNSANDBOXED"
-    return run.result(Outcome.PASS, f"{total}/{total} test case(s) passed under {sanitizers} sanitizer(s) ({where})")
+    return run.result(Outcome.PASS, f"{total}/{total} test case(s) passed under {sanitizers} sanitizer(s) and{IN_THE_OWN_BUILD} ({where})")
 
 
 def _attach_ownership_evidence(run: _SanitizerRun, layout: _Layout, env: dict[str, str]) -> None:
     ctx, tests = run.ctx, run.ctx.spec.tests
 
     def limits_for(case: TestCase) -> Limits:
-        return _case_limits(ctx.timeout(case.timeout_s or tests.timeout_s), run.plan, tests)
+        return _case_limits(ctx.timeout(case.timeout_s or tests.timeout_s), _address_space_limit_mb(run.plan, tests), tests)
 
     inputs = OwnershipInputs(ctx=ctx, plan=run.plan, env=env, project_files=set(layout.project_files), case_limits=limits_for)
     attach_ownership_traces(inputs, run.failures, run.invocations, run.details)
@@ -496,8 +556,9 @@ def run_sanitizer_tests(ctx: BackendContext) -> StageResult:
     if stopped is not None:
         return stopped
     env = _runtime_environment(run)
-    _fresh_directory(layout.cases_root)
-    for index, case in enumerate(tests.cases):
-        _run_case(run, layout, env, index, case)
+    memory_mb = _address_space_limit_mb(plan, tests)
+    _run_cases(run, layout, _TestedProgram(layout.binary, layout.out_root / "cases", env, memory_mb, run.details["cases"]))
     _attach_ownership_evidence(run, layout, env)
-    return _final_result(run)
+    problem = run.program.trust_problem(run.diagnostics)
+    stopped = _failed_cases(run) or (run.result(*problem) if problem is not None else None)
+    return stopped or _run_own_build(run, layout) or _passed(run)

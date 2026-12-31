@@ -43,6 +43,14 @@ SHOWN_STDERR_CHARS = 400
 STDERR_LINE_SEPARATOR = " | "
 CUT_MARK = "..."
 STDOUT_EXPLANATION = "The program's standard output must equal tests.cases[].expect_stdout exactly."
+IN_THE_OWN_BUILD = " in the project's own build"
+OWN_BUILD_RULE_PREFIX = "own-build-"
+OWN_BUILD_EXPLANATION = (
+    " This program is built with language.standard, compile.flags and compile.defines as they are, without sanitizers and -fno-builtin; the same "
+    "case passes in the build with sanitizers. So the source leaves something open that no sanitizer reports (undefined or unspecified behaviour), "
+    "or the compiler translates it wrongly with these options: write the code in another way, or change the optimisation level in compile.flags. "
+    "tests.memory_mb limits the whole address space of this program, also memory that it reserves and does not use."
+)
 CPU_LIMIT_REASON = "CPU time limit"
 WALL_CLOCK_REASON = "wall-clock timeout"
 
@@ -66,6 +74,7 @@ class ExecutedCase:
     raw_ref: str
     timeout_s: float
     max_output_bytes: int
+    where: str = ""
 
 
 @dataclass
@@ -139,7 +148,7 @@ class _CaseJudge:
         argv_text = shlex.join(case.args)
         for finding in self.run.findings:
             d = finding.diagnostic
-            d.message = f"{d.message} [test case {case.name!r}]"
+            d.message = f"{d.message} [test case {case.name!r}{self.run.where}]"
             self.verdict.diagnostics.append(d)
             where = f" at {d.location.short()}" if d.location else ""
             self.verdict.finding_summaries.append(
@@ -159,13 +168,19 @@ class _CaseJudge:
                         f"{TOOL_TITLES.get(d.tool, d.tool)} reported {d.rule_id}{where} while executing trusted test "
                         f"case {case.name!r} (argv: {argv_text or '<none>'}). A sanitizer report is definite "
                         "evidence of memory-unsafe or undefined behaviour on this executed path."
+                        f"{self.explanation_of_the_build}"
                     ),
                     raw_ref=self.run.raw_ref,
                 )
             )
 
+    @property
+    def explanation_of_the_build(self) -> str:
+        return OWN_BUILD_EXPLANATION if self.run.where else ""
+
     def oracle(self, rule: str, message: str, explanation: str, kind: FailureKind = "test-oracle") -> None:
-        text = f"test case {self.run.case.name!r}: {message}"
+        text = f"test case {self.run.case.name!r}{self.run.where}: {message}"
+        rule = f"{OWN_BUILD_RULE_PREFIX}{rule}" if self.run.where else rule
         self.verdict.diagnostics.append(Diagnostic(tool=ORACLE_TOOL, rule_id=rule, severity="error", message=text))
         self.verdict.failures.append(
             FailureReport(
@@ -175,7 +190,7 @@ class _CaseJudge:
                 property_id=rule,
                 description=text,
                 inputs=list(self.run.inputs),
-                explanation=explanation,
+                explanation=explanation + self.explanation_of_the_build,
                 raw_ref=self.run.raw_ref,
             )
         )
