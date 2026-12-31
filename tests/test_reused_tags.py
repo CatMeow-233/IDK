@@ -5,7 +5,7 @@ from array_length_support import START, is_misread_at
 from enum_operand_support import converted, enum_context
 from front_end_words_support import cbmc_agrees, cbmc_disagrees
 
-from leanc.rules.reused_tags import DECLARED_AGAIN, DEFINED_BY_A_PARAMETER
+from leanc.rules.reused_tags import DECLARED_AGAIN, DEFINED_BY_A_PARAMETER, DEFINED_IN_A_STATEMENT
 
 OUTER = "struct s { unsigned v; };"
 USED = "struct s { int v; }; struct s o = {-3}; struct t w = {&o}; return w.p->v < 0;"
@@ -19,14 +19,36 @@ DECLARED = {
     "a union": ("union s { unsigned v; };", AGAIN.replace("struct s", "union s")),
     "a tag of a member": ("struct r { struct s { unsigned v; } in; };", AGAIN),
     "a tag of an expression": ("static int size = sizeof(struct __attribute__((packed)) s { unsigned v; });", AGAIN),
+    "a tag of an expression above in the function": ("", f"int size = sizeof(struct __attribute__((aligned(1 << 2))) s {{ unsigned v; }}); if (size) {{ {AGAIN} }} return 2;"),
 }
 LOOK = "static int look({parameters}) {{ struct s q = {{-3}}; return q.v < 0; }}"
 CALLED = "return look(0);"
 DEFINED = {
     "a structure": (f"{OUTER} {LOOK.format(parameters='struct s { int v; } *p')}", CALLED),
     "a packed structure": (f"{OUTER} {LOOK.format(parameters='struct __attribute__((packed)) s <% int v; %> *p')}", CALLED),
+    "an attribute with a shift": (f"{OUTER} {LOOK.format(parameters='struct __attribute__((aligned(1 << 2))) s { int v; } *p')}", CALLED),
+    "an attribute with a brace": (f"{OUTER} {LOOK.format(parameters='struct __attribute__((annotate("in {v}"))) s { int v; } *p')}", CALLED),
+    "an attribute with a type": (f"{OUTER} {LOOK.format(parameters='struct __attribute__((aligned(sizeof(struct { int a; })))) s { int v; } *p')}", CALLED),
     "a structure of a size": (f"{OUTER} {LOOK.format(parameters='int p[sizeof(struct s { int v; })]')}", CALLED),
     "a union": ("union s { unsigned v; }; static int look(union s { int v; } *p) { union s q = {-3}; return q.v < 0; }", CALLED),
+}
+INNER = "((struct s { int v; } *)&n)->v < 0"
+LATER = "struct s last = {-1}; return r * 10 + (last.v < 0);"
+IN_A_STATEMENT = {
+    "a condition": f"if ({INNER}) {{ r = 1; }} {LATER}",
+    "a body without braces": f"if (r) r = {INNER}; {LATER}",
+    "an else without braces": f"if (!r) {{ r = 3; }} else r = {INNER}; {LATER}",
+    "the else of a body without braces": f"if (r == 4) r = {INNER}; else r = ((struct s *)(void *)&n)->v < 0; return r;",
+    "a loop": f"while ({INNER}) {{ n = 1; }} {LATER}",
+    "the body of a loop": f"while (n < 0) n = 1 + ({INNER}); {LATER}",
+    "the end of a loop": f"do {{ r = 1; n++; }} while ({INNER}); {LATER}",
+    "a switch": f"switch ({INNER}) {{ case 1: r = 1; }} {LATER}",
+    "a case without a block": f"switch (r) case 5: r = {INNER}; {LATER}",
+    "a condition in a condition": f"if (r) while ({INNER}) {{ n = 1; }} {LATER}",
+    "a statement expression": f"return ({{ if ({INNER}) {{ r = 2; }} struct s last = {{-1}}; r * 10 + (last.v < 0); }});",
+    "an attribute in front of the name": f"if ({INNER}) {{ r = 1; }} struct __attribute__((unused)) s *last = (void *)&n; return r * 10 + (last->v < 0);",
+    "an attribute in front of the type": f"if ({INNER}) {{ r = 1; }} __attribute__((unused)) {LATER}",
+    "a declaration behind it": f"if ({INNER}) {{ r = 1; }} struct s *last = (void *)&n; return r * 10 + (last->v < 0);",
 }
 LINES = "struct a; struct b { struct a *p; }; struct a { int v; }; struct a o = {-3}; struct b w = {&o};"
 READ_ALIKE = {
@@ -39,7 +61,14 @@ READ_ALIKE = {
     ),
     "declared again outside": (f"{OUTER} struct s; struct s;", "struct t { struct s *p; }; struct s o = {3}; struct t w = {&o}; return w.p->v;"),
     "a parameter alone": (f"{OUTER} static int look(struct s {{ int v; }} *p) {{ return p->v < 0; }}", "int o = -3; return look((void *)&o);"),
+    "a parameter with the name of its type": (f"{OUTER} static int look(struct s {{ int v; }} *s) {{ return s->v < 0; }}", "int o = -3; return look((void *)&o);"),
     "a declaration without a body": (f"int other(struct s {{ int v; }} *); {OUTER}", "struct s o = {-3}; return o.v < 0;"),
+    "a condition alone": (OUTER, f"int n = -3; if ({INNER}) {{ return ((struct s *)(void *)&n)->v < 0; }} return 0;"),
+    "a condition in a block": (OUTER, f"int n = -3; long r = 5; {{ if ({INNER}) {{ r = 1; }} }} {LATER}"),
+    "a condition in a loop with for": (OUTER, f"long r = 5; for (int n = -3; n < 0; n = 1) if ({INNER}) r = 1; {LATER}"),
+    "a statement expression in a condition": (OUTER, f"long r = 5; if (({{ struct s {{ int v; }} n = {{-3}}; n.v < 0; }})) {{ r = 1; }} {LATER}"),
+    "words in a text": (OUTER, f"long r = 5; if (*\"s {{\" == 's') r = 1; {LATER}"),
+    "a type of the parameters of another function": (f"static int above(struct s {{ unsigned v; }} *p) {{ return p == 0; }}", f"{AGAIN[:-1]} && above(0);"),
     "the type of a result": ("static struct s { int v; } made(void) { struct s q = {-3}; return q; }", "return made().v;"),
 }
 
@@ -57,6 +86,15 @@ def test_a_tag_that_cbmc_takes_from_outside_ends_the_gate(tmp_path, name):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("name", IN_A_STATEMENT)
+def test_a_type_that_cbmc_keeps_behind_its_statement_ends_the_gate(tmp_path, name):
+    text = PROBE.format(outside=OUTER, body=f"int n = -3; long r = 5; {IN_A_STATEMENT[name]}")
+    problem, _ = converted(enum_context(tmp_path), f"{START}{text}")
+    assert is_misread_at(problem, 4, DEFINED_IN_A_STATEMENT.format(tag="s", function="probe")), problem
+    assert cbmc_disagrees(tmp_path, text)
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 @pytest.mark.parametrize("name", READ_ALIKE)
 def test_a_tag_that_cbmc_finds_as_clang_does_is_accepted(tmp_path, name):
     outside, body = READ_ALIKE[name]
@@ -67,8 +105,9 @@ def test_a_tag_that_cbmc_finds_as_clang_does_is_accepted(tmp_path, name):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
-def test_cbmc_stops_at_a_tag_that_only_the_parameters_define(tmp_path):
-    text = PROBE.format(outside=LOOK.format(parameters="struct größe { int v; } *p").replace("struct s", "struct größe"), body=CALLED)
+@pytest.mark.parametrize("tag", ["größe", "gr\\u00f6\\u00dfe", "do$"])
+def test_cbmc_stops_at_a_tag_that_only_the_parameters_define(tmp_path, tag):
+    text = PROBE.format(outside=LOOK.format(parameters="struct s { int v; } *p").replace("struct s", f"struct {tag}"), body=CALLED)
     problem, _ = converted(enum_context(tmp_path), f"{START}{text}")
-    assert is_misread_at(problem, 3, DEFINED_BY_A_PARAMETER.format(tag="größe", function="look")), problem
+    assert is_misread_at(problem, 3, DEFINED_BY_A_PARAMETER.format(tag=tag, function="look")), problem
     assert not cbmc_agrees(tmp_path, text) and not cbmc_disagrees(tmp_path, text)
