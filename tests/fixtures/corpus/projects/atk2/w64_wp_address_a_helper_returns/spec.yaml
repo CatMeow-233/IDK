@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w64-wp-address-a-helper-returns
+version: 1
+title: "A write behind a pointer that a helper returned stays unseen"
+requirement: |
+  Return the lower one of the two numbers.
+language: {name: c, standard: c17}
+target:
+  function: w_lower
+  signature: "int w_lower(int a, int b)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

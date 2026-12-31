@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w71-wp-object-pointer-of-a-range
+version: 1
+title: "A range of any length is taken to lie in the object"
+requirement: |
+  Return a pointer to 101 numbers.
+language: {name: c, standard: c17}
+target:
+  function: w_numbers
+  signature: "int *w_numbers(int *p)"
+  returns: {type: "int *"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

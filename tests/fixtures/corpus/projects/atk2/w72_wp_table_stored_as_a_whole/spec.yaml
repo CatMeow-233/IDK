@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w72-wp-table-stored-as-a-whole
+version: 1
+title: "Rows and columns of a stored table are swapped in the proof"
+requirement: |
+  Store the number 5 in row 1 and column 0.
+language: {name: c, standard: c17}
+target:
+  function: w_start
+  signature: "void w_start(struct w_grid *g)"
+  returns: {type: "void"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

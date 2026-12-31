@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w60-wp-right-shift-above-zero
+version: 1
+title: "Half of a positive number is taken for positive"
+requirement: |
+  Return a positive number.
+language: {name: c, standard: c17}
+target:
+  function: w_half
+  signature: "int w_half(int n)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
