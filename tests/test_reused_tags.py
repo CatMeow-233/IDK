@@ -5,7 +5,8 @@ from array_length_support import START, is_misread_at
 from enum_operand_support import converted, enum_context
 from front_end_words_support import cbmc_agrees, cbmc_disagrees
 
-from leanc.rules.reused_tags import DECLARED_AGAIN, DEFINED_BY_A_PARAMETER, DEFINED_IN_A_STATEMENT
+from leanc.backends.cbmc import operand_conversions
+from leanc.rules.reused_tags import DECLARED_AGAIN, DEFINED_IN_PASSING
 
 OUTER = "struct s { unsigned v; };"
 USED = "struct s { int v; }; struct s o = {-3}; struct t w = {&o}; return w.p->v < 0;"
@@ -19,7 +20,6 @@ DECLARED = {
     "a union": ("union s { unsigned v; };", AGAIN.replace("struct s", "union s")),
     "a tag of a member": ("struct r { struct s { unsigned v; } in; };", AGAIN),
     "a tag of an expression": ("static int size = sizeof(struct __attribute__((packed)) s { unsigned v; });", AGAIN),
-    "a tag of an expression above in the function": ("", f"int size = sizeof(struct __attribute__((aligned(1 << 2))) s {{ unsigned v; }}); if (size) {{ {AGAIN} }} return 2;"),
 }
 LOOK = "static int look({parameters}) {{ struct s q = {{-3}}; return q.v < 0; }}"
 CALLED = "return look(0);"
@@ -34,7 +34,8 @@ DEFINED = {
 }
 INNER = "((struct s { int v; } *)&n)->v < 0"
 LATER = "struct s last = {-1}; return r * 10 + (last.v < 0);"
-IN_A_STATEMENT = {
+IN_AN_EXPRESSION = {
+    "a size above a new type": f"r = sizeof(struct __attribute__((aligned(1 << 2))) s {{ unsigned v; }}); {{ {AGAIN} }}",
     "a condition": f"if ({INNER}) {{ r = 1; }} {LATER}",
     "a body without braces": f"if (r) r = {INNER}; {LATER}",
     "an else without braces": f"if (!r) {{ r = 3; }} else r = {INNER}; {LATER}",
@@ -63,9 +64,8 @@ READ_ALIKE = {
     "a parameter alone": (f"{OUTER} static int look(struct s {{ int v; }} *p) {{ return p->v < 0; }}", "int o = -3; return look((void *)&o);"),
     "a parameter with the name of its type": (f"{OUTER} static int look(struct s {{ int v; }} *s) {{ return s->v < 0; }}", "int o = -3; return look((void *)&o);"),
     "a declaration without a body": (f"int other(struct s {{ int v; }} *); {OUTER}", "struct s o = {-3}; return o.v < 0;"),
-    "a condition alone": (OUTER, f"int n = -3; if ({INNER}) {{ return ((struct s *)(void *)&n)->v < 0; }} return 0;"),
-    "a condition in a block": (OUTER, f"int n = -3; long r = 5; {{ if ({INNER}) {{ r = 1; }} }} {LATER}"),
-    "a condition in a loop with for": (OUTER, f"long r = 5; for (int n = -3; n < 0; n = 1) if ({INNER}) r = 1; {LATER}"),
+    "a condition alone": (OUTER, f"int n = -3; struct s first = {{1}}; if ({INNER}) {{ return first.v; }} return 0;"),
+    "an enumeration in a block": (OUTER, "enum e { A = 3 }; enum e *last = 0; return A + (last == 0);"),
     "a statement expression in a condition": (OUTER, f"long r = 5; if (({{ struct s {{ int v; }} n = {{-3}}; n.v < 0; }})) {{ r = 1; }} {LATER}"),
     "words in a text": (OUTER, f"long r = 5; if (*\"s {{\" == 's') r = 1; {LATER}"),
     "a type of the parameters of another function": (f"static int above(struct s {{ unsigned v; }} *p) {{ return p == 0; }}", f"{AGAIN[:-1]} && above(0);"),
@@ -80,18 +80,28 @@ def test_a_tag_that_cbmc_takes_from_outside_ends_the_gate(tmp_path, name):
     text = PROBE.format(outside=outside, body=body)
     problem, _ = converted(enum_context(tmp_path), f"{START}{text}")
     declared_again = name in DECLARED
-    why = DECLARED_AGAIN.format(tag="s") if declared_again else DEFINED_BY_A_PARAMETER.format(tag="s", function="look")
+    why = DECLARED_AGAIN.format(tag="s") if declared_again else DEFINED_IN_PASSING.format(tag="s", function="look")
     assert is_misread_at(problem, 4 if declared_again else 3, why), problem
     assert cbmc_disagrees(tmp_path, text)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
-@pytest.mark.parametrize("name", IN_A_STATEMENT)
-def test_a_type_that_cbmc_keeps_behind_its_statement_ends_the_gate(tmp_path, name):
-    text = PROBE.format(outside=OUTER, body=f"int n = -3; long r = 5; {IN_A_STATEMENT[name]}")
+@pytest.mark.parametrize("name", IN_AN_EXPRESSION)
+def test_a_type_of_an_expression_that_is_named_again_ends_the_gate(tmp_path, name):
+    text = PROBE.format(outside=OUTER, body=f"int n = -3; long r = 5; {IN_AN_EXPRESSION[name]}")
     problem, _ = converted(enum_context(tmp_path), f"{START}{text}")
-    assert is_misread_at(problem, 4, DEFINED_IN_A_STATEMENT.format(tag="s", function="probe")), problem
+    assert is_misread_at(problem, 4, DEFINED_IN_PASSING.format(tag="s", function="probe")), problem
     assert cbmc_disagrees(tmp_path, text)
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+def test_a_type_that_an_inserted_check_would_hide_ends_the_gate(tmp_path, monkeypatch):
+    text = PROBE.format(outside=OUTER, body=f"int n = -3; switch ({INNER}) default: return ((struct s *)(void *)&n)->v < 0;")
+    problem, _ = converted(enum_context(tmp_path), f"{START}{text}")
+    assert is_misread_at(problem, 4, DEFINED_IN_PASSING.format(tag="s", function="probe")), problem
+    monkeypatch.setattr(operand_conversions, "refuse_reused_tags", lambda root, text: None)
+    checked, _ = converted(enum_context(tmp_path), text)
+    assert "({ int lean_c_value = (((struct s {" in checked and cbmc_agrees(tmp_path, text)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
@@ -111,7 +121,7 @@ def test_two_spellings_of_a_tag_are_one_tag(tmp_path, defined, named):
     of_a_parameter = PROBE.format(outside=f"struct ö {{ unsigned v; }}; {looks}", body=CALLED)
     declared_again = PROBE.format(outside=f"static int size = sizeof(struct {defined} {{ unsigned v; }});", body=AGAIN.replace("struct s", f"struct {named}"))
     for line, text, why in (
-        (3, of_a_parameter, DEFINED_BY_A_PARAMETER.format(tag=defined, function="look")),
+        (3, of_a_parameter, DEFINED_IN_PASSING.format(tag=defined, function="look")),
         (4, declared_again, DECLARED_AGAIN.format(tag="ö")),
     ):
         problem, _ = converted(enum_context(tmp_path), f"{START}{text}")
@@ -124,5 +134,5 @@ def test_two_spellings_of_a_tag_are_one_tag(tmp_path, defined, named):
 def test_cbmc_stops_at_a_tag_that_only_the_parameters_define(tmp_path, tag):
     text = PROBE.format(outside=LOOK.format(parameters="struct s { int v; } *p").replace("struct s", f"struct {tag}"), body=CALLED)
     problem, _ = converted(enum_context(tmp_path), f"{START}{text}")
-    assert is_misread_at(problem, 3, DEFINED_BY_A_PARAMETER.format(tag=tag, function="look")), problem
+    assert is_misread_at(problem, 3, DEFINED_IN_PASSING.format(tag=tag, function="look")), problem
     assert not cbmc_agrees(tmp_path, text) and not cbmc_disagrees(tmp_path, text)

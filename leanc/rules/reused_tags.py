@@ -5,24 +5,19 @@ from collections.abc import Iterator
 
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL
 from leanc.rules.c_text import without_certain_literals, without_directives
-from leanc.rules.clang_tree import RECORD_DECL, MisreadCode, children, end_of_the_name, end_offset, has_source, source_offset
+from leanc.rules.clang_tree import ENUM_DECL, RECORD_DECL, MisreadCode, children, end_of_the_name, end_offset, has_source, nodes, source_offset
 from leanc.rules.initialisers import without_digraphs
 
-__all__ = ["DECLARED_AGAIN", "DEFINED_BY_A_PARAMETER", "DEFINED_IN_A_STATEMENT", "refuse_reused_tags"]
+__all__ = ["DECLARED_AGAIN", "DEFINED_IN_PASSING", "refuse_reused_tags"]
 
-DO, BLOCKS = "DoStmt", frozenset({FUNCTION_BODY_KIND, "ForStmt"})
-BLOCKS_IN_C_ALONE = frozenset({"IfStmt", "WhileStmt", DO, "SwitchStmt"})
+BLOCKS = frozenset({FUNCTION_BODY_KIND, "ForStmt"})
 DECLARED_AGAIN = (
     "`{tag}` is declared as a new type here, but CBMC takes the type of that name from outside until the new definition; give the inner type a "
     "name of its own"
 )
-DEFINED_BY_A_PARAMETER = (
-    "the type `{tag}` is defined in the parameter list of `{function}`, and CBMC does not know it in the body: it takes another type of that name "
-    "there, or stops; define it in front of the function, under a name of its own"
-)
-DEFINED_IN_A_STATEMENT = (
-    "the type `{tag}` is defined in a condition or in a body without braces and ends there, but CBMC keeps it for the rest of the block in "
-    "`{function}`; define it in front of the function, under a name of its own"
+DEFINED_IN_PASSING = (
+    "the type `{tag}` is defined in a parameter list, a condition or another expression of `{function}`, and CBMC can take another type of that name "
+    "where the function names it again, or stop there; define it in front of the function, under a name of its own"
 )
 _LETTER, _FOREIGN_LETTER = r"[\w$\\\x80-\xff]", r"[\\\x80-\xff]"
 _DEFINED_TAG_RE = re.compile(rf"(?<!{_LETTER})(?!(?:struct|union|enum|else|do)(?!{_LETTER}))({_LETTER}+)\s*\{{")
@@ -47,42 +42,23 @@ def _spellings_of(tag: str) -> str:
     return re.escape(tag) if re.search(_FOREIGN_LETTER, tag) is None else f"{_LETTER}*{_FOREIGN_LETTER}{_LETTER}*"
 
 
-def _part_at(place: int, parent: dict) -> dict | None:
-    return next((part for part in children(parent) if has_source(part) and source_offset(part) <= place < end_offset(part)), None)
-
-
-def _known_to_cbmc_alone(place: int, block: dict) -> tuple[int, int]:
-    begin = end = end_offset(block)
-    while (part := _part_at(place, block)) is not None:
-        if part["kind"] in BLOCKS:
-            begin = end = end_offset(part)
-        elif block["kind"] in BLOCKS_IN_C_ALONE:
-            is_the_condition = part is children(block)[0] and block["kind"] != DO
-            begin = end_offset(block if is_the_condition else part)
-        block = part
-    return begin, end
-
-
-def _hides_a_type_of_an_expression(root: dict, code: str, tag: dict) -> bool:
+def _is_defined_by_a_declaration_above(root: dict, code: str, tag: dict) -> bool:
     place, end = source_offset(tag), end_of_the_name(tag)
-    names, function = re.compile(_spellings_of(code[tag["loc"]["offset"] : end])), _part_at(place, root)
-
-    def is_known_here(definition: int) -> bool:
-        around = _part_at(definition, root)
-        if around is function:
-            return _known_to_cbmc_alone(definition, function)[1] > place
-        return around is None or around["kind"] != FUNCTION_DECL
-
-    return any(names.fullmatch(definition[1]) and is_known_here(definition.start()) for definition in _DEFINED_TAG_RE.finditer(code, 0, place))
+    names = re.compile(_spellings_of(code[tag["loc"]["offset"] : end]))
+    for definition in _DEFINED_TAG_RE.finditer(code, 0, place):
+        around = [part for part in children(root) if has_source(part) and source_offset(part) <= definition.start() < end_offset(part)]
+        if names.fullmatch(definition[1]) and all(part["kind"] != FUNCTION_DECL for part in around):
+            return True
+    return False
 
 
-def _refuse_tags_of_another_scope(function: dict, body: dict, code: str) -> None:
-    start, end = source_offset(body), end_offset(body)
-    for definition in _DEFINED_TAG_RE.finditer(code, end_of_the_name(function), end):
+def _refuse_tags_defined_in_passing(function: dict, body: dict, code: str) -> None:
+    shown = {node["loc"].get("offset") for node in nodes(body) if node["kind"] in (ENUM_DECL, RECORD_DECL)}
+    for definition in _DEFINED_TAG_RE.finditer(code, end_of_the_name(function), end_offset(body)):
         place, tag = definition.start(), definition[1]
-        why, others = (DEFINED_BY_A_PARAMETER, (start, end)) if place < start else (DEFINED_IN_A_STATEMENT, _known_to_cbmc_alone(place, body))
-        if re.compile(rf"{_IN_FRONT_OF_A_TAG}{_spellings_of(tag)}(?!{_LETTER})").search(code, *others):
-            raise MisreadCode(why.format(tag=tag.encode("latin-1").decode("utf-8"), function=function["name"]), place)
+        named_again = re.compile(rf"{_IN_FRONT_OF_A_TAG}{_spellings_of(tag)}(?!{_LETTER})")
+        if place not in shown and named_again.search(code, max(definition.end(), source_offset(body)), end_offset(body)):
+            raise MisreadCode(DEFINED_IN_PASSING.format(tag=tag.encode("latin-1").decode("utf-8"), function=function["name"]), place)
 
 
 def refuse_reused_tags(root: dict, text: str) -> None:
@@ -92,8 +68,8 @@ def refuse_reused_tags(root: dict, text: str) -> None:
     declared = list(_new_tags_in_functions(root))
     if declared or defining:
         code = without_certain_literals(code)
-    for node, is_known_outside in declared:
-        if is_known_outside or _hides_a_type_of_an_expression(root, code, node):
-            raise MisreadCode(DECLARED_AGAIN.format(tag=node["name"]), source_offset(node))
     for function, body in defining:
-        _refuse_tags_of_another_scope(function, body, code)
+        _refuse_tags_defined_in_passing(function, body, code)
+    for node, is_known_outside in declared:
+        if is_known_outside or _is_defined_by_a_declaration_above(root, code, node):
+            raise MisreadCode(DECLARED_AGAIN.format(tag=node["name"]), source_offset(node))
