@@ -23,14 +23,20 @@ CHECKED, SANITIZED = "checked", "sanitized"
 EXPIRED = "the time for this check was used up"
 KEEPS_ARRAY_READS = "--no-constfold"
 SHIFTS_ROUND_DOWN = "-D__gmpz_tdiv_q_2exp=__gmpz_fdiv_q_2exp"
+STOPS_AT_AN_OVERFLOW = "-fsanitize=signed-integer-overflow -fsanitize-undefined-trap-on-error"
 WARNS_ABOUT_SIGNS = "-Wsign-compare -Wsign-conversion"
 SIGN_WARNING_RE = re.compile(rf"/{CHECKED}\.c:(\d+):\d+: warning: .*sign")
 END_OF_A_FUNCTION_RE = re.compile(r"^(?=})", re.MULTILINE)
-UNSIGNED_CAST_RE = re.compile(r"\(unsigned (?:int|long)\)")
 EVALUATES_A_CONTRACT_RE = re.compile(rf"^\w[^;{{}}]*\b{GENERATED_PREFIX}\w+\([^;]*\)\n{{", re.MULTILINE)
-KEEPS_THE_SIGN_RE = re.compile(rf"__e_acsl_assert_register_\w+\([^;]*;|__gmp[zq]_\w+\([^;]*;|{GENERATED_PREFIX}size\w* = [^;]*;")
+STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+PART_OF_E_ACSL = "__e_acsl_", GENERATED_PREFIX
+EXACT_RE = re.compile(rf"(?:__e_acsl_assert_register_|__gmp[zq]_)\w*\(.*|{GENERATED_PREFIX}size\w* = .*", re.DOTALL)
+NARROW, ANY = r"[\w)] (?:[/%&|^]|<<|>>) |~", r"[\w)] (?:[-+*/%&|^]|<<|>>) "
+DOUBTFUL_ARITHMETIC_RE = re.compile(rf"\(unsigned (?:int|long|long long)\)|(?:{NARROW}).*{ANY}|{ANY}.*(?:{NARROW})", re.DOTALL)
 KEEPS_BEHAVIORS_ABOUT_NAN = "-warn-special-float none"
-BUILTIN_RE = re.compile(r"(?:\\|\b(?=valid_))(min|max|abs|is_finite|is_NaN|valid_string|valid_read_string)(?= *\()")
+TERMS = "is_finite|is_NaN|valid_string|valid_read_string"
+TERMS_FOR_INTEGERS = "min|max|abs"
+FLOATING_RE = re.compile(r"\b(?:float|double|real)\b")
 NEGATIVE_REAL_RE = re.compile(r"((?:[(,=<>&|?:!{]|\b(?:requires|ensures|assumes|invariant|assert)\b)\s*)-\s*(\d+\.\d*(?:[eE][-+]?\d+)?)")
 TERMS_E_ACSL_LACKS = """\
 #define leanc_min(a, b) ((a) <= (b) ? (a) : (b))
@@ -64,10 +70,10 @@ def runtime_text(name: str) -> str:
     return (leanc_runtime_dir() / name).read_text(encoding="utf-8")
 
 
-def _with_terms_e_acsl_reads(text: str) -> str:
+def _with_terms_e_acsl_reads(text: str, terms: str) -> str:
     for annotation in reversed(find_annotations(text)):
-        read = NEGATIVE_REAL_RE.sub(r"\1(0 - \2)", BUILTIN_RE.sub(r"leanc_\1", text[annotation.start : annotation.end]))
-        text = text[: annotation.start] + read + text[annotation.end :]
+        read = re.sub(rf"(?:\\|\b(?=valid_))({terms})(?= *\()", r"leanc_\1", text[annotation.start : annotation.end])
+        text = text[: annotation.start] + NEGATIVE_REAL_RE.sub(r"\1(0 - \2)", read) + text[annotation.end :]
     return text
 
 
@@ -83,8 +89,13 @@ def build_with_e_acsl(
 ) -> str | None:
     spec, project = gate.spec, work / "project"
     shutil.copytree(gate.snapshot, project, dirs_exist_ok=True)
-    for path in (project / rel for rel in (*spec.sources.headers, *spec.sources.editable)):
-        path.write_text(_with_terms_e_acsl_reads(path.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
+    texts = {
+        project / rel: (gate.snapshot / rel).read_text(encoding="utf-8", errors="replace")
+        for rel in (*spec.sources.headers, *spec.sources.editable)
+    }
+    names = TERMS if any(map(FLOATING_RE.search, texts.values())) else f"{TERMS}|{TERMS_FOR_INTEGERS}"
+    for path, text in texts.items():
+        path.write_text(_with_terms_e_acsl_reads(text, names), encoding="utf-8")
     terms = work / "terms.h"
     terms.write_text(TERMS_E_ACSL_LACKS, encoding="utf-8")
     includes = [f"-I{directory}" for directory in spec.sources.include_dirs]
@@ -92,26 +103,32 @@ def build_with_e_acsl(
     argv = [
         E_ACSL_COMPILER, "--compile", "--quiet", "--instrumented-only", KEEPS_ARRAY_READS,
         f"--frama-c-extra=-no-unicode {KEEPS_BEHAVIORS_ABOUT_NAN} {ENUM_TYPES_FLAG} {gate.enum_types} -e-acsl-functions={functions}",
-        f"--extra-cpp-args={language} -include {terms}", f"--cpp-flags={language} {SHIFTS_ROUND_DOWN} {WARNS_ABOUT_SIGNS} {flags}",
+        f"--extra-cpp-args={language} -include {terms}", f"--cpp-flags={language} {SHIFTS_ROUND_DOWN} {STOPS_AT_AN_OVERFLOW} {WARNS_ABOUT_SIGNS} {flags}",
         f"--external-assert={' '.join(map(str, checks))}", f"--ocode={work / CHECKED}.c", f"--oexec-e-acsl={work / CHECKED}",
         *spec.sources.editable, *sources,
     ]
     return _problem(E_ACSL_COMPILER, gate.invoke(f"{work.name}-build", E_ACSL_COMPILER, argv, limits, cwd=project))
 
 
-def rests_on_mixed_signs(gate: WpGate, work: Path, found: Disagreement) -> bool:
-    log = (gate.raw_root / f"{work.name}-build.log").read_text(encoding="utf-8")
-    warned = {int(line) for line in SIGN_WARNING_RE.findall(log)}
-    file, _, line = found.clause.rpartition(":")
-    first = 1
-    for function in END_OF_A_FUNCTION_RE.split((work / f"{CHECKED}.c").read_text(encoding="utf-8", errors="replace")):
-        last = first + function.count("\n")
+def doubtful_arithmetic(text: str, build_log: str, clause: str) -> bool:
+    warned = {int(line) for line in SIGN_WARNING_RE.findall(build_log)}
+    file, _, line = clause.rpartition(":")
+    number = 1
+    for function in END_OF_A_FUNCTION_RE.split(text):
         holds_the_clause = bool(file) and f'.file = "{file}";' in function and f".line = {line};" in function
-        if holds_the_clause or EVALUATES_A_CONTRACT_RE.search(function):
-            if warned.intersection(range(first, last + 1)) or UNSIGNED_CAST_RE.search(KEEPS_THE_SIGN_RE.sub("", function)):
-                return True
-        first = last
+        is_read = holds_the_clause or EVALUATES_A_CONTRACT_RE.search(function) is not None
+        for statement in STRING_RE.sub("", function).split(";"):
+            lines = range(number, number + statement.count("\n") + 1)
+            number = lines[-1]
+            if is_read and any(part in statement for part in PART_OF_E_ACSL):
+                if warned.intersection(lines) or DOUBTFUL_ARITHMETIC_RE.search(EXACT_RE.sub("", statement)):
+                    return True
     return False
+
+
+def is_certain(gate: WpGate, work: Path, found: Disagreement) -> bool:
+    text = (work / f"{CHECKED}.c").read_text(encoding="utf-8", errors="replace")
+    return not doubtful_arithmetic(text, (gate.raw_root / f"{work.name}-build.log").read_text(encoding="utf-8"), found.clause)
 
 
 def build_with_sanitizers(gate: WpGate, work: Path, limits: Limits, sources: Sequence[str]) -> str | None:

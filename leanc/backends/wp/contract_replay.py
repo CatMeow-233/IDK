@@ -11,8 +11,8 @@ from leanc.backends.wp.contract_inputs import input_sources
 from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.model_gaps import ModelGap
 from leanc.backends.wp.native_builds import (
-    CHECKED, SANITIZED, Disagreement, build_with_e_acsl, build_with_sanitizers, clauses_written, proved_but_false, requires_clauses,
-    rests_on_mixed_signs, run_program, runtime_text, sanitizer_report,
+    CHECKED, SANITIZED, Disagreement, build_with_e_acsl, build_with_sanitizers, clauses_written, is_certain, proved_but_false, requires_clauses,
+    run_program, runtime_text, sanitizer_report,
 )
 from leanc.backends.wp.precondition_witness import witness_precondition
 from leanc.foundation.runner import Limits
@@ -36,7 +36,7 @@ DISAGREE = (
     "the proof and the compiled program disagree: {0}, which satisfies every requires clause of {1}(), {2}; write the code or the "
     "clause in another way, or correct the one that is wrong"
 )
-MIXED_SIGNS = "a call seemed to disagree, but E-ACSL evaluates a clause wrongly in which a negative number meets an unsigned one"
+DOUBTFUL = "a call seemed to disagree, but the contract holds arithmetic that E-ACSL is known to evaluate wrongly"
 NO_RESULT = "the generated calls gave no result"
 
 
@@ -107,8 +107,8 @@ class _ContractReplay:
                 return replace(found, problem=problem)
             printed, report = self.run(SANITIZED, allowed)
             found = replace(found, input=printed.get("input"), disagreement=report)
-        if found.disagreement is not None and rests_on_mixed_signs(self.gate, self.work, found.disagreement):
-            return Replay(MIXED_SIGNS)
+        if found.disagreement is not None and not is_certain(self.gate, self.work, found.disagreement):
+            return Replay(DOUBTFUL)
         return found
 
 

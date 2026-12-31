@@ -6,7 +6,7 @@ from leanc.backends.wp import contract_replay
 from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp.assumptions import replay_statement
 from leanc.backends.wp.contract_replay import Replay, replay_contract
-from leanc.backends.wp.native_builds import Disagreement
+from leanc.backends.wp.native_builds import Disagreement, doubtful_arithmetic
 from leanc.backends.wp.verdict import first_stop
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
@@ -84,9 +84,21 @@ SAYS_NOTHING = {
     "hidden-struct": ("int f(struct hidden *h)", "requires h != \\null; assigns \\nothing; ensures \\result == 0;", "return h != 0;",
                       "no generated input is known to satisfy every requires clause"),
     "negative-beside-unsigned": ("int f(unsigned n)", "requires n < 1000; assigns \\nothing; ensures \\result < n;", "return (int)n - 1;",
-                                 "E-ACSL evaluates a clause wrongly in which a negative number meets an unsigned one"),
+                                 "the contract holds arithmetic that E-ACSL is known to evaluate wrongly"),
+    "product-of-a-quotient": ("long f(int a, int b)", "assigns \\nothing; ensures \\result == (a / 2) * b;", "return (long)(a / 2) * b;",
+                              "the contract holds arithmetic that E-ACSL is known to evaluate wrongly"),
     "variable-arguments": ("int f(int n, ...)", "assigns \\nothing; ensures \\result == 0;", "return n;", "Lean C makes no inputs for the parameters of f()"),
     "open-range": ("int f(int *p, int *q)", "requires \\separated(p + (0 ..), q); assigns \\nothing; ensures \\result == 0;", "return 1;", "e-acsl-gcc failed"),
+}
+
+CONTRACT = "/*@ ensures \\result < n; */\nint __gen_e_acsl_f(unsigned int n)\n{\n  int __retres;\n  __retres = f(n);\n  {code}\n  return __retres;\n}\n"
+BODY = "int g(int n)\n{\n  n = n / 2 * 3;\n  {code}\n  return (int)((unsigned int)n);\n}\n"
+CLEAR_CODE = '__e_acsl_assert_register_int(& d,"n",0,(int)((unsigned int)n)); d.pred_txt = "n / 2 * 3; m"; __e_acsl_assert(n < 3,& d);'
+DOUBTFUL_CODE = {
+    "cast": "__e_acsl_assert((unsigned int)__retres < n,& d);",
+    "quotient": "__gen_e_acsl_and = n / 2 * m < 3;",
+    "remainder": "__gen_e_acsl_and = 4L - n % 2 < 3;",
+    "bits": "__gen_e_acsl_and = (4 & n) * n < 3;",
 }
 
 
@@ -124,6 +136,21 @@ def test_without_a_legal_input_the_reason_is_named(tmp_path, needs_framac, needs
     signature, contract, body, reason = SAYS_NOTHING[name]
     found = replayed(project(tmp_path, signature, contract, body, HIDDEN))
     assert found.disagreement is None and found.calls == 0 and reason in found.problem, found
+
+
+def test_code_that_e_acsl_computes_exactly_is_not_doubtful():
+    text = CONTRACT.replace("{code}", CLEAR_CODE) + BODY.replace("{code}", f'd.file = "src/f.c"; d.line = 7; {CLEAR_CODE}')
+    assert not doubtful_arithmetic(text, "", "") and not doubtful_arithmetic(text, "", "src/f.c:7")
+    assert doubtful_arithmetic(text, "/w/checked.c:6:3: warning: conversion may change the sign of the result", "")
+    assert not doubtful_arithmetic(text, "/w/checked.c:12:3: warning: conversion may change the sign of the result", "")
+
+
+@pytest.mark.parametrize("name", sorted(DOUBTFUL_CODE))
+def test_code_that_e_acsl_may_compute_wrongly_is_doubtful(name):
+    code = DOUBTFUL_CODE[name]
+    assert doubtful_arithmetic(CONTRACT.replace("{code}", code), "", "")
+    inside = BODY.replace("{code}", f'd.file = "src/f.c"; d.line = 7; {code}')
+    assert doubtful_arithmetic(inside, "", "src/f.c:7") and not doubtful_arithmetic(inside, "", "src/f.c:8")
 
 
 def test_without_a_sandbox_no_call_is_generated(tmp_path, needs_framac):

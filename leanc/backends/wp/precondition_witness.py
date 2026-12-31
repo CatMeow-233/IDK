@@ -10,8 +10,8 @@ from typing import Any
 from leanc.backends.termination import untrusted_program_terminating_signal
 from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.native_builds import (
-    CHECKED, EXPIRED, SANITIZED, Disagreement, build_with_e_acsl, build_with_sanitizers, clauses_written, proved_but_false, requires_clauses,
-    rests_on_mixed_signs, run_program, runtime_text, sanitizer_report,
+    CHECKED, EXPIRED, SANITIZED, Disagreement, build_with_e_acsl, build_with_sanitizers, clauses_written, is_certain, proved_but_false, requires_clauses,
+    run_program, runtime_text, sanitizer_report,
 )
 from leanc.backends.wp.verdict import excerpt
 from leanc.foundation.runner import Limits, ProcResult
@@ -136,7 +136,7 @@ class _WitnessProgram:
         disagreement = None
         if requires_are_evaluated and clauses[TRUE] and not (clauses[FALSE] or clauses[UNDEFINED] or clauses[UNSURE]):
             disagreement = proved_but_false(clauses[BROKEN][0]) if clauses[BROKEN] else self.crash(index, case, proc)
-        if disagreement is not None and rests_on_mixed_signs(self.gate, self.work, disagreement):
+        if disagreement is not None and not is_certain(self.gate, self.work, disagreement):
             disagreement = None
         return CaseWitness(case.name, tuple(clauses[TRUE]), problem, disagreement)
 
