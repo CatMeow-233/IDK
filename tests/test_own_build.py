@@ -45,6 +45,7 @@ def test_a_wrong_translation_fails_the_tests_although_the_build_with_sanitizers_
     assert [failure.property_id for failure in result.failures] == ["own-build-exit-code", "own-build-stdout"]
     assert result.failures[0].description == f"test case 'case'{IN_THE_OWN_BUILD}: exit code 1, expected 0"
     assert result.failures[0].explanation.endswith(OWN_BUILD_EXPLANATION)
+    assert result.failures[0].raw_ref == "raw/sanitizer/own_build-00-case.stderr.txt"
     assert [case["status"] for case in result.details["cases"]] == ["pass"] and [case["status"] for case in own_cases(result)] == ["fail"]
     assert result.details["counts"] == {"cases": 1, "passed": 0, "failed": 1, "timed_out": 0, "errors": 0, "findings": 0}
 

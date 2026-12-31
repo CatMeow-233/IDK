@@ -59,8 +59,8 @@ NATIVE_REPLAY_IS_EVIDENCE = (
 )
 REPLAY_BUILD = "; this program is built with sanitizers and without built-in library functions, which changes what the optimiser does"
 REPEATED_IN_THE_OWN_BUILD = (
-    "; with the editable sources compiled exactly as the project does (compile.flags as they are, no sanitizers), {finished} of {inputs} of these "
-    "inputs ran to the end too"
+    "; with the editable sources compiled exactly as the project does (compile.flags as they are, no sanitizers), {finished} of the {inputs} "
+    "different inputs that ran to the end did so again"
 )
 NOT_REPEATED_IN_THE_OWN_BUILD = "; not repeated with the editable sources compiled exactly as the project does ({why})"
 ADDRESS_READ_AS_A_NUMBER = (

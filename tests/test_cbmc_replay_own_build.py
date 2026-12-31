@@ -29,7 +29,7 @@ def test_a_right_translation_runs_every_input_once_more(tmp_path, needs_toolchai
     assert result.outcome is Outcome.PASS, result.summary
     repeated = replayed(result)[OWN_BUILD]
     assert repeated == {"inputs": 8, "not_completed": {}}
-    assert "exactly as the project does (compile.flags as they are, no sanitizers), 8 of 8 of these inputs ran to the end too" in statement(result)
+    assert "(compile.flags as they are, no sanitizers), 8 of the 8 different inputs that ran to the end did so again" in statement(result)
 
 
 def test_a_project_without_optimisation_is_not_built_once_more(tmp_path, needs_toolchain):

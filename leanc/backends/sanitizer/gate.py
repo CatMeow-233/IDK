@@ -412,8 +412,8 @@ def _run_case(run: _SanitizerRun, layout: _Layout, program: _TestedProgram, inde
         mounts=SandboxMounts(ro=[str(layout.out_root)], rw=[str(case_dir)]),
     )
     run.invocations.append(proc.to_invocation("sanitizer-test", ctx.run_dir, ctx.log_name(STAGE, case.name)))
-    raw_stem = str(layout.raw_root / f"{safe_name(program.where)}{stem}")
-    err_raw, out_raw = Path(f"{raw_stem}.stderr.txt"), Path(f"{raw_stem}.stdout.txt")
+    raw_name = f"{OWN_BUILD.detail_key}-{stem}" if program.where else stem
+    err_raw, out_raw = (layout.raw_root / f"{raw_name}.{stream}.txt" for stream in ("stderr", "stdout"))
     err_raw.write_text(redact(proc.stderr), encoding="utf-8")
     out_raw.write_text(redact(proc.stdout), encoding="utf-8")
     terminating_signal = untrusted_program_terminating_signal(proc)
