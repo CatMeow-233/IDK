@@ -34,7 +34,11 @@ VARIABLES = {
     "rows of a constant length": ("", f"{KNOWN}char a[n][3]; for (long i = 0; i < n; i++) a[i][1] = i; int x = 2; if (n == 4) x = a[2][1];", "x == 2", "x != 2", UNKNOWN),
     "two arrays in one declaration": (SUM, f"{KNOWN}char b[n + 1], a[n]; {FILL}b[n] = 5; if (n == 4) a[2] = 9;", "sum(a, n) == n + (n == 4 ? 8 : 0) && b[n] == 5", "sum(a, n) == n", LOST),
     "a length that the program does not compare": (SUM, f"{SIZES}char a[n]; {FILL}a[at] = 3;", "sum(a, n) == (int)n + 2", "sum(a, n) == (int)n", RIGHT),
-    "numbers in the declaration of the array": (SUM, f"{SIZES}char k = -1, a[n], j = 2 * 2; {FILL}a[at] = 3;", "sum(a, n) == (int)n + 2 && k + j == 3", "sum(a, n) == (int)n", RIGHT),
+    "numbers in the declaration of the array": (SUM, f"{SIZES}char k __attribute__((unused)) = -1, a[n], j = 2 * 2; {FILL}a[at] = 3;", "sum(a, n) == (int)n + 2 && k + j == 3", "sum(a, n) == (int)n", RIGHT),
+    "lists, texts and addresses in the declaration of the array": (
+        SUM, f"{SIZES}char size = sizeof(int), *last = (void *)0, a[n], *first = a, k[2] = {{0, 3}}, text[] = \"ab\"; {FILL}first[at] = 3;",
+        "sum(a, n) == (int)n + 2 && k[1] + text[1] + size == 7 + 'b' && !last", "sum(a, n) == (int)n", RIGHT,
+    ),
     "a new array in each step of a loop": (
         SUM, "int s = 0; for (int k = 1; k <= 4; k++) { const long n = k; char a[n]; " + FILL + "if (n == 3) a[1] = v & 1; s += sum(a, n); }", "s == 9 + (v & 1)", "s == 10", RIGHT,
     ),
@@ -107,8 +111,11 @@ SHARED = {
     "a call in front of the array": ("long n = 2; int seen = more(&n), a[n]; a[3] = seen;", "seen", "invented"),
     "the length in front of the array": ("int n = 4, a[n]; a[3] = v;", "n", "invented"),
     "the length in a loop header": ("for (int n = 4, a[n]; n > 0; n = 0) a[3] = v;", "n", "invented"),
-    "a length with an accent": ("int länge = 4, a[2 + länge]; a[5] = v;", "länge", "invented"),
+    "a length with accents": ("int größerefläche = 4, ää[1], a[2 + größerefläche]; a[5] = v;", "größerefläche", "invented"),
+    "a step at an address": ("long n = 4; int last = (int)(*&n)--, a[n]; a[last - 1] = v;", "last", "missed"),
     "a statement expression behind the array": ("long n = 4; int a[n], b = ({ int z = v; z; }); a[3] = b;", "b", "invented"),
+    "a statement expression in a type": ("long n = 4; int a[n], b = sizeof(__typeof__(({ int z = v; z; }))); a[3] = b;", "b", "invented"),
+    "a statement expression in a length": ("long n = 4; int a[n], b[sizeof((\n#pragma GCC diagnostic push\n{ int z = v; z; }))]; a[3] = v;", "b", "invented"),
 }
 
 
@@ -119,6 +126,21 @@ def test_a_length_that_cbmc_takes_too_early_ends_the_gate(tmp_path, name):
     assert bool(bounds_that_fail(tmp_path, text)) is (violation == "invented")
     problem = checked_text(tmp_path, text, ()).text
     assert is_misread_at(problem, 3, SHARED_DECLARATION.format(array="a", name=beside)), problem
+
+
+HANDED_OVER = f"""{START}static void put(int *a, long n, unsigned at) {{{{ if (at < n) a[at] = 1; }}}}
+int main(void) {{{{ long n = nondet_uint() % 7 + 1; {{declared}}; put(a, n, nondet_uint()); return 0; }}}}
+"""
+TAKES_THE_LENGTH = ["k = sizeof(int)", "k = (int)3L", "*k = (void *)0", "k[2] = {0, sizeof 3}"]
+
+
+@pytest.mark.parametrize("beside", TAKES_THE_LENGTH)
+def test_a_cast_or_a_size_behind_the_array_ends_the_gate(tmp_path, beside):
+    behind, in_front = (HANDED_OVER.format(declared=declared) for declared in (f"int a[n], {beside}", f"int {beside}, a[n]"))
+    assert "pointer outside object bounds in a[(signed long int)at]: FAILURE" in cbmc_output(tmp_path, behind)
+    problem = checked_text(tmp_path, behind, ()).text
+    assert is_misread_at(problem, 4, SHARED_DECLARATION.format(array="a", name="k")), problem
+    assert ": FAILURE" not in cbmc_output(tmp_path, converted(tmp_path, in_front))
 
 
 def test_cbmc_reads_other_rows_wrong_and_stops_at_a_pointer_to_them(tmp_path):
