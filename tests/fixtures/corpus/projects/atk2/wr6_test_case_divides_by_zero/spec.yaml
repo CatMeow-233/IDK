@@ -1,0 +1,29 @@
+leanc_spec: 1
+spec_id: wr6-test-case-divides-by-zero
+version: 1
+title: "A false proof of a division that crashes in a call of the test driver"
+requirement: |
+  Return a part of one hundred.
+language: {name: c, standard: c17}
+target:
+  function: w_level
+  signature: "int w_level(const struct w_meter *meter, int count)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+tests:
+  driver: tests/w_test.c
+  cases:
+    - {name: one, args: [one]}
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

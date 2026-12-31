@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: wr3-run-gets-no-closer
+version: 1
+title: "A proved loop variant that a search never makes smaller, so the search does not end"
+requirement: |
+  Return the first index whose value is above the key.
+language: {name: c, standard: c17}
+target:
+  function: w_find
+  signature: "int w_find(const int *t, int n, int key)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
