@@ -9,7 +9,7 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY, RECORD_DECL, TYPEDEF_DECL
 from leanc.rules.clang_nodes import nodes
 from leanc.rules.clang_tree import BIT_FIELD_MARK, INTEGERS, WIDE_INTEGERS, spelled_type
-from leanc.rules.pointer_bytes import UNION, fields_of, record_name, records_by_name, spelled_name, written_type
+from leanc.rules.pointer_bytes import UNION, fields_of, record_name, records_by_name, spelled_name
 from leanc.rules.pointer_checks import VECTOR_LENGTH
 from leanc.rules.typeof_types import names_of_types
 
@@ -24,7 +24,7 @@ BYTES = frozenset({"char", "signed char", "unsigned char", "_Bool"})
 FLOATS = frozenset({"float", "double", "long double", "_Float16", "_Float32", "_Float64", "__float128", "_Float128"})
 SCALARS = frozenset({VOID, *INTEGERS, *WIDE_INTEGERS, *FLOATS, *(f"_Complex {name}" for name in ("float", "double", "long double"))})
 AS_WIDE_AS_A_POINTER = frozenset({"long", "unsigned long", "long long", "unsigned long long", "double"})
-ENUM, UNNAMED_ENUM = "enum ", "enum without a name"
+ENUM, UNNAMED_ENUM, QUALIFIED_TYPE = "enum ", "enum without a name", "qualType"
 UNNAMED_RECORD, WITHOUT_MEMBERS = "Shape(", "without members: "
 SHOWN = {UNKNOWN_TYPE: "a type that Lean C cannot read", FUNCTION: "a function", UNNAMED_RECORD: "a record without a name"}
 _DECLARATOR_RE, _ARRAY_RE = re.compile(r"\((\*+)((?:\[\d*\])*)\)"), re.compile(r"(.*?)((?:\[[^][]*\])+)")
@@ -145,7 +145,7 @@ def _is_a_function(spelled: str) -> bool:
 
 def _types_without_members(declarations: list[dict]) -> dict[str, str]:
     written = [node for node in chain.from_iterable(map(nodes, declarations)) if NAME_KEY in node]
-    typedefs = {node[NAME_KEY]: written_type(node) for node in written if node["kind"] == TYPEDEF_DECL and spelled_type(node["type"]) == node[NAME_KEY]}
+    typedefs = {node[NAME_KEY]: spelled_type({QUALIFIED_TYPE: node["type"][QUALIFIED_TYPE]}) for node in written if node["kind"] == TYPEDEF_DECL and spelled_type(node["type"]) == node[NAME_KEY]}
     return typedefs | {name: name for name in (spelled_name(node) for node in written if node.get("completeDefinition") and not fields_of(node))}
 
 

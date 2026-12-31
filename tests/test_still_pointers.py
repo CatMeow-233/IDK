@@ -125,6 +125,8 @@ ONE_NAME_FOR_TWO_TYPES = {
     "a struct behind the name of an enum": ("typedef struct { int a, b; } kind;", "{ typedef enum { FEW, MANY } kind; kind few = FEW; memset(&few, 0, sizeof(kind)); }"),
 }
 ONE_NAME_FOR_ONE_TYPE = {
+    "an enum and a number of two functions": ("static int few(void) { typedef enum { FEW } kind; return (kind)FEW; } static int many(void) { typedef unsigned kind; return (int)(kind)2; }", "few(); many();"),
+    "an enum and another struct of two functions": ("static int few(void) { typedef enum { FEW } kind; return (kind)FEW; } static int many(void) { typedef struct pair kind; kind one = {1, 2}; return (int)one.a; }", "few(); many();"),
     "names in two name spaces": ("struct kind { int a; }; typedef enum { FEW, MANY } kind;", "struct kind one = {1}; kind few = FEW; (void)one; (void)few;"),
     "a pointer with the name of its struct": ("struct kind { int a; }; typedef struct kind *kind;", "struct kind one = {1}; kind at = &one; at->a = 2;"),
     "a struct that is declared again": ("struct kind; typedef struct kind kind; struct kind { int a; }; struct kind; typedef struct kind kind;", "kind one = {1}; one.a = 2;"),
@@ -201,6 +203,12 @@ def test_a_struct_and_another_type_of_one_name_leave_no_name_to_go_by(tmp_path, 
 @pytest.mark.parametrize("name", ONE_NAME_FOR_ONE_TYPE)
 def test_names_that_are_told_apart_are_left_alone(tmp_path, name):
     assert _ways(tmp_path, *ONE_NAME_FOR_ONE_TYPE[name]) == []
+
+
+def test_a_shared_name_counts_in_every_file(tmp_path):
+    there = "void set(void) { typedef struct { long a, b; } kind; static kind kept; kept.a = 1; { typedef enum { FEW } kind; static kind few; few = FEW; } }"
+    [doubt] = _doubts(tmp_path, "void set(void);", "set();", ELSEWHERE + there)
+    assert doubt.why == SHARED_NAME
 
 
 def test_the_structs_are_counted_in_the_file_of_the_call(tmp_path):
