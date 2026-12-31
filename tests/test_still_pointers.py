@@ -5,7 +5,9 @@ from enum_operand_support import SOURCE
 from known_object_support import both_runs, program, read_unit
 
 from leanc.rules.clang_nodes import ADDRESS_OF, nodes
-from leanc.rules.cut_pointers import HIDDEN_TYPE, MOVED_MEMBER, ways_to_cut_a_pointer
+from leanc.rules.cut_pointers import (
+    HIDDEN_TYPE, MOVED_MEMBER, PACKED_POINTER, SHARED_NAME, UNCHECKED_RESULT, WRITTEN_IN_AN_ASSUMPTION, ways_to_cut_a_pointer,
+)
 from leanc.rules.known_forms import Doubt
 from leanc.rules.still_pointers import addresses_that_stay
 
@@ -104,6 +106,30 @@ LEAVES = {
     "a copy with the size of two structs": ("", "struct pair key[2] = {{1, 2}}; memcpy(&first.pair, key, sizeof key);"),
     "a copy with the size of the pointer to its type": (f"{COPY}", "struct pair key = {1, 2}, *from = &key; copy(&last, &key); memcpy(&first.pair, from, sizeof from);"),
 }
+ON_ONE_LINE = {
+    MOVED_MEMBER: ("", "(&first.level)[1] = 1;", "(&first.level)"),
+    UNCHECKED_RESULT: ("", "__builtin_add_overflow(1u, 2u, &first.level);", "__builtin_add_overflow"),
+    WRITTEN_IN_AN_ASSUMPTION: ("static _Bool is_clear(size *at) {\n*at = 0; return 1; }", "__CPROVER_assume(is_clear(&first.level));", "*at = 0;"),
+    PACKED_POINTER: ("struct tight {\nstruct node *next; char mark; } __attribute__((packed));", "struct tight tight = {0}; tight.mark = 1;", "struct node *next;"),
+    SHARED_NAME: ("", "{ struct pair { long a, b; };\ntypedef enum { FEW } spot; }", "typedef enum"),
+}
+ONE_NAME_FOR_TWO_TYPES = {
+    "an enum": ("typedef enum { FEW, MANY } kind; struct box { kind kind; struct node *in; };", "struct box x = {FEW, 0}; { typedef struct { int a, b; } kind; memset(&x.kind, 0, sizeof(kind)); }"),
+    "an enum with a tag": ("typedef enum kind { FEW, MANY } kind; struct box { kind kind; struct node *in; };", "struct box x = {FEW, 0}; { typedef struct { int a, b; } kind; memset(&x.kind, 0, sizeof(kind)); }"),
+    "a number": ("typedef unsigned kind; struct box { kind kind; struct node *in; };", "struct box x = {1, 0}; { typedef struct { int a, b; } kind; memset(&x.kind, 0, sizeof(kind)); }"),
+    "another struct": ("struct few { short only; }; typedef struct few kind; struct box { kind kind; struct node *in; };", "struct box x = {{1}, 0}; { typedef struct { long a; } kind; memset(&x.kind, 0, sizeof(kind)); }"),
+    "a struct without members": ("typedef struct { } kind; struct box { long id; kind kind; struct node *in; };", "struct box x = {0}; { typedef union { int a; } kind; memset(&x.kind, 0, sizeof(kind)); }"),
+    "a tag without members": ("struct kind { }; struct box { long id; struct kind kind; struct node *in; };", "struct box x = {0}; { struct kind { int a; }; memset(&x.kind, 0, sizeof(struct kind)); }"),
+    "a struct that another file defines": ("struct kind; void clear(struct kind *at) { struct kind { int a, b; }; memset(at, 0, sizeof(struct kind)); }", ""),
+    "a struct behind the name of an enum": ("typedef struct { int a, b; } kind;", "{ typedef enum { FEW, MANY } kind; kind few = FEW; memset(&few, 0, sizeof(kind)); }"),
+}
+ONE_NAME_FOR_ONE_TYPE = {
+    "names in two name spaces": ("struct kind { int a; }; typedef enum { FEW, MANY } kind;", "struct kind one = {1}; kind few = FEW; (void)one; (void)few;"),
+    "a pointer with the name of its struct": ("struct kind { int a; }; typedef struct kind *kind;", "struct kind one = {1}; kind at = &one; at->a = 2;"),
+    "a struct that is declared again": ("struct kind; typedef struct kind kind; struct kind { int a; }; struct kind; typedef struct kind kind;", "kind one = {1}; one.a = 2;"),
+    "enums of two functions": ("static int few(void) { typedef enum { FEW } kind; return (kind)FEW; } static int many(void) { typedef enum { MANY } kind; return (kind)MANY; }", "few(); many();"),
+    "structs of two functions": ("static int few(void) { struct kind { int a; } one = {1}; return one.a; } static int many(void) { struct kind { long a, b; } one = {1}; return one.b; }", "few(); many();"),
+}
 USED = "size all[2] = {1, 2}; struct pair two[2] = {{1, 2}}; spot more[2] = {{1, 2}}; sum(all, 2); pairs(two, 2); spots(more, 2); letters(\"ab\", 2);"
 ANY_NAME = "unsigned long n = nondet_ulong(); __CPROVER_assume(n <= 3); struct node one = {\"a\", 1, &last, {0}, {0}, 0}; memcpy(one.name, \"xyz\", n);"
 TWICE = "(nondet_bool() ? 2 : 1)"
@@ -128,12 +154,16 @@ OF_ANOTHER_FILE = {
 }
 
 
-def _ways(tmp_path, helper: str, code: str, *others: str) -> list[str]:
+def _doubts(tmp_path, helper: str, code: str, *others: str) -> list[Doubt]:
     units = []
     for number, text in enumerate((program(f"{USED} {code}", f"{DECLARATIONS}{helper}\n"), *others)):
         (tmp_path / str(number)).mkdir()
         units.append(read_unit(tmp_path / str(number), text))
-    return [doubt.why for doubt in ways_to_cut_a_pointer([unit.tree for unit in units], {flow for unit in units for flow in unit.tells.array_flows})]
+    return list(ways_to_cut_a_pointer([unit.tree for unit in units], {flow for unit in units for flow in unit.tells.array_flows}))
+
+
+def _ways(tmp_path, helper: str, code: str, *others: str) -> list[str]:
+    return [doubt.why for doubt in _doubts(tmp_path, helper, code, *others)]
 
 
 @pytest.mark.parametrize("name", STAYS)
@@ -146,15 +176,34 @@ def test_the_address_of_a_member_that_can_leave_its_place_may_write_a_part_of_a_
     assert MOVED_MEMBER in _ways(tmp_path, *LEAVES[name])
 
 
-def test_the_line_of_the_address_is_named(tmp_path):
-    text = program(f"{USED}\n(&first.level)[1] = 1;", DECLARATIONS)
-    line = next(at for at, code in enumerate(text.split("\n")) if code.startswith("(&first.level)"))
+@pytest.mark.parametrize("why", ON_ONE_LINE)
+def test_the_line_of_the_reason_is_named(tmp_path, why):
+    helper, code, named = ON_ONE_LINE[why]
+    text = program(f"{USED}\n{code}", f"{DECLARATIONS}{helper}\n")
+    line = next(at for at, written in enumerate(text.split("\n")) if written.startswith(named))
     unit = read_unit(tmp_path, text)
-    assert Doubt(MOVED_MEMBER, (SOURCE, line)) in ways_to_cut_a_pointer([unit.tree], unit.tells.array_flows)
+    assert Doubt(why, (SOURCE, line)) in ways_to_cut_a_pointer([unit.tree], unit.tells.array_flows)
 
 
 def test_a_struct_that_only_a_size_declares_leaves_no_name_to_go_by(tmp_path):
     assert _ways(tmp_path, "", "(void)sizeof(struct pair { long a, b; }); memset(&first.pair, 0, sizeof(struct pair));") == [HIDDEN_TYPE]
+
+
+@pytest.mark.parametrize("name", ONE_NAME_FOR_TWO_TYPES)
+def test_a_struct_and_another_type_of_one_name_leave_no_name_to_go_by(tmp_path, name):
+    helper, code = ONE_NAME_FOR_TWO_TYPES[name]
+    [doubt] = [doubt for doubt in _doubts(tmp_path, helper, code) if doubt.why == SHARED_NAME]
+    assert doubt.place[0] == SOURCE
+
+
+@pytest.mark.parametrize("name", ONE_NAME_FOR_ONE_TYPE)
+def test_names_that_are_told_apart_are_left_alone(tmp_path, name):
+    assert _ways(tmp_path, *ONE_NAME_FOR_ONE_TYPE[name]) == []
+
+
+def test_the_structs_are_counted_in_the_file_of_the_call(tmp_path):
+    there = "void *memset(void *, int, unsigned long); struct pair { short a, b; }; void set(struct pair *at) { struct pair { long a, b; }; memset(at, 0, sizeof(struct pair)); }"
+    assert MOVED_MEMBER in _ways(tmp_path, "void set(struct pair *);", "set(&first.pair);", ELSEWHERE + there)
 
 
 @pytest.mark.parametrize("code, stays", [("size *at = &first.level; *at = 1;", True), ("long *at = (long *)&first.level; *at = 1;", False), ("void *at = &first.level; (void)at;", False)])

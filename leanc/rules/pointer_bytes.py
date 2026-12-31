@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import chain, cycle, islice
@@ -11,14 +12,14 @@ from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, CASTS, LOAD, MEMBER, PARENTHESES, REFERENCE, SUBSCRIPT, Unit,
     called_function, inner, parts_of_the_object, variables,
 )
-from leanc.rules.clang_tree import CODE_IN_A_TYPE, FIELD_DECL, RECORD_DECL, children, nodes, spelled_type, with_shown_code
+from leanc.rules.clang_tree import CODE_IN_A_TYPE, FIELD_DECL, RECORD_DECL, TYPEDEF_DECL, children, nodes, spelled_type, with_shown_code
 from leanc.rules.library_models import MOVING_ALLOCATOR, OWN_ALLOCATORS
 from leanc.rules.pointer_checks import VECTOR_LENGTH, is_a_computed_address, points_to_an_object, points_to_data
 from leanc.rules.typeof_types import is_a_typeof, names_of_types
 
 __all__ = [
     "COMPARISON", "COPIERS", "UNION", "WRITERS", "CopiedPointers", "Layouts", "are_bytes", "copied_pointers", "fields_of",
-    "holds_a_pointer", "library_name", "pointee", "pointer_before", "pointers_in", "record_name", "records_by_name", "start_of",
+    "holds_a_pointer", "library_name", "names_of_other_types", "pointee", "pointer_before", "pointers_in", "record_name", "records_by_name", "start_of",
 ]
 
 POINTER, SEVERAL, VOID, FUNCTION_END, UNION = "*", "?", "void", ")", "union"
@@ -36,7 +37,7 @@ IN_FRONT_OF_A_POINTER = " (declare the pointer members of that union in front of
 FLOATING = frozenset({"float", "double", "long double"})
 COPIED_SOMEWHERE = "a pointer in `{name}` that memcpy() or memmove() writes to a place that CBMC knows only as one of several (assign it instead: `*to = *from;`)"
 MOST_LEAVES = 256
-SIZEOF = "sizeof"
+SIZEOF, DECLARED_BEFORE = "sizeof", "previousDecl"
 _TAG_RE, _RECORD_RE = re.compile(r"\b(?:struct|union|enum)\b\s*"), re.compile(r"\b(?:struct|union)\b")
 _UNNAMED_RE = re.compile(r"\((?:unnamed|anonymous) [^()]*\)")
 _LENGTH_RE, _POINTER_DECLARATOR_RE = re.compile(r"\[(\d+)\]"), re.compile(r"\((\**)\*((?:\[\d*\])*)\)")
@@ -86,6 +87,20 @@ def records_by_name(units: Iterable[list[dict]]) -> dict[str, list[dict]]:
             for name, record in _named_records(siblings):
                 records.setdefault(name, []).append(record)
     return records
+
+
+def spelled_name(declaration: dict) -> str:
+    return f"{declaration['tagUsed']} {declaration[NAME_KEY]}" if declaration[KIND_KEY] == RECORD_DECL else declaration[NAME_KEY]
+
+
+def names_of_other_types(declarations: list[dict]) -> dict[str, dict]:
+    listed = Counter(spelled_name(record) if NAME_KEY in record else name for name, records in records_by_name([declarations]).items() for record in records)
+    meanings: defaultdict[str, dict[str, dict]] = defaultdict(dict)
+    for node in chain.from_iterable(map(nodes, declarations)):
+        if node[KIND_KEY] in (RECORD_DECL, TYPEDEF_DECL) and NAME_KEY in node and DECLARED_BEFORE not in node:
+            name, meant = spelled_name(node), spelled_type(node.get("type"))
+            meanings[name][node["id"] if meant in ("", name) else meant] = node
+    return {name: [*found.values()][-1] for name, found in meanings.items() if len(found) > listed[name] > 0}
 
 
 def pointers_in(spelled: str) -> int:

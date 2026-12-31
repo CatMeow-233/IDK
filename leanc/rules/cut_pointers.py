@@ -15,7 +15,9 @@ from leanc.rules.clang_tree import TRANSLATION_UNIT, TYPEDEF_DECL, spelled_type,
 from leanc.rules.known_forms import Doubt, unknown_forms
 from leanc.rules.library_models import OWN_ALLOCATORS
 from leanc.rules.loose_pointers import loose_pointers
-from leanc.rules.pointer_bytes import COPIERS, UNION, Layouts, are_bytes, fields_of, holds_a_pointer, library_name, pointee, start_of
+from leanc.rules.pointer_bytes import (
+    COPIERS, UNION, Layouts, are_bytes, fields_of, holds_a_pointer, library_name, names_of_other_types, pointee, start_of,
+)
 from leanc.rules.pointer_checks import code_of_assumptions, code_run_by_assumptions, points_to_data
 from leanc.rules.pointer_sources import OTHER_TYPE, SUMS, is_a_pointer, is_an_array
 from leanc.rules.pointer_stores import is_an_assignment
@@ -35,6 +37,7 @@ ONE_PLACE_AS_TWO_TYPES = "one place is used as two types that hold their pointer
 UNCHECKED_RESULT = "an overflow built-in stores its result through a pointer"
 WRITTEN_IN_AN_ASSUMPTION = "an assumption writes through a pointer"
 PACKED_POINTER = "a pointer stands in a packed type"
+SHARED_NAME = "this name stands for a struct and for another type of the same file (give one of them another name)"
 HIDDEN_TYPE = "a struct, union or enum is defined inside an expression, where clang's tree does not show its members"
 _OVERFLOW_CHECK_RE = re.compile(r"__builtin_\w+_overflow")
 
@@ -193,6 +196,7 @@ def _older_questions(units: Sequence[Unit], array_flows: Collection[str]) -> Ite
         UNCHECKED_RESULT: program.results_stored_unchecked(),
         WRITTEN_IN_AN_ASSUMPTION: program.writes_in_an_assumption(),
         PACKED_POINTER: program.packed_pointers(),
+        SHARED_NAME: chain.from_iterable(names_of_other_types(unit.declarations).values() for unit in units),
     }
     of_the_program = {
         NOT_READ: not units,
