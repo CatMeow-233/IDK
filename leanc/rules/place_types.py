@@ -9,7 +9,7 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import FUNCTION_DECL, NAME_KEY, RECORD_DECL, TYPEDEF_DECL
 from leanc.rules.clang_nodes import nodes
 from leanc.rules.clang_tree import BIT_FIELD_MARK, INTEGERS, WIDE_INTEGERS, spelled_type
-from leanc.rules.pointer_bytes import UNION, fields_of, record_name, records_by_name, spelled_name
+from leanc.rules.pointer_bytes import UNION, fields_of, record_name, records_by_name, spelled_name, written_type
 from leanc.rules.pointer_checks import VECTOR_LENGTH
 from leanc.rules.typeof_types import names_of_types
 
@@ -143,10 +143,10 @@ def _is_a_function(spelled: str) -> bool:
     return False
 
 
-def _names_without_members(declarations: list[dict]) -> set[str]:
+def _types_without_members(declarations: list[dict]) -> dict[str, str]:
     written = [node for node in chain.from_iterable(map(nodes, declarations)) if NAME_KEY in node]
-    typedefs = {node[NAME_KEY] for node in written if node["kind"] == TYPEDEF_DECL and spelled_type(node["type"]) == node[NAME_KEY]}
-    return typedefs | {spelled_name(node) for node in written if node.get("completeDefinition") and not fields_of(node)}
+    typedefs = {node[NAME_KEY]: written_type(node) for node in written if node["kind"] == TYPEDEF_DECL and spelled_type(node["type"]) == node[NAME_KEY]}
+    return typedefs | {name: name for name in (spelled_name(node) for node in written if node.get("completeDefinition") and not fields_of(node))}
 
 
 class PlaceTypes:
@@ -160,7 +160,7 @@ class PlaceTypes:
         for name, record in listed:
             if NAME_KEY in record or _UNNAMED_RE.fullmatch(name) is None:
                 self.named.setdefault(spelled_name(record) if NAME_KEY in record else name, []).append(record)
-        self.without_members = _names_without_members(declarations) - self.named.keys()
+        self.without_members = _types_without_members(declarations)
         own = {name: self._shape(records[0]) for name, records in self.named.items() if len(records) == 1}
         for name, shape in own.items():
             shapes.known.setdefault(name, set()).add(shape)
@@ -188,8 +188,8 @@ class PlaceTypes:
     def _of_a_record(self, name: str) -> str:
         if len(self.named.get(name, ())) > 1:
             return UNKNOWN_TYPE
-        if name in self.without_members:
-            return f"{WITHOUT_MEMBERS}{name}"
+        if name in self.without_members and name not in self.named:
+            return f"{WITHOUT_MEMBERS}{self.without_members[name]}"
         if name not in self.own or not self.shapes.is_another_in_each_scope(name):
             return name
         self.shapes.known[f"{name}@{self.scope}"] = {self.own[name]}

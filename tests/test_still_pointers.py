@@ -120,6 +120,7 @@ ONE_NAME_FOR_TWO_TYPES = {
     "another struct": ("struct few { short only; }; typedef struct few kind; struct box { kind kind; struct node *in; };", "struct box x = {{1}, 0}; { typedef struct { long a; } kind; memset(&x.kind, 0, sizeof(kind)); }"),
     "a struct without members": ("typedef struct { } kind; struct box { long id; kind kind; struct node *in; };", "struct box x = {0}; { typedef union { int a; } kind; memset(&x.kind, 0, sizeof(kind)); }"),
     "a tag without members": ("struct kind { }; struct box { long id; struct kind kind; struct node *in; };", "struct box x = {0}; { struct kind { int a; }; memset(&x.kind, 0, sizeof(struct kind)); }"),
+    "an enum beside a struct without members": ("typedef struct { } kind; struct box { long id; kind kind[1]; struct node *in; };", "struct box x = {0}; { typedef enum { FEW } kind; memset(x.kind, 0, sizeof(kind)); }"),
     "a struct that another file defines": ("struct kind; void clear(struct kind *at) { struct kind { int a, b; }; memset(at, 0, sizeof(struct kind)); }", ""),
     "a struct behind the name of an enum": ("typedef struct { int a, b; } kind;", "{ typedef enum { FEW, MANY } kind; kind few = FEW; memset(&few, 0, sizeof(kind)); }"),
 }
@@ -127,6 +128,7 @@ ONE_NAME_FOR_ONE_TYPE = {
     "names in two name spaces": ("struct kind { int a; }; typedef enum { FEW, MANY } kind;", "struct kind one = {1}; kind few = FEW; (void)one; (void)few;"),
     "a pointer with the name of its struct": ("struct kind { int a; }; typedef struct kind *kind;", "struct kind one = {1}; kind at = &one; at->a = 2;"),
     "a struct that is declared again": ("struct kind; typedef struct kind kind; struct kind { int a; }; struct kind; typedef struct kind kind;", "kind one = {1}; one.a = 2;"),
+    "numbers of two functions": ("static int few(void) { typedef int kind; return (kind)1; } static long many(void) { typedef long kind; return (kind)2; }", "few(); many();"),
     "enums of two functions": ("static int few(void) { typedef enum { FEW } kind; return (kind)FEW; } static int many(void) { typedef enum { MANY } kind; return (kind)MANY; }", "few(); many();"),
     "structs of two functions": ("static int few(void) { struct kind { int a; } one = {1}; return one.a; } static int many(void) { struct kind { long a, b; } one = {1}; return one.b; }", "few(); many();"),
 }
