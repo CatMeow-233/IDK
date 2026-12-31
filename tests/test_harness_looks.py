@@ -47,11 +47,13 @@ int main(void)
 WITH_NAMED_TYPES = """typedef unsigned char byte;
 typedef struct { byte low, high; } half;
 typedef half halves[2];
+typedef enum { LOW, HIGH } part;
 struct part { __typeof__(1 + 1) count; __typeof__(sizeof(int)) sizes[2]; byte letters[2]; half named[2]; };
 double weighed(void);
 void __CPROVER_assert(_Bool, const char *);
 int main(void)
 {
+    part end = HIGH;
     struct part part = { 1, { 2, 3 }, { 4, 5 }, { { 6, 7 } } };
     __typeof__(part) other = part;
     __typeof__(part.sizes) list = { 1, 2 };

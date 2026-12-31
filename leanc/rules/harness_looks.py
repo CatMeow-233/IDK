@@ -9,7 +9,7 @@ from typing import NamedTuple
 from leanc.lang.clang_ast import FUNCTION_DECL, INLINE_KEY, NAME_KEY, PLACE_KEY, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
 from leanc.rules.clang_nodes import BINARY_OPERATOR, CALL, PARAMETER_DECL, REFERENCE, UNARY_OPERATOR, called_function, inner, nodes
 from leanc.rules.clang_tree import (
-    BIT_FIELD_MARK, ENUM_CONSTANT_DECL, INTEGERS, Wrap, end_offset, shown_code, source_offset, spelled_type, typedefs_of,
+    BIT_FIELD_MARK, ENUM_CONSTANT_DECL, INTEGERS, Wrap, end_offset, shown_code, source_offset, spelled_type, type_or_enum, typedefs_of,
     without_casts, without_parentheses,
 )
 from leanc.rules.declared_types import members
@@ -34,7 +34,7 @@ JOINS = frozenset({"&&", "||"})
 NEGATION = "!"
 LITERALS = frozenset({"IntegerLiteral", "CharacterLiteral", "FloatingLiteral", "UnaryExprOrTypeTraitExpr"})
 FLOATS = frozenset({"float", "double"})
-DECLARATIONS, STRUCT, REGISTER_STORAGE = "DeclStmt", "struct", "register"
+DECLARATIONS, STRUCT, ENUM, REGISTER_STORAGE = "DeclStmt", "struct", "enum ", "register"
 PROBE_REACHED = "leanc_replay_reached"
 MOST_ELEMENTS, MOST_NUMBERS_AT_A_PROBE = 8, 32
 ARRAY_RE = re.compile(r"(?P<element>[^\[(]*)\[(?P<length>[0-9]+)\](?P<more>(?:\[[0-9]+\])*)")
@@ -128,7 +128,7 @@ def _probes(function: dict) -> Iterator[tuple[dict, list[dict]]]:
 def _numbers_in(code: str, spelled: str, types: NamedTypes) -> Iterator[tuple[str, str]]:
     named = types.typedefs.get(spelled, ())
     [spelled] = named if len(named) == 1 else [spelled]
-    array, found = ARRAY_RE.fullmatch(spelled), types.records.get(type_name(spelled), ())
+    array, found = ARRAY_RE.fullmatch(spelled), () if spelled.startswith(ENUM) else types.records.get(type_name(spelled), ())
     if (number := _number(spelled)) is not None:
         yield code, number
     elif array is not None:
@@ -158,7 +158,7 @@ def _looks_at_the_assertions(functions: Iterable[dict], text: str) -> Iterator[L
 
 
 def types_named_in(root: dict) -> NamedTypes:
-    return NamedTypes(typedefs_of(root), records_by_name(inner(root)))
+    return NamedTypes(typedefs_of(root, type_or_enum), records_by_name(inner(root)))
 
 
 def looks_in_the_harness(declarations: Sequence[dict], text: str, types: NamedTypes) -> list[Look]:
