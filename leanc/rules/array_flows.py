@@ -307,7 +307,7 @@ class Origins:
         reached = _Reached(named, named.union(*tables), held_by, may_be_a_row=source.is_a_row or result is not None)
         reached = _joined([reached, variables.get(source.variable, _Reached())])
         is_known = any(not (is_a_place_in_memory(place) or is_an_open_array(place)) for place in reached.with_tables - {BYTES_OF_A_STRUCT, SEEN_AS_BYTES})
-        casts = [cast for cast in source.casts if is_known and self.gives_a_struct(cast)]
+        casts = [cast for cast in source.casts if is_known and self.may_be_a_struct(self.texts.type_of_a_text(cast.node))]
         is_foreign = not all(self.gives_its_own_struct(source, cast) for cast in casts)
         return reached._replace(passes_a_struct=reached.passes_a_struct or bool(casts), is_foreign=reached.is_foreign or is_foreign)
 

@@ -7,6 +7,7 @@ from record_layout_support import SOURCE_FILE, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
+from leanc.rules.array_indexes import TWO_TYPES_OF_ONE_NAME
 from leanc.rules.inserted_checks import OUTSIDE_THE_POINTED_ARRAY
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
@@ -40,8 +41,8 @@ ELEMENTS = {
     "({ char *own = p->name; own; })[b - 1] = 0;": lambda b: b > 4, "*({ char *own = p->name; own + b; }) = 0;": lambda b: b > 3, "same@(same@(p->name))[b - 1] = 0;": lambda b: b > 4, "(p->name + 2)[((int[]){0, 1, 2})[b % 3]] = 0;": lambda b: b % 3 == 2,
     "struct { enum color { RED, BLUE } c[2]; int z; } f = {{RED}, 1}; f.z = (&f.c[0])[b & 1] == BLUE;": NONE, "struct { _Bool on[2]; int z; } f = {{0}, 1}; if ((&f.on[0])[b & 1]) f.z = 2;": NONE,
     "struct node n = {\"ab\", 5}, *all[2] = {&n, &n}; struct { struct node *list[2]; int end; } two = {{&n, &n}}; (void)&all[b & 1]->value; (void)&(&two.list[0])[b & 1]->key;": NONE,
-    "*(struct inner){\"in\"}.code = 1;": NONE, "((struct inner){\"in\"}.code + 1)[b & 1] = 1;": NONE, "char *at = (struct inner){\"in\"}.code; at[b - 1] = 0;": lambda b: b > 4, "char *at = p->name, **to = &at; *to = big; at[b + 8] = 0;": NONE,
     "typedef enum { OFF, ON } state; struct { state on[4]; int end; } f = {{OFF}, 1}; void *raw = f.on; state *at = raw; at[b - 1] = ON;": lambda b: b > 4,
+    "*(struct inner){\"in\"}.code = 1;": NONE, "((struct inner){\"in\"}.code + 1)[b & 1] = 1;": NONE, "char *at = (struct inner){\"in\"}.code; at[b - 1] = 0;": lambda b: b > 4, "char *at = p->name, **to = &at; *to = big; at[b + 8] = 0;": NONE,
 }
 UNCHANGED = (
     "d[k] = 0;", "*d = 0;", "p->name[k] = 0;", "p->last = k;", "char *at = p->name; d = at;", "char *at = &p->name[k]; d = &at[1];", "char *at = p->name; k = sizeof(at[k]) + sizeof *at;", "struct item *q = p; q->last = k;",
@@ -78,6 +79,13 @@ def test_an_element_behind_a_pointer_lies_inside_the_array_that_the_pointer_was_
 def test_an_access_that_is_checked_otherwise_or_reaches_nothing_keeps_its_text(tmp_path, code):
     text = f"{DECLARATIONS}void f(struct item *p, char *d, int k) {{ {code} }}\n"
     assert OUTSIDE_THE_POINTED_ARRAY not in checked_text(tmp_path, text, ()).text
+
+
+@pytest.mark.parametrize("other", ["struct { int a; }", "long", "enum { NO }"])
+def test_an_element_of_one_of_two_types_is_refused(tmp_path, other):
+    first = "typedef enum { OFF, ON } state; struct lamp { state on[4]; int end; }; static void clear(void *raw, int n) { state *at = raw; while (n-- > 0) at[n] = OFF; }"
+    problem = checked_text(tmp_path, f"{first} int f(struct lamp *p) {{ typedef {other} state; clear(p->on, 4); return (int)sizeof(state); }}\n", ()).text
+    assert isinstance(problem, str) == ("enum" in other) and (isinstance(problem, str) or TWO_TYPES_OF_ONE_NAME.format(code="raw") in problem.summary)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
