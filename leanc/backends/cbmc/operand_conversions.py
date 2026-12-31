@@ -65,6 +65,7 @@ from leanc.rules.pointer_stores import LostStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.recursive_calls import recursive_code
+from leanc.rules.reused_tags import refuse_reused_tags
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.static_literals import static_literals
 from leanc.rules.static_values import static_values
@@ -303,6 +304,7 @@ class _Unit:
         refuse_added_names(view)
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
+        refuse_reused_tags(root, view)
         refuse_jumps_in_loop_headers(root)
         refuse_misread_initialisers(root, view)
         refuse_inexact_overflow_checks(root, view, elements.integers)
