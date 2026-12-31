@@ -19,7 +19,7 @@ DEFINED_BY_A_PARAMETER = (
     "there, or stops; define it in front of the function, under a name of its own"
 )
 _DEFINED_TAG_RE = re.compile(r"\b(?:struct|union)\b[^{}<;]*?([^\W\d][\w$]*)\s*(?:\{|<%)")
-_WORD_RE = re.compile(r"[\w$]+")
+_WORD_RE, _END_RE = re.compile(r"[\w$]+"), re.compile(r"\s*;")
 
 
 def _new_tags_in_functions(root: dict) -> Iterator[tuple[dict, bool]]:
@@ -36,10 +36,12 @@ def _new_tags_in_functions(root: dict) -> Iterator[tuple[dict, bool]]:
         pending.extend((child, tags) for child in reversed(children(node)))
 
 
-def _tags_defined_in_expressions(root: dict, text: str) -> set[str]:
-    code = without_certain_literals(text.encode("utf-8").decode("latin-1"))
-    definitions = (definition.encode("latin-1").decode("utf-8") for _, definition in hidden_definitions(root, code))
-    return {tag for definition in definitions for tag in _DEFINED_TAG_RE.findall(definition)}
+def _hides_a_type_of_an_expression(root: dict, text: str, tag: dict) -> bool:
+    code = text.encode("utf-8").decode("latin-1")
+    if _END_RE.match(code, end_offset(tag)) is None:
+        return False
+    above = (definition for begin, definition in hidden_definitions(root, without_certain_literals(code)) if begin < source_offset(tag))
+    return any(tag["name"] in _DEFINED_TAG_RE.findall(definition.encode("latin-1").decode("utf-8")) for definition in above)
 
 
 def _refuse_tags_of_parameters(root: dict, text: str) -> None:
@@ -56,6 +58,6 @@ def _refuse_tags_of_parameters(root: dict, text: str) -> None:
 
 def refuse_reused_tags(root: dict, text: str) -> None:
     for node, is_known_outside in _new_tags_in_functions(root):
-        if is_known_outside or node["name"] in _tags_defined_in_expressions(root, text):
+        if is_known_outside or _hides_a_type_of_an_expression(root, text, node):
             raise MisreadCode(DECLARED_AGAIN.format(tag=node["name"]), source_offset(node))
     _refuse_tags_of_parameters(root, text)

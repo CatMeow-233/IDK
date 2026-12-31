@@ -87,7 +87,7 @@ struct other *same(struct other *);
 unsigned f(struct other *p, struct other *q, int x) { struct fields r; """
 DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER = {
     "struct h { unsigned b : 3; }": "return (((struct h { unsigned b : 3; } *)p)->b = x) - 1 < 0;",
-    "union <% unsigned b : 3; %>": "return ((union <% unsigned b : 3; %>){0}.b = x) - 1 < 0;",
+    "union <% unsigned b : 3; %>": "return ((union <% unsigned b : 3; %>){.b = x}.b) - 1 < 0;",
     "struct __attribute__((packed)) h { unsigned b : 3; }": "(void)sizeof(struct __attribute__((packed)) h { unsigned b : 3; }); struct h t; return (t.b = x) - 1 < 0;",
     "struct { struct h { unsigned b : 3; } t; }": "int s[sizeof(struct { struct h { unsigned b : 3; } t; })]; (void)s;",
 }

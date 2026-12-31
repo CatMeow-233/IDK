@@ -34,6 +34,9 @@ READ_ALIKE = {
     "no type of that name outside": ("struct s *known;", f"{LINES} return w.p->v < 0;"),
     "blocks side by side": ("", f"{{ {LINES} if (w.p->v > 0) return 7; }} {{ {LINES} return w.p->v < 0; }}"),
     "a type of a function above": (f"static int above(void) {{ {LINES} return w.p->v; }}", f"{LINES} return w.p->v + above();"),
+    "a type that an expression defines further down": (
+        "static int above(void) { return sizeof(struct s { unsigned v; }); }", "struct s *p = (void *)0; int n = sizeof(struct s { int v; }); return (p != 0) + n + above();",
+    ),
     "declared again outside": (f"{OUTER} struct s; struct s;", "struct t { struct s *p; }; struct s o = {3}; struct t w = {&o}; return w.p->v;"),
     "a parameter alone": (f"{OUTER} static int look(struct s {{ int v; }} *p) {{ return p->v < 0; }}", "int o = -3; return look((void *)&o);"),
     "a declaration without a body": (f"int other(struct s {{ int v; }} *); {OUTER}", "struct s o = {-3}; return o.v < 0;"),
