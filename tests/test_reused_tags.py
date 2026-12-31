@@ -105,6 +105,21 @@ def test_a_tag_that_cbmc_finds_as_clang_does_is_accepted(tmp_path, name):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
+@pytest.mark.parametrize("defined, named", [("ö", "\\u00f6"), ("\\u00f6", "ö"), ("\\u00f6", "\\U000000f6")])
+def test_two_spellings_of_a_tag_are_one_tag(tmp_path, defined, named):
+    looks = LOOK.format(parameters=f"struct {defined} {{ int v; }} *p").replace("struct s", f"struct {named}")
+    of_a_parameter = PROBE.format(outside=f"struct ö {{ unsigned v; }}; {looks}", body=CALLED)
+    declared_again = PROBE.format(outside=f"static int size = sizeof(struct {defined} {{ unsigned v; }});", body=AGAIN.replace("struct s", f"struct {named}"))
+    for line, text, why in (
+        (3, of_a_parameter, DEFINED_BY_A_PARAMETER.format(tag=defined, function="look")),
+        (4, declared_again, DECLARED_AGAIN.format(tag="ö")),
+    ):
+        problem, _ = converted(enum_context(tmp_path), f"{START}{text}")
+        assert is_misread_at(problem, line, why), problem
+        assert cbmc_disagrees(tmp_path, text)
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 @pytest.mark.parametrize("tag", ["größe", "gr\\u00f6\\u00dfe", "do$"])
 def test_cbmc_stops_at_a_tag_that_only_the_parameters_define(tmp_path, tag):
     text = PROBE.format(outside=LOOK.format(parameters="struct s { int v; } *p").replace("struct s", f"struct {tag}"), body=CALLED)

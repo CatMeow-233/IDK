@@ -24,7 +24,7 @@ DEFINED_IN_A_STATEMENT = (
     "the type `{tag}` is defined in a condition or in a body without braces and ends there, but CBMC keeps it for the rest of the block in "
     "`{function}`; define it in front of the function, under a name of its own"
 )
-_LETTER = r"[\w$\\\x80-\xff]"
+_LETTER, _FOREIGN_LETTER = r"[\w$\\\x80-\xff]", r"[\\\x80-\xff]"
 _DEFINED_TAG_RE = re.compile(rf"(?<!{_LETTER})(?!(?:struct|union|enum|else|do)(?!{_LETTER}))({_LETTER}+)\s*\{{")
 _IN_FRONT_OF_A_TAG = r"(?:\b(?:struct|union|enum)\s+|[)\]]\s*)"
 
@@ -41,6 +41,10 @@ def _new_tags_in_functions(root: dict) -> Iterator[tuple[dict, bool]]:
                 yield node, node["name"] in tags
             tags.add(node["name"])
         pending.extend((child, tags) for child in reversed(children(node)))
+
+
+def _spellings_of(tag: str) -> str:
+    return re.escape(tag) if re.search(_FOREIGN_LETTER, tag) is None else f"{_LETTER}*{_FOREIGN_LETTER}{_LETTER}*"
 
 
 def _part_at(place: int, parent: dict) -> dict | None:
@@ -61,7 +65,7 @@ def _known_to_cbmc_alone(place: int, block: dict) -> tuple[int, int]:
 
 def _hides_a_type_of_an_expression(root: dict, code: str, tag: dict) -> bool:
     place, end = source_offset(tag), end_of_the_name(tag)
-    name, function = code[tag["loc"]["offset"] : end], _part_at(place, root)
+    names, function = re.compile(_spellings_of(code[tag["loc"]["offset"] : end])), _part_at(place, root)
 
     def is_known_here(definition: int) -> bool:
         around = _part_at(definition, root)
@@ -69,7 +73,7 @@ def _hides_a_type_of_an_expression(root: dict, code: str, tag: dict) -> bool:
             return _known_to_cbmc_alone(definition, function)[1] > place
         return around is None or around["kind"] != FUNCTION_DECL
 
-    return any(definition[1] == name and is_known_here(definition.start()) for definition in _DEFINED_TAG_RE.finditer(code, 0, place))
+    return any(names.fullmatch(definition[1]) and is_known_here(definition.start()) for definition in _DEFINED_TAG_RE.finditer(code, 0, place))
 
 
 def _refuse_tags_of_another_scope(function: dict, body: dict, code: str) -> None:
@@ -77,7 +81,7 @@ def _refuse_tags_of_another_scope(function: dict, body: dict, code: str) -> None
     for definition in _DEFINED_TAG_RE.finditer(code, end_of_the_name(function), end):
         place, tag = definition.start(), definition[1]
         why, others = (DEFINED_BY_A_PARAMETER, (start, end)) if place < start else (DEFINED_IN_A_STATEMENT, _known_to_cbmc_alone(place, body))
-        if re.compile(rf"{_IN_FRONT_OF_A_TAG}{re.escape(tag)}(?!{_LETTER})").search(code, *others):
+        if re.compile(rf"{_IN_FRONT_OF_A_TAG}{_spellings_of(tag)}(?!{_LETTER})").search(code, *others):
             raise MisreadCode(why.format(tag=tag.encode("latin-1").decode("utf-8"), function=function["name"]), place)
 
 
