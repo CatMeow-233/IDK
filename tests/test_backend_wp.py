@@ -110,7 +110,7 @@ def test_proved_contract_passes(tmp_path, needs_framac):
     assert f"repeated every smoke test with {SMOKE_TEST_CPU_LIMIT_S} s of CPU time" in text
     assert "ALL inputs" in text and "partial correctness" in text and f"memory model {MEMORY_MODEL}" in text
     assert "x86_64" in text and "libc" in text and "alt-ergo" in text
-    assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "why3", "clang"}
+    assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "ocamlfind", "why3", "clang"}
     clang_runs = [i.argv for i in res.invocations if i.tool == "clang"]
     assert [Path(argv[-1]).name for argv in clang_runs] == [
         "-dumpmachine", "impl.c", "impl.c", "-", "impl.c", "impl.c", "annotations.c"
@@ -400,7 +400,7 @@ def test_goal_kinds():
 
 def _wp_argv_without_frama_c(ctx: BackendContext, tmp_path: Path) -> list[str]:
     fc = FramaC(frama_c="frama-c", real="frama-c", bin_dir="/x/bin", prefix="/x", why3=None)
-    return build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=tmp_path / "why3.conf")
+    return build_wp_argv(ctx, fc, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=tmp_path / "why3.conf", corrections=tmp_path / "c.cmxs")
 
 
 def test_the_fixed_smoke_limit_is_the_default_of_the_installed_frama_c(needs_framac):

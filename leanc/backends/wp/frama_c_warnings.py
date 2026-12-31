@@ -50,6 +50,7 @@ UNREADABLE_CAST = "Cast with incompatible pointers types"
 UNION_KEY = "wp:union"
 UNDEFINED_LOGIC_TEXT = "interpreted as reads nothing"
 ASSUMED_SEPARATION = "Memory model hypotheses for function "
+MATRIX_AS_A_WHOLE = "an array of arrays that is read or stored as a whole"
 WHAT_TO_DO = {
     UNREADABLE_CAST: "WP takes an unknown address for this pointer, so it loses what a called function writes through it "
     "and drops an annotation that needs it; use the object through its declared type, without a conversion to another "
@@ -57,6 +58,7 @@ WHAT_TO_DO = {
     ASSUMED_SEPARATION: "WP assumes this and checks it at no call; give the static variable it names a name that no other "
     "variable of the project has",
     UNION_KEY: "WP does not model that the members of a union share memory; use a struct with one member for each value",
+    MATRIX_AS_A_WHOLE: "read or copy its cells one by one, for example g->m[i][j]",
     UNDEFINED_LOGIC_TEXT: "give the logic function or predicate a reads clause or a definition in the protected header",
 }
 OTHER_WARNING = "a warning that Lean C does not know to be harmless; change the code it is about"

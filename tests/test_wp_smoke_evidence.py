@@ -247,7 +247,7 @@ def test_a_prover_that_crashed_is_not_taken_for_one_that_used_its_cpu_time(tmp_p
 
 
 def _argv(ctx, tmp_path: Path, smoke_test_prover: str | None) -> list[str]:
-    return build_wp_argv(ctx, FAKE_FRAMA_C, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=tmp_path / "why3.conf",
+    return build_wp_argv(ctx, FAKE_FRAMA_C, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=tmp_path / "why3.conf", corrections=tmp_path / "c.cmxs",
                          smoke_test_prover=smoke_test_prover)
 
 

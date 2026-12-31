@@ -15,7 +15,6 @@ from leanc.backends.wp.argv import (
     GCC_ENUM_TYPES,
     KEEP_TEMP_FILES_FLAG,
     PROPERTY_REPORT_FLAG,
-    VARIABLES_IN_MEMORY_FLAG,
     build_property_report_argv,
 )
 from leanc.backends.wp.build_target import DUMP_MACHINE_FLAG, BuildTarget
@@ -152,14 +151,17 @@ class FakeRun:
 
 class FakeFramaC:
     def __init__(self, proof: FakeRun, cpu_limited_runs: list[FakeRun], clang_text: str | None, property_report: dict,
-                 syntax_tree: dict, initializers: dict):
+                 syntax_tree: dict, initializers: dict, corrections: dict):
         self.proof, self.clang_text, self.property_report = proof, clang_text, property_report
         self.syntax_tree, self.initializers = {**EMPTY_SYNTAX_TREE, **syntax_tree}, initializers
+        self.corrections = corrections
         self.cpu_limited_runs = chain(cpu_limited_runs, repeat(cpu_limited_runs[-1]))
 
     def __call__(self, argv, kw) -> ProcResult:
         if argv[-1] == DUMP_MACHINE_FLAG:
             return _finished(argv, kw, stdout=X86_64_TARGET.triple + "\n")
+        if "ocamlopt" in argv:
+            return _finished(argv, kw, **self.corrections)
         if argv[1:] == ["config", "detect"]:
             Path(kw["env_extra"]["WHY3CONFIG"]).write_text(DETECTED_PROVERS)
             return _finished(argv, kw)
@@ -203,11 +205,6 @@ def fake_run(smoke_verdicts: dict[str, str], *, proof_goals=PROOF_GOALS, **outco
     return FakeRun([*proof_goals, *tests], console, **outcome)
 
 
-def variables_in_memory(res) -> list[str]:
-    argv = res.details["argv"]["wp"]
-    return argv[argv.index(VARIABLES_IN_MEMORY_FLAG) + 1].split(",")
-
-
 PASSING = fake_run({SMOKE_GOAL: "timeout"}).goals
 PASS_CONSOLE = fake_run({SMOKE_GOAL: "timeout"}).console
 
@@ -220,9 +217,9 @@ def fake_framac(tmp_path, monkeypatch):
     monkeypatch.setattr(wp_gate, "tool_version", lambda path, flag="--version": "33.0 (Arsenic)")
 
     def install(goals, console, *, cpu_limited_runs=None, clang_text=None, provers=("alt-ergo",),
-                property_report=NOTHING_ASSUMED, syntax_tree=EMPTY_SYNTAX_TREE, initializers=NO_MESSAGES, **outcome):
+                property_report=NOTHING_ASSUMED, syntax_tree=EMPTY_SYNTAX_TREE, initializers=NO_MESSAGES, corrections=NO_MESSAGES, **outcome):
         fake = FakeFramaC(FakeRun(goals, console, **outcome), cpu_limited_runs or [fake_run({SMOKE_GOAL: "unknown"})],
-                          clang_text, property_report, syntax_tree, initializers)
+                          clang_text, property_report, syntax_tree, initializers, corrections)
         monkeypatch.setattr(BackendContext, "run", lambda self, argv, **kwargs: fake(argv, kwargs))
         return make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C,
                             wp={"provers": list(provers)})

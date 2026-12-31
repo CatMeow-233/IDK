@@ -8,6 +8,7 @@ from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, signal_name, trusted_tool_terminating_signal
 from leanc.backends.wp.argv import MAX_PROVER_MEMORY_MB, build_wp_argv, prover_memory_limit_mb
 from leanc.backends.wp.console import ConsoleSummary, contract_merge_warning, parse_console
+from leanc.backends.wp.corrections import corrections_module
 from leanc.backends.wp.entered_files import FRAMA_C_TEXT_DIR
 from leanc.backends.wp.failures import located_error_diagnostics
 from leanc.backends.wp.gate_state import STAGE, WpGate
@@ -92,8 +93,8 @@ class FramaCRun:
             report_json=self.report,
             work_dir=self.work,
             why3_conf=self.why3_conf,
+            corrections=corrections_module(gate),
             enum_types=gate.enum_types,
-            global_variables=gate.global_variables,
             smoke_test_prover=self.smoke_test_prover,
         )
         env = {"TMPDIR": str(self.text_dir), **pinned_build_time(gate.ctx)}

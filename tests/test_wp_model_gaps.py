@@ -4,11 +4,11 @@ import json
 from dataclasses import replace
 
 import pytest
-from wp_support import PASS_CONSOLE, PASSING, fake_framac, fake_goal, make_project, variables_in_memory
+from wp_support import PASS_CONSOLE, PASSING, fake_framac, fake_goal, make_project
 
 from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp import run_wp
-from leanc.backends.wp.argv import FRAMA_C_LIBC_VARIABLES, PROPERTY_REPORT_FLAG
+from leanc.backends.wp.argv import PROPERTY_REPORT_FLAG
 from leanc.backends.wp.assumptions import NOT_CHECKED_BY_RTE, NOT_PROVED_CLAUSES
 from leanc.backends.wp.frama_c_warnings import (
     HARMLESS_WARNING_KEYS,
@@ -222,7 +222,7 @@ def test_a_used_bit_field_of_a_system_header_is_a_gap_that_repair_cannot_close(t
     tree = {"kind": "TranslationUnitDecl", "inner": [record, {"kind": "VarDecl", "name": "environ", "range": place}]}
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE, syntax_tree={"stdout": json.dumps(tree)}))
     assert res.outcome is Outcome.INCONCLUSIVE and f"{header}:2: bit-field 'version'" in res.summary
-    assert not proof_repairable(_verified(res)) and variables_in_memory(res) == list(FRAMA_C_LIBC_VARIABLES)
+    assert not proof_repairable(_verified(res))
 
 
 def test_text_that_frama_c_misreads_blocks_the_proof_at_its_line(fake_framac):

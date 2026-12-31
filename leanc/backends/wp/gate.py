@@ -23,6 +23,7 @@ from leanc.backends.wp.build_target import query_build_target
 from leanc.backends.wp.clang_agreement import UnitTexts, disagreement_with_clang
 from leanc.backends.wp.compile_flags import COMPILE_FLAGS_DETAIL, classify_wp_compile_flags
 from leanc.backends.wp.console import warning_facts
+from leanc.backends.wp.corrections import compile_corrections
 from leanc.backends.wp.entered_files import (
     ENTERED_FILES_CONSEQUENCE, FRAMA_C_TEXT_DIR, clang_trace_argv, entered_files_problem, frama_c_unit_files, include_list_path,
     kept_text, reserved_name_problem, without_macro_lines,
@@ -57,7 +58,7 @@ from leanc.backends.wp.model_gaps import (
 )
 from leanc.backends.wp.precondition_witness import witness_precondition
 from leanc.backends.wp.smoke_evidence import repeat_smoke_tests
-from leanc.backends.wp.syntax_trees import global_variables, project_declarations
+from leanc.backends.wp.syntax_trees import project_declarations
 from leanc.backends.wp.verdict import ProofEvidence, Verdict, excerpt, final_verdict, first_stop
 from leanc.foundation.models import StageResult
 from leanc.foundation.redact import redact
@@ -115,6 +116,7 @@ class _WpRun(WpGate):
             self._reject_untrusted_acsl,
             self._prepare_run,
             self._detect_why3_provers,
+            lambda: compile_corrections(self),
             self._classify_compile_flags,
             self._read_syntax_trees,
             self._preprocess_with_clang,
@@ -181,7 +183,6 @@ class _WpRun(WpGate):
         if isinstance(declarations, Verdict):
             return declarations
         self.declarations = declarations
-        self.global_variables = global_variables(declarations)
         try:
             self.code_gaps += gaps_in_code(self, declarations)
         except RefusedCode as unreadable:

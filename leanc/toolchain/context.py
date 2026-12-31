@@ -51,6 +51,10 @@ def leanc_runtime_dir() -> Path:
     return _data_dir("runtime")
 
 
+def leanc_wp_dir() -> Path:
+    return _data_dir("wp")
+
+
 def new_run_id(prefix: str = "") -> str:
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     return f"{prefix}{ts}-{secrets.token_hex(3)}"
