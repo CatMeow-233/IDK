@@ -93,7 +93,7 @@ READ_DIFFERENTLY = {
 }
 DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER = {
     "enum { A, B }": "int f(int x) { return (enum { A, B })x - 1 > 0; }",
-    "enum u { A, B }": "int f(int x) { return sizeof(enum u { A, B }) + ((enum u)x - 1 > 0); }",
+    "enum u { A, B }": "int f(int x) { return sizeof(enum u { A, B }) + (x > A); }",
     "enum __attribute__((packed)) { A, B }": "int f(int x) { return (enum __attribute__((packed)) { A, B })x; }",
     "enum u : short { A }": "int f(int x) { return (enum u : short { A })x; }",
     "enum <% A, B %>": "int f(int x) { return (enum <% A, B %>){x} - 1 > 0; }",
