@@ -13,7 +13,7 @@ from leanc.rules.pointer_sources import is_a_pointer
 from leanc.rules.reached_code import reached_declarations
 
 __all__ = [
-    "ATOMIC_ACCESS", "ATOMIC_ACCESSES", "ATTRIBUTES", "CONVERSIONS", "LIBRARY", "NODES", "OPERATORS", "Doubt", "HeldBy", "Library", "Result", "Writes", "library_function",
+    "ATOMIC_ACCESS", "ATOMIC_ACCESSES", "ATTRIBUTES", "CONVERSIONS", "LIBRARY", "LOCKED_ACCESSES", "NODES", "OPERATORS", "Doubt", "HeldBy", "Library", "Result", "Writes", "library_function",
     "unknown_forms",
 ]
 

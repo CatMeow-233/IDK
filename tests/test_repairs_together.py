@@ -343,6 +343,12 @@ SHAPES = {
         "*to = n > 1 ? (int *)&F_t : &F_t[1].as.parts[0]; int r = *at + *to; *to = 7; at[2] ^= 5; own[1].as.bits.small++; strcpy(n < 9 ? own[2].as.text : 0, \"ab\"); "
         "r = r * 100 + F_s(&own, n) * 10; return r + own[1].as.parts[0] + F_t[0].kind + (int)(n / 0.3f); }"
     ),
+    "atomic_built_ins": (
+        "struct F_a { int slots[2]; float level; union cell word; }; int F(int n) { struct F_a a = {{2147483647, 3}, -0.0f, cells[n]}, *p = &a; float none = 0.0f, next = n / 3.0f; "
+        "int mine = 5, *to = n > 1 ? &mine : &p->slots[1]; __atomic_exchange(&p->slots[n & 1], &mine, to, 5); int r = __atomic_compare_exchange(&p->level, &none, &next, 0, 5, 5) * 100; "
+        "r += (__atomic_add_fetch(&p->slots[0], n + 1, 5) < 0) * 10; __sync_fetch_and_sub(&p->word.bytes[n], 3); r += __atomic_exchange_n(&a.word.bytes[0], 1, 5); "
+        "return r + (mine & 255) + (p->slots[1] & 15) + (__builtin_signbit(none) != 0) * 1000; }"
+    ),
 }
 WRONG = {
     "a_status_from_a_union": (

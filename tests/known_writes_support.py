@@ -111,6 +111,7 @@ HELD_BY_THE_LIBRARY = {
     "snprintf": "snprintf(one.name, rare ? 8 : 4, \"%s\", rare ? \"abcdef\" : \"a\");", "strchr": f"{{ one.name[0] = 'a'; strchr(one.name, 'a')[{ROOM}] = 0; }}",
     "strrchr": f"{{ one.name[0] = 'a'; one.name[1] = 0; strrchr(one.name, 'a')[{ROOM}] = 0; }}", "time": "time(one.whens + rare);", "strtol": "strtol(\"5\", one.ends + rare, 10);",
     "__atomic_clear": "__atomic_clear(one.flags + rare, 5);", "__atomic_test_and_set": "__atomic_test_and_set(one.flags + rare, 5);",
+    "__atomic_exchange": "{ size zero = 0, other = 0; __atomic_exchange(&other, &zero, one.words + (rare ? 2 : 0), 5); }",
     "__sync_fetch_and_and": "__sync_fetch_and_and(one.words + (rare ? 2 : 0), 0);", "a loop of the program": "for (int i = 0; i < (rare ? 8 : 4); i++) one.name[i] = zeros[i];",
 }
 HELD = {**HELD_PLACES, **HELD_CHANGES, **HELD_NUMBERS, **HELD_STATEMENTS, **HELD_BY_THE_LIBRARY}
@@ -175,7 +176,6 @@ CUT = {
     "a member through a pointer to void": f"{{ void *at; give(&at, &one.level); ((size *)at)[{FAR}] = 0; }}",
     "a member behind a pointer to a pointer to void": f"{{ size *at; give((void **)&at, &one.level); at[{FAR}] = 0; }}",
     "an element that an overflow built-in writes": f"__builtin_add_overflow(0u, 0u, one.words + {FAR});",
-    "an element that an atomic exchange writes": f"{{ size zero = 0, other = 0; __atomic_exchange(&other, &zero, one.words + {FAR}, 5); }}",
     "a member behind a function pointer": f"{{ void (*called)(size *, int) = put; called(&one.level, {FAR}); }}",
     "a member that moves in a loop": "{ size *at = &one.level; for (int i = 0; i < (rare ? 2 : 0); i++) at++; *at = 0; }",
     "a member that an assumption writes": f"__CPROVER_assume((*(&one.level + {FAR}) = 0, 1));",

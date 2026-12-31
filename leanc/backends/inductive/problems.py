@@ -9,12 +9,18 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.assigned_conditions import AssignedCondition, assigned_conditions_text, refused_conditions
+from leanc.rules.atomic_built_ins import atomic_accesses
+from leanc.rules.clang_nodes import Unit
 from leanc.rules.pointer_stores import LostStore
 from leanc.specs.model import Spec
 
 STAGE = "inductive"
 MAX_LISTED_DETAILS = 5
 DETAIL_SEPARATOR = "; "
+ATOMIC_BUILT_IN = (
+    "goto-cc writes a function of its own for each atomic built-in, which this gate cannot tell from code of the project, so a program that uses one has no "
+    "inductive verdict; write the access without it (`count = count + 1;`), or take the gate `inductive` out of the spec: the gate `cbmc` reads atomic built-ins"
+)
 
 
 @dataclass(frozen=True)
@@ -53,6 +59,11 @@ def of_the_tool(problem: ToolProblem) -> BuildProblem:
     if problem.outcome is Outcome.INCONCLUSIVE:
         return inconclusive(Reason.GATE_INCONCLUSIVE, problem.summary)
     return timed_out(problem.summary) if problem.outcome is Outcome.TIMEOUT else tool_error(problem.summary)
+
+
+def atomic_access_problem(unit: Unit) -> BuildProblem | None:
+    found = atomic_accesses(unit)
+    return inconclusive(Reason.GATE_INCONCLUSIVE, ATOMIC_BUILT_IN, found) if found else None
 
 
 def assigned_conditions_problem(spec: Spec, found: Iterable[AssignedCondition]) -> BuildProblem | None:

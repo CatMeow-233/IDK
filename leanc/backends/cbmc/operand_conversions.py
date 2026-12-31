@@ -27,6 +27,7 @@ from leanc.rules.array_lengths import (
 )
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.assembly import assembly_checks
+from leanc.rules.atomic_built_ins import exact_atomics
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.byte_flows import byte_flows
 from leanc.rules.called_pointers import called_pointers
@@ -382,7 +383,9 @@ class _Unit:
 
     def with_decayed_arrays(self, text: str, root: dict, tree: Unit) -> tuple[str, dict, Unit] | ToolProblem:
         decayed = decayed_arrays(root)
-        rewritten = (*decayed, *whole_arrays(root))
+        sums_may_wrap = {UNSIGNED_OVERFLOW, CONVERSION}.isdisjoint(self.checks)
+        atomics = exact_atomics(root, clang_view(text), self.integers, sums_may_wrap=sums_may_wrap)
+        rewritten = (*atomics, *decayed, *whole_arrays(root))
         if not rewritten:
             return text, root, tree
         problem = self.changed_meaning(clang_view(text), EnumRewrite(decayed, ()))

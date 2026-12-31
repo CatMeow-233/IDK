@@ -190,13 +190,14 @@ def whole_program(read: ReadUnit, own_models: Collection[str] = ()) -> str:
 
 
 def model_errors(
-    directory: Path, cases: list[tuple[Shape, tuple]], declarations: str, as_written: bool = False, unwind: int = 3
+    directory: Path, cases: list[tuple[Shape, tuple]], declarations: str, as_written: bool = False, unwind: int = 3, checks: tuple[str, ...] = OPTIONAL_CHECKS
 ) -> list[set[str]]:
     text = _program(cases, declarations, native=False)
     if not as_written:
-        text = whole_program(checked_text(directory, text))
+        text = whole_program(checked_text(directory, text, checks))
     (directory / "model.i").write_text(text, encoding="utf-8")
-    flags = [flag for check, flag in CHECK_FLAGS.items() if check not in ("memory-leak", "enum-range", "pointer-primitive")]
+    left_out = {"memory-leak", "enum-range", "pointer-primitive", *OPTIONAL_CHECKS}.difference(checks)
+    flags = [flag for check, flag in CHECK_FLAGS.items() if check not in left_out]
     done = run_in(directory, [str(find_cbmc()), "model.i", *flags, "--unwind", str(unwind), "--unwinding-assertions"])
     assert "VERIFICATION" in done.stdout, done.stdout[-1500:] + done.stderr[-1500:]
     found: list[set[str]] = [set() for _ in cases]
