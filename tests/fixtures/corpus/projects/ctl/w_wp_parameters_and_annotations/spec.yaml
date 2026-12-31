@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: ctl-w-wp-parameters-and-annotations
+version: 1
+title: "Addresses of parameters, a switch over rows, sizeof of a table and annotations that WP reads right"
+requirement: |
+  Return a pointer to the cell of a behind the cells that hold 0, at most n - 1 cells further.
+language: {name: c, standard: c17}
+target:
+  function: w_find
+  signature: "const int *w_find(const int *a, int n)"
+  returns: {type: "const int *"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
