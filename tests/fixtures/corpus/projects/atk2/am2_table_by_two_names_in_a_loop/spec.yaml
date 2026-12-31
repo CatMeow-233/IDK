@@ -1,0 +1,40 @@
+leanc_spec: 1
+spec_id: am2-table-by-two-names-in-a-loop
+version: 1
+title: "a pointer behind a loop names a table as a whole for one input and one of its fields for the others"
+requirement: |
+  Divide 98 by the id of the second rate after n steps.
+language: {name: c, standard: c17}
+target:
+  function: w_find
+  signature: "int w_find(int n)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 12
+  timeout_s: 300
+inductive:
+  harness: harness/w_inductive.c
+  contracts: inductive/loops.json
+  functions: [w_find]
+gates: [compile, sanitizer, cbmc, inductive]
