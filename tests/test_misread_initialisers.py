@@ -75,6 +75,11 @@ FIRST_VALUE_REPEATED = {
     "structures": ("struct pairs v", "{1, 2, 3}", "v.a[5].x"),
     "characters": ("struct page v", "{'a', 'b'}", "v.t[5]"),
 }
+FIRST_VALUE_FROM_OUTSIDE = {
+    "an_element_of_a_braced_member": ("struct sheet v", "{.in = {1}, .in.a[0] = 0}", "v.in.a[5]", "{1}"),
+    "a_long_array_with_empty_braces": ("struct sheet v", "{.in.a = {}, .in.a = 4}", "v.in.a[5]", "{}"),
+    "a_member_of_an_empty_element": ("struct sheet v[2]", "{[1] = {}, [1].in.a = 4}", "v[1].in.a[5]", "{}"),
+}
 WHOLE_VALUE_REPLACED_IN_PART = {
     "a_member_of_an_element": ("struct held v", "{.p = pairs[0], .p.y = n}", "v.p.x * 100 + v.p.y * 10", "pairs[0]"),
     "an_element_of_the_list": ("struct pair v[2]", "{pairs[0], [0].y = n}", "v[0].x * 100 + v[0].y * 10", "pairs[0]"),
@@ -89,6 +94,7 @@ FIRST_VALUE_OF_A_HOLE = {
 }
 SET_ELSEWHERE_BY_CBMC = {
     **{name: (case, REPEATED, case[1]) for name, case in FIRST_VALUE_REPEATED.items()},
+    **{name: (tuple(case), REPEATED, given) for name, (*case, given) in FIRST_VALUE_FROM_OUTSIDE.items()},
     **{name: (tuple(case), REPLACED, whole) for name, (*case, whole) in WHOLE_VALUE_REPLACED_IN_PART.items()},
     **{f"hole_{name}": (tuple(case), BEHIND_AN_UNNAMED_BIT_FIELD, given) for name, (*case, given) in FIRST_VALUE_OF_A_HOLE.items()},
 }
@@ -129,6 +135,7 @@ READ_ALIKE = {
     "a_thousand_elements": ("struct { int a[1000]; } v", "{1, 2}", "v.a[1] * 100 + v.a[5]"),
     "string_in_a_long_array": ("struct page v", '{"ab", 3}', "v.t[1] * 100 + v.t[5] * 10 + v.n"),
     "list_replaced_in_part": ("struct held v", "{.p = {1, 2}, .p.y = 3}", "v.p.x * 10 + v.p.y"),
+    "empty_element_filled_in_part": ("struct sheet v[2]", "{[1] = {}, [1].in.a[1] = 4, 5}", "v[1].in.a[2] * 10 + v[1].in.a[5]"),
     "whole_value_replaced_as_a_whole": ("struct held v", "{.p = {1, 2}, .p = {3}}", "v.p.x * 10 + v.p.y"),
     "named_member_behind_a_hole": ("struct holes v", "{1, {.j = 300}, 2}", "v.j + v.last"),
     "nothing_for_a_hole": ("union hole v", "{}", "v.value"),

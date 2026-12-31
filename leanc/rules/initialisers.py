@@ -140,15 +140,30 @@ class _Text:
         lists = [child for child in children(node) if child["kind"] == INITIALISER_LIST]
         return any(self.lists_characters(part) or (_holds_characters(part) and self.is_implied(part)) for part in lists)
 
+    def is_filled_in_place(self, node: dict) -> bool:
+        return node["kind"] == REPLACED_IN_PART or self.is_implied(node)
+
+    def places(self, node: dict) -> Iterator[int]:
+        for part in children(node):
+            if self.is_filled_in_place(part):
+                yield from self.places(part)
+            elif has_source(part):
+                yield source_offset(part)
+
     def long_arrays_entered_by_position(self, node: dict) -> Iterator[dict]:
-        for part in filter(self.is_implied, children(node)):
+        for part in filter(self.is_filled_in_place, children(node)):
             if _is_a_long_array(part) and (self.is_elided(part) or not has_source(part)):
                 yield part
             yield from self.long_arrays_entered_by_position(part)
 
     def repeats_a_value(self, node: dict) -> bool:
         arrays = list(self.long_arrays_entered_by_position(node))
-        return bool(arrays) and (len(self.written_values(node)) != len(set(self.values(node))) or not all(map(_starts_with_zero, arrays)))
+        if not arrays and not _is_a_long_array(node):
+            return False
+        places = set(self.places(node))
+        if places and not source_offset(node) <= min(places) <= max(places) < end_offset(node):
+            return True
+        return bool(arrays) and (len(self.written_values(node)) != len(places) or not all(map(_starts_with_zero, arrays)))
 
     def starts_by_position(self, node: dict) -> bool:
         if self.is_implied(node):
@@ -219,7 +234,7 @@ class _Text:
 def _misread_by_cbmc(written: list[dict], source: _Text) -> Iterator[tuple[str, dict]]:
     behind = _members_behind_an_unnamed_bit_field(written)
     for node in written:
-        if node["kind"] == REPLACED_IN_PART and without_parentheses(children(node)[0])["kind"] != STRING:
+        if node["kind"] == REPLACED_IN_PART and has_source(node) and without_parentheses(children(node)[0])["kind"] != STRING:
             yield REPLACED, node
         elif node["kind"] == INITIALISER_LIST:
             if node.get(INITIALISED_MEMBER_OF_A_UNION, {}).get("id") in behind and source.starts_by_position(node):
