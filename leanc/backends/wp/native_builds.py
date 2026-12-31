@@ -42,7 +42,12 @@ TERMS = "is_finite|is_NaN|valid_string|valid_read_string"
 TERMS_FOR_INTEGERS = "min|max|abs"
 FLOATING_RE = re.compile(r"\b(?:float|double|real)\b")
 NEGATIVE_REAL_RE = re.compile(r"((?:[(,=<>&|?:!{]|\b(?:requires|ensures|assumes|invariant|assert)\b)\s*)-\s*(\d+\.\d*(?:[eE][-+]?\d+)?)")
-TERMS_E_ACSL_LACKS = """\
+WORDS_E_ACSL_LACKS = """\
+#define _Float32 float
+#define _Float32x double
+#define _Float64 double
+#define _Float64x long double
+#define _Float128 long double
 #define leanc_min(a, b) ((a) <= (b) ? (a) : (b))
 #define leanc_max(a, b) ((a) >= (b) ? (a) : (b))
 #define leanc_abs(a) ((a) >= 0 ? (a) : -(a))
@@ -102,7 +107,7 @@ def build_with_e_acsl(
     for path, text in texts.items():
         path.write_text(_with_terms_e_acsl_reads(text, names), encoding="utf-8")
     terms = work / "terms.h"
-    terms.write_text(TERMS_E_ACSL_LACKS, encoding="utf-8")
+    terms.write_text(WORDS_E_ACSL_LACKS, encoding="utf-8")
     includes = [f"-I{directory}" for directory in spec.sources.include_dirs]
     language = " ".join([f"-std={spec.language.standard}", *includes, *preprocessor_define_args(spec.compile.defines)])
     argv = [

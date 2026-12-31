@@ -55,6 +55,7 @@ RIGHT = {
                          "return n / 3.0;", "", "", 0),
     "float-constant": ("float f(float x)", "requires \\is_finite(x) && -8.0 <= x <= 2.0f; assigns \\nothing; ensures x > 0.1f ==> \\result == 0.1f; "
                        "ensures x <= 0.0f ==> \\result == x;", "return x > 0.1f ? 0.1f : x;", "", "", 1),
+    "mathematics": ("double f(double x)", "requires \\is_finite(x); assigns \\nothing; ensures \\result >= 0.0;", "return fabs(x);", "#include <math.h>", "", 1),
     "boolean-members": ("_Bool f(struct state *s)", "requires \\valid(s); assigns s->on; ensures \\result == \\old(s->on) && s->on == 1;",
                         "_Bool before = s->on;\n    s->on = 1;\n    return before;", "struct state { short count; _Bool on; };", "", 1),
     "text": ("int f(const char *s)", "requires valid_read_string(s); assigns \\nothing; ensures \\result == 1 <==> s[0] == 0;", "return !s[0];",
