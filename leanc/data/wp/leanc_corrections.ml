@@ -94,7 +94,7 @@ let addressed_objects = object (self)
   val mutable scope = None
   method! vblock inner =
     let outer = scope in
-    scope <- Some inner ;
+    (match self#current_stmt with Some { skind = Switch _ } -> () | _ -> scope <- Some inner) ;
     Cil.DoChildrenPost (fun visited -> scope <- outer ; visited)
   method! vvdec x =
     if x.vglob && not (x.vstorage = Static && Ast_types.is_scalar x.vtype) then keep_in_memory x ;
@@ -121,10 +121,13 @@ let is_in_memory = function
   | Mem _ -> true
   | Var x -> Wp_parameters.InHeap.mem x.vname
 
-let warn_about_a_matrix t (place, _) =
+let warn (place, _) problem = Wp_parameters.warning ~source:place "leanc: %s" problem
+
+let warn_about_a_matrix t place =
   if holds_a_matrix t then
-    Wp_parameters.warning ~source:place
-      "leanc: WP mixes up the rows and the columns of an array of arrays that is read or stored as a whole"
+    warn place
+      "WP mixes up the rows and the columns of an array of arrays that is read or stored as a whole; read or copy its cells one by one, \
+       for example g->m[i][j]"
 
 let warn_about_an_object (host, _ as lval) place = if is_in_memory host then warn_about_a_matrix (Cil.typeOfLval lval) place
 
@@ -134,11 +137,14 @@ let whole_values = object
     (match e.enode with
      | Lval lval -> warn_about_an_object lval e.eloc
      | _ -> ()) ;
+    (match e.enode with SizeOfE _ | AlignOfE _ -> Cil.SkipChildren | _ -> Cil.DoChildren)
+  method! vinit x offset init =
+    (match init with SingleInit e -> warn_about_an_object (Var x, offset) e.eloc | CompoundInit _ -> ()) ;
     Cil.DoChildren
   method! vinst instruction =
     (match instruction with
      | Set (lval, _, place) | Call (Some lval, _, _, place) -> warn_about_an_object lval place
-     | Local_init (x, (ConsInit _ | AssignInit (SingleInit _)), place) -> warn_about_an_object (Cil.var x) place
+     | Local_init (x, ConsInit _, place) -> warn_about_an_object (Cil.var x) place
      | _ -> ()) ;
     Cil.DoChildren
   method! vassigns _ = Cil.SkipChildren
@@ -147,12 +153,61 @@ let whole_values = object
      | TLval (TMem _, _), Ctype c -> warn_about_a_matrix c t.term_loc
      | TLval (TVar { lv_origin = Some x }, _), Ctype c when is_in_memory (Var x) -> warn_about_a_matrix c t.term_loc
      | _ -> ()) ;
+    (match t.term_node with TSizeOfE _ | TAlignOfE _ -> Cil.SkipChildren | _ -> Cil.DoChildren)
+end
+
+let is_in_the_project (place, _) = not (Filepath.is_relative ~base:System_config.Share.libc (Filepos.path place))
+
+let misread_annotations = object
+  inherit Visitor.frama_c_inplace
+  method! vterm t =
+    (match t.term_node with
+     | Trange (Some _, None) | Trange (None, Some _) when is_in_the_project t.term_loc ->
+       warn t.term_loc
+         "WP loses the offset in front of a range with one bound, so it reads `p + 3 + (0 ..)` as `p + (0 ..)`; write both bounds, for example \
+          `p + (0 .. n - 1)`"
+     | _ -> ()) ;
+    Cil.DoChildren
+  method! vpredicate p =
+    (match p.pred_content with
+     | Papp ({ l_var_info = { lv_name = "\\subset" } }, _, inner :: _) when Logic_const.is_set_type inner.term_type && is_in_the_project p.pred_loc ->
+       warn p.pred_loc
+         "WP reads \\subset of a set in a \\union as inside one member of the union, which is less than what is written; say it of each element, \
+          for example `\\forall integer k; 0 <= k < n ==> \\subset(p + k, s)`"
+     | Pobject_pointer (_, t) when Logic_const.is_set_type t.term_type && is_in_the_project p.pred_loc ->
+       warn p.pred_loc
+         "WP takes \\object_pointer of a range as true whatever the range is; write \\valid_read, or \\object_pointer of one pointer"
+     | _ -> ()) ;
     Cil.DoChildren
 end
 
+let contracts = ref []
+
+let remember_the_contracts file =
+  contracts := [] ;
+  Cil.iterGlobals file (function
+      | GFun ({ svar = x ; sspec = contract }, place) | GFunDecl (contract, x, place) ->
+        contracts := (x, contract, contract.spec_behavior, place) :: !contracts
+      | _ -> ())
+
+let warn_about_dropped_behaviors _ =
+  List.iter (fun (x, contract, behaviors, place) ->
+      if List.exists (fun behavior -> not (List.memq behavior contract.spec_behavior)) behaviors then
+        warn place
+          (Printf.sprintf
+             "Frama-C removes each behavior of %s that promises a NaN or an infinity from the contract, its other clauses too, and assumes that \
+              it never applies; WP cannot prove such a promise: exclude its inputs with a requires clause" x.vname))
+    !contracts
+
 let correct_program file =
   Visitor.visitFramacFileSameGlobals (addressed_objects :> Visitor.frama_c_visitor) file ;
-  Visitor.visitFramacFileSameGlobals (whole_values :> Visitor.frama_c_visitor) file
+  Visitor.visitFramacFileSameGlobals (whole_values :> Visitor.frama_c_visitor) file ;
+  Visitor.visitFramacFileSameGlobals (misread_annotations :> Visitor.frama_c_visitor) file
 
-let () = Context.register correct_simplifier
-let () = File.add_code_transformation_after_cleanup (File.register_code_transformation_category "leanc") correct_program
+let () =
+  let step = File.register_code_transformation_category in
+  let special_floats = step "contract_special_float" in
+  Context.register correct_simplifier ;
+  File.add_code_transformation_before_cleanup ~before:[ special_floats ] (step "leanc_contracts") remember_the_contracts ;
+  File.add_code_transformation_before_cleanup ~after:[ special_floats ] (step "leanc_dropped_behaviors") warn_about_dropped_behaviors ;
+  File.add_code_transformation_after_cleanup (step "leanc") correct_program

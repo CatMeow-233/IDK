@@ -4,13 +4,9 @@ import pytest
 
 from leanc.rules.misread_annotations import (
     DOUBLY_ROUNDED_LITERAL,
-    DROPPED_BEHAVIOR,
     GUARDED_LOOP_ASSIGNS,
     LONG_AS_A_FLOAT,
-    OBJECT_POINTER_RANGE,
-    ONE_SIDED_RANGE,
     SIGN_OF_ZERO,
-    SUBSET,
     XOR_WITH_A_CONSTANT,
     misread_annotations,
 )
@@ -34,23 +30,8 @@ MISREAD = {
                                                       LONG_AS_A_FLOAT),
     "a long that is rounded to a float": (" ensures \\result == \\round_float(\\NearestEven, 9007199254740993); ",
                                           " ensures \\result == \\round_float(\\NearestEven, ", LONG_AS_A_FLOAT),
-    "a behavior that promises a NaN": (" behavior bad: assumes x < 0; ensures \\result == -1; ensures \\is_NaN(*out); ",
-                                       " behavior bad: assumes x < 0; ensures \\result == -1; ", DROPPED_BEHAVIOR),
-    "a behavior that promises no finite number": (" behavior bad: assumes c; ensures sign: !(\\is_finite(\\result)) && c; ",
-                                                  " behavior bad: assumes c; ", DROPPED_BEHAVIOR),
-    "a later behavior that promises an infinity": (" behavior a: ensures c; behavior b: check ensures \\is_infinite(\\result); ",
-                                                   " behavior a: ensures c; behavior b: check ", DROPPED_BEHAVIOR),
-    "a range without an end": (" requires \\separated(p + 3 + (0 ..), q); ", " requires \\separated(p + 3 + (0", ONE_SIDED_RANGE),
-    "a range without an end behind a digit": (" requires \\separated(&p[3..], q); ", " requires \\separated(&p[3", ONE_SIDED_RANGE),
-    "a range without a start": (" assigns p[ .. n]; ", " assigns p", ONE_SIDED_RANGE),
-    "a subset": (" requires \\subset(p, a + (0 .. 3)); ", " requires ", SUBSET),
-    "an object pointer of a range": (" ensures \\object_pointer(\\result + (0 .. 100)); ", " ensures ", OBJECT_POINTER_RANGE),
 }
 READ_AS_WRITTEN = {
-    "a NaN in every case": " ensures x < 0 ==> \\is_NaN(\\result); behavior a: assumes \\is_NaN(x); ensures \\result == 0; ",
-    "a finite result of a behavior": " behavior a: assumes x > 0; ensures \\is_finite(\\result) && \\result != 0; ",
-    "ranges with two bounds and with none": " requires \\valid(p + (0..n - 1)) && \\separated(p + (..), q + ( .. )); assigns p[0 .. 1][ 0 .. (n) ]; ",
-    "an object pointer": " ensures \\object_pointer(\\result); requires \\valid(p + (0 .. 1)); ",
     "a frame for every behavior": " loop assigns i; for one: loop invariant i < 3; loop variant 3 - i; ",
     "clauses of a behavior": " for one: loop invariant i < 3; for one: assert i == 1; ",
     "a contract with behaviors": " assigns *p; behavior one: assumes c; assigns *p; ensures \\result == 1; ",

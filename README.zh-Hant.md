@@ -346,7 +346,7 @@ sandbox: auto         # auto | none
 | `LEANC_GOTO_CC`、`LEANC_GOTO_INSTRUMENT` | `inductive` 關卡使用的 `goto-cc` 與 `goto-instrument`；未設定時搜尋 `PATH`。它們與 `cbmc` 必須回報同一個經過測試的版本（5.95.1） |
 | `LEANC_LLVM_DWARFDUMP` | 與 clang 的 LLVM 主版本相同的 `llvm-dwarfdump`（`cbmc` 關卡用它讀取記錄佈局）；否則依序搜尋 clang 真實程式所在目錄、`/usr/lib/llvm-<主版本>/bin`、`/usr/bin/llvm-dwarfdump-<主版本>`，再是 `PATH` 上的 `llvm-dwarfdump-<主版本>` 和 `llvm-dwarfdump`，採用第一個與 clang 主版本相同的；都不相同時，把找到的第一個回報為版本不符 |
 | `LEANC_CADICAL` | 第二個 SAT 求解器，`cadical` 2.1.2（隨 Lean 4.35.0 提供）或 1.7.3（Ubuntu 24.04 的 `cadical` 套件）；未設定時使用 `lean` 旁邊的那一個，然後搜尋 `PATH`。不使用其他版本，也不使用含有字母、數字和 `_./+@,-` 以外字元的路徑；設為其他值（例如 `none`）即關閉 |
-| `LEANC_FRAMAC` | `frama-c`（>= 27，含 WP）；未設定時搜尋 `PATH` 與 `/opt/opam/*/bin` |
+| `LEANC_FRAMAC` | `frama-c`（>= 33，含 WP）；未設定時搜尋 `PATH` 與 `/opt/opam/*/bin` |
 | `LEANC_LEAN` | `lean`（含 `leanchecker` 的 toolchain）；未設定時搜尋 `PATH` 與 `/opt/lean/*/bin` |
 
 ## V2 可選工具
@@ -453,7 +453,7 @@ SIGINT 或 SIGTERM 會停止執行中的步驟及其工具（例外情況與迴�
 
 成功時輸出 `MERGE GATE PASS head=<sha> base=<sha>`。合併之前要先取得遠端，確認遠端基準分支仍等於輸出中的 base sha（否則重新執行閘門），然後只合併輸出中的 head sha（使用 `expectedHeadSha` 和 merge commit）。之後有任何新 commit，都必須重新執行閘門。
 
-完整測試需要 clang-18、gcc、CBMC 5.95.1 及其 `goto-cc` 與 `goto-instrument`（使用真實工具的 inductive 測試會執行它們；缺少 goto 工具或使用其他版本會讓這些測試失敗，絕不略過）、bwrap、位於 /usr/ 的 llvm-symbolizer 和與 clang 的 LLVM 主版本相同的 llvm-dwarfdump（都在 llvm-18 套件中），以及支援 AVX2 的 x86-64 CPU（SIMD 測試會執行 AVX2 程式碼）。WP 測試以及 `wp` 規格的完整性測試需要支援 `-print-machdep-builtin-macros` 的 Frama-C >= 27（已用 33 測試）及其 `e-acsl-gcc` 與 `ocamlfind`，以及 Alt-Ergo、Z3 與 CVC5（已安裝 Frama-C 而缺少某個 prover 或 `e-acsl-gcc` 時，用到它的測試會失敗，不會略過）；第二個 SAT 求解器的測試需要隨 Lean 提供的 `cadical`；Lean 測試需要帶有 `leanchecker`、`leanexport` 與 `con-ron` 的 Lean 4 toolchain（已用 4.35.0 測試；已安裝 Lean 而缺少其中之一時，用到它的測試會失敗）。`tests/test_glibc_names.py` 需要 glibc 2.39 及其 libc6-dev 標頭、它們包含的 linux-libc-dev 標頭、`nm` 以及共享函式庫 `libc.so.6`、`libm.so.6` 和 `libresolv.so.2`（`leanc/rules/glibc_names.py` 固定的版本）；在其他 glibc 上它會失敗，不會略過。缺少某個工具時相關測試會被略過，因此合併閘門需要全部工具。
+完整測試需要 clang-18、gcc、CBMC 5.95.1 及其 `goto-cc` 與 `goto-instrument`（使用真實工具的 inductive 測試會執行它們；缺少 goto 工具或使用其他版本會讓這些測試失敗，絕不略過）、bwrap、位於 /usr/ 的 llvm-symbolizer 和與 clang 的 LLVM 主版本相同的 llvm-dwarfdump（都在 llvm-18 套件中），以及支援 AVX2 的 x86-64 CPU（SIMD 測試會執行 AVX2 程式碼）。WP 測試以及 `wp` 規格的完整性測試需要支援 `-print-machdep-builtin-macros` 的 Frama-C >= 33（已用 33.0 測試）及其 `e-acsl-gcc` 與 `ocamlfind`，以及 Alt-Ergo、Z3 與 CVC5（已安裝 Frama-C 而缺少某個 prover 或 `e-acsl-gcc` 時，用到它的測試會失敗，不會略過）；第二個 SAT 求解器的測試需要隨 Lean 提供的 `cadical`；Lean 測試需要帶有 `leanchecker`、`leanexport` 與 `con-ron` 的 Lean 4 toolchain（已用 4.35.0 測試；已安裝 Lean 而缺少其中之一時，用到它的測試會失敗）。`tests/test_glibc_names.py` 需要 glibc 2.39 及其 libc6-dev 標頭、它們包含的 linux-libc-dev 標頭、`nm` 以及共享函式庫 `libc.so.6`、`libm.so.6` 和 `libresolv.so.2`（`leanc/rules/glibc_names.py` 固定的版本）；在其他 glibc 上它會失敗，不會略過。缺少某個工具時相關測試會被略過，因此合併閘門需要全部工具。
 
 ## 限制
 

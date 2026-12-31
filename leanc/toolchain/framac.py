@@ -42,7 +42,7 @@ def _first_existing(cands: list[str]) -> str | None:
     return None
 
 
-MIN_FRAMAC_MAJOR = 27
+MIN_FRAMAC_MAJOR = 33
 TESTED_FRAMAC: tuple[str, ...] = ("33.0",)
 UNKNOWN_VERSION_KEY = (-1, -1)
 
