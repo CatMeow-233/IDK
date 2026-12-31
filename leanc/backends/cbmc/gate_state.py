@@ -55,8 +55,11 @@ from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.cbmc.text_agreement import TextProblem
 from leanc.backends.cbmc.unknown_pointers import (
     CUT_LINKS_DETAIL,
+    TWO_NAMES,
     UNKNOWN_POINTERS_DETAIL,
+    listed,
     pointers_the_harness_leaves_open,
+    pointers_with_two_names,
     unknown_pointer_diagnostic,
 )
 from leanc.backends.counterexample.locations import location_from_cbmc
@@ -453,6 +456,10 @@ class CbmcGate:
             in_the_harness = pointers_the_harness_leaves_open(self.inputs.trees[-1]) if self.inputs.trees else []
             if in_the_harness:
                 self.record_unit_problem(self.ctx.spec.verification.harness, unknown_pointer_diagnostic(in_the_harness).message)
+
+    def refuse_two_names(self, run: CbmcRun) -> None:
+        found = pointers_with_two_names(run.output.messages, self.inputs.trees or ())
+        self.gap_reasons += [TWO_NAMES.format(pointers=listed(found))] if found else []
 
     def refuse_assigned_conditions(self, reported_by_gcc: Iterable[AssignedCondition]) -> None:
         found = refused_conditions([*self.assigned_conditions, *reported_by_gcc], self.ctx.spec.sources.editable)

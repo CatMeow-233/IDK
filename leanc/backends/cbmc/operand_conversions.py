@@ -34,7 +34,7 @@ from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import IntegerType, MisreadCode, RefusedCode, Wrap, integer_types, parsed_tree, wrapped
 from leanc.rules.constant_objects import constant_objects
 from leanc.rules.constant_values import EvaluatedCode
-from leanc.rules.decayed_arrays import decayed_arrays
+from leanc.rules.decayed_arrays import decayed_arrays, whole_arrays
 from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.ended_objects import objects_that_change_unseen
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
@@ -381,12 +381,13 @@ class _Unit:
         )
 
     def with_decayed_arrays(self, text: str, root: dict, tree: Unit) -> tuple[str, dict, Unit] | ToolProblem:
-        arrays = decayed_arrays(root)
-        if not arrays:
+        decayed = decayed_arrays(root)
+        rewritten = (*decayed, *whole_arrays(root))
+        if not rewritten:
             return text, root, tree
-        problem = self.changed_meaning(clang_view(text), EnumRewrite(arrays, ()))
-        syntax = problem or self.syntax(wrapped(text, arrays))
-        return syntax if isinstance(syntax, ToolProblem) else (wrapped(text, arrays), *syntax)
+        problem = self.changed_meaning(clang_view(text), EnumRewrite(decayed, ()))
+        syntax = problem or self.syntax(wrapped(text, rewritten))
+        return syntax if isinstance(syntax, ToolProblem) else (wrapped(text, rewritten), *syntax)
 
     def read(self, text: str, root: dict, tree: Unit, lengths: frozenset[str]) -> ReadUnit:
         whole = self.read_every_function(text, root, tree, lengths)

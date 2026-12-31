@@ -394,6 +394,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     first_run, as_written = verify_run, gate.inputs
     verify_run = run_with_known_objects(gate, first_run)
     gate.use_bounds(shown_bounds(verify_run))
+    gate.refuse_two_names(verify_run)
     gate.refuse_assigned_conditions(implicit.assigned_conditions)
     results = verify_run.output.results or []
     no_body_callers = gate.record_no_body_properties(results)
