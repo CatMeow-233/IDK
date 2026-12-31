@@ -25,6 +25,7 @@ from leanc.rules.clang_nodes import (
 from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, children, end_offset, source_offset
 from leanc.rules.constant_values import EvaluatedCode, Number
 from leanc.rules.inserted_checks import CHECKED_VALUE, INSERTED_PREFIX, OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY, copied
+from leanc.rules.known_forms import ATOMIC_ACCESS, ATOMIC_ACCESSES, OVERFLOW_CHECKS
 from leanc.rules.library_models import FORMAT_ARGUMENT, TEXT_READERS
 from leanc.rules.member_arrays import ElementKinds
 from leanc.rules.open_arrays import open_arrays_in_front_of_more
@@ -42,11 +43,11 @@ from leanc.rules.stored_arrays import (
 )
 
 __all__ = [
-    "ARRAY_CHECK_FUNCTIONS", "ARRAY_GIVEN", "BYTES_BETWEEN", "COMPARED_BYTES", "ELEMENT_FITS", "NamedArrayChecks", "has_array_checks", "library_access_checks",
+    "ARRAY_CHECK_FUNCTIONS", "ARRAY_GIVEN", "BYTES_BETWEEN", "COMPARED_BYTES", "ELEMENT_FITS", "NamedArrayChecks", "access_of", "has_array_checks", "library_access_checks",
     "variables_set_inside",
 ]
 
-STRING_LITERAL, ATOMIC_ACCESS, LOCKED_ACCESS_PREFIX = "StringLiteral", "AtomicExpr", "__sync_"
+STRING_LITERAL, LOCKED_ACCESS_PREFIX = "StringLiteral", "__sync_"
 NO_LIMIT, SIZEOF, LESS = "~0ul", "sizeof", "-"
 UNNAMED, POINTER_TO_MORE, POINTER_TO_A_FUNCTION = "(", "(*", "(*)("
 RETURN, THE_CALL = "ReturnStmt", "@"
@@ -97,6 +98,9 @@ ACCESSES: dict[str, Access] = {
     **dict.fromkeys(("time", "__atomic_clear", "__atomic_test_and_set"), ONE_ELEMENT),
     **dict.fromkeys(STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS, {0: Use(Extent.STRING), 1: Use(Extent.ELEMENT)}),
     **dict.fromkeys(("atoi", "atol", "atoll"), {0: Use(Extent.STRING)}),
+    **dict.fromkeys(OVERFLOW_CHECKS, {2: Use(Extent.ELEMENT)}),
+    **dict.fromkeys(("__atomic_load", "__atomic_store", "__atomic_compare_exchange_n"), dict.fromkeys((0, 1), Use(Extent.ELEMENT))),
+    **dict.fromkeys(("__atomic_exchange", "__atomic_compare_exchange"), dict.fromkeys((0, 1, 2), Use(Extent.ELEMENT))),
 }
 WRITTEN_TEXTS: dict[str, Access] = {"sprintf": {0: Use(Extent.PRINTED)}, "snprintf": {0: Use(Extent.PRINTED, 1)}}
 
@@ -154,13 +158,17 @@ def _printed_strings(literal: dict, first: int) -> Access:
     return strings
 
 
+def access_of(name: str) -> Access:
+    return ACCESSES.get(name, ONE_ELEMENT if name in ATOMIC_ACCESSES or name.startswith(LOCKED_ACCESS_PREFIX) else {})
+
+
 def _accesses(node: dict, is_assumed: bool) -> tuple[Access, list[dict]]:
     if is_assumed and not (node["kind"] == CALL and called_function(node) in APPENDING):
         return {}, children(node)[1:]
     if node["kind"] == ATOMIC_ACCESS:
-        return ONE_ELEMENT, sorted(children(node), key=source_offset)
+        return access_of(node["name"]) or ONE_ELEMENT, sorted(children(node), key=source_offset)
     name, arguments = called_function(node) or "" if node["kind"] == CALL else "", children(node)[1:]
-    access = ONE_ELEMENT if name.startswith(LOCKED_ACCESS_PREFIX) else ACCESSES.get(name, {})
+    access = access_of(name)
     if FORMAT_ARGUMENT.get(name, len(arguments)) < len(arguments):
         literal = _literal(arguments[FORMAT_ARGUMENT[name]])
         access = WRITTEN_TEXTS.get(name, {}) | ({} if literal is None else _printed_strings(literal, FORMAT_ARGUMENT[name] + 1))
