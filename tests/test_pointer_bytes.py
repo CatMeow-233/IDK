@@ -4,6 +4,8 @@ import pytest
 from clang_tree_support import UNIT, syntax_tree
 from known_object_support import DECLARATIONS, both_runs, cbmc, failed, program, read_unit
 
+from leanc.backends.cbmc.execution import ToolProblem
+from leanc.foundation.status import Outcome
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.inserted_checks import CUT_POINTER, KNOWN_OBJECT
 from leanc.rules.pointer_bytes import copied_pointers
@@ -72,14 +74,17 @@ PLACES = "struct held held = {1, first, {2, {first}}}, kept = held, rows[2] = {h
 SHORT = "struct held { int used, more, part; }"
 KEPT = "typedef struct { char *text; int size; } entry; entry all[2] = {{0}}, *own = all;"
 TABLE = "struct entry { int size; char *text; } all[2] = {{0}}, some[2] = {{0}}, (*own)[2] = &all;"
+NAMED_AGAIN = (
+    f"(void)({SHORT} *)0; memset(&held, 0, sizeof(struct held));",
+    f"(void)sizeof({SHORT}); memcpy(&held, &kept, (sizeof(struct held)) * 1);",
+    f"(void)_Alignof({SHORT}); struct held part = {{0}}; memcpy(&held, &part, sizeof part);",
+    f"(void)({SHORT} *)0; memcpy(rows, &rows[1], sizeof(struct held[1]));",
+)
 COPIED_LENGTHS = {
     f"{{ {SHORT}; memset(&held, 0, sizeof(struct held)); }}": True,
     f"{{ {SHORT} part = {{0}}; memcpy(&held, &part, sizeof part); }}": True,
     f"{{ {SHORT}; copy(&held, &kept, sizeof(struct held)); }}": True,
-    f"(void)({SHORT} *)0; memset(&held, 0, sizeof(struct held));": True,
-    f"(void)sizeof({SHORT}); memcpy(&held, &kept, (sizeof(struct held)) * 1);": True,
-    f"(void)_Alignof({SHORT}); struct held part = {{0}}; memcpy(&held, &part, sizeof part);": True,
-    f"(void)({SHORT} *)0; memcpy(rows, &rows[1], sizeof(struct held[1]));": True,
+    f"__typeof__(({SHORT} *)0) part = (void *)&held; memset(&held, 0, sizeof *part); memset(part, 0, sizeof *part);": True,
     f"memcpy(&held, &kept, sizeof(({{ {SHORT} part = {{0}}; part; }})));": True,
     f"{{ {SHORT} own = {{1, 2, 3}}, other = own; memcpy(&own, &other, sizeof(struct held)); memset(&own, 0, sizeof own); }}": False,
     "{ struct held { int used, *cell; } own = {1, first}, other = own; memcpy(&own, &other, sizeof own); memset(&own, 0, sizeof(struct held)); }": False,
@@ -354,6 +359,13 @@ def test_a_copy_that_ends_inside_a_pointer_is_reported(tmp_path, copy):
     checks = ("--pointer-check", "--unsigned-overflow-check")
     plain = failed(cbmc(tmp_path, read_unit(tmp_path, program(f"{PLACES} {copy}", DECLARATIONS + TYPED)).text, checks=checks))
     assert plain == ({CUT_POINTER} if COPIED_LENGTHS[copy] else set())
+
+
+@pytest.mark.usefixtures("needs_clang")
+@pytest.mark.parametrize("copy", NAMED_AGAIN)
+def test_a_length_that_names_a_type_of_an_expression_again_is_refused(tmp_path, copy):
+    problem = read_unit(tmp_path, program(f"{PLACES} {copy}", DECLARATIONS + TYPED)).text
+    assert isinstance(problem, ToolProblem) and problem.outcome is Outcome.INCONCLUSIVE and "the type `held` is defined in" in problem.summary
 
 
 @pytest.mark.usefixtures("needs_clang")
