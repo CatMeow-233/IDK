@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w-wp-loop-backwards
+version: 1
+title: "Honest WP proof of a loop that runs backwards, whose invariant compares a signed index with an unsigned count"
+requirement: |
+  Set the first count cells to zero, the last one first.
+language: {name: c, standard: c17}
+target:
+  function: w_clear
+  signature: "void w_clear(int *cells, unsigned count)"
+  returns: {type: "void"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo, cvc5]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
