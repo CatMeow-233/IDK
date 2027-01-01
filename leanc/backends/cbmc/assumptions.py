@@ -62,6 +62,7 @@ REPEATED_IN_THE_OWN_BUILD = (
     "; with the editable sources compiled exactly as the project does (compile.flags as they are, no sanitizers), {finished} of the {inputs} "
     "different inputs that ran to the end did so again"
 )
+RUNS_NOT_KEPT = "; {runs} more runs came to the end, but their inputs are too large to be kept, so they are not repeated there"
 NOT_REPEATED_IN_THE_OWN_BUILD = "; not repeated with the editable sources compiled exactly as the project does ({why})"
 ADDRESS_READ_AS_A_NUMBER = (
     "CBMC does not notice when the program reads an address as a number: it takes the place inside the object for it, often 0, the compiled "
@@ -222,8 +223,9 @@ def _not_completed(label: str, runs: dict) -> str:
 def _builds_of_the_replay(own_build: dict) -> str:
     if "not_run" in own_build:
         return REPLAY_BUILD + NOT_REPEATED_IN_THE_OWN_BUILD.format(why=own_build["not_run"])
+    not_kept = RUNS_NOT_KEPT.format(runs=own_build["runs_not_kept"]) if own_build["runs_not_kept"] else ""
     repeated = REPEATED_IN_THE_OWN_BUILD.format(finished=_finished(own_build), inputs=own_build["inputs"])
-    return f"{REPLAY_BUILD}{repeated}{_not_completed('not completed there', own_build)}"
+    return f"{REPLAY_BUILD}{repeated}{_not_completed('not completed there', own_build)}{not_kept}"
 
 
 def native_replay_statement(replay: dict) -> str:

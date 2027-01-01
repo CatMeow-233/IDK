@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from native_replay_support import BIASED_HEADER, HEADER, OWN_END, SIMPLE, SOURCE, replay_project, replayed, statement
 from own_build_support import translated_as
@@ -7,7 +9,7 @@ from own_build_support import translated_as
 from leanc.backends.cbmc import native_replay, run_cbmc
 from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.native_replay import BUILDS_DISAGREE, CHANGED_COPIES, NOT_OPTIMISED, SAME_INPUT_PASSES
-from leanc.backends.cbmc.replay_request import STOPPED_BECAUSE
+from leanc.backends.cbmc.replay_request import STOPPED_BECAUSE, run_endings
 from leanc.backends.sanitizer.own_build import LACKS_AN_INSTRUCTION
 from leanc.foundation.status import Outcome
 
@@ -31,7 +33,7 @@ def test_a_right_translation_runs_every_input_once_more(tmp_path, needs_toolchai
     result = run_cbmc(replay_project(tmp_path, SIMPLE, flags=OPTIMISED))
     assert result.outcome is Outcome.PASS, result.summary
     repeated = replayed(result)[OWN_BUILD]
-    assert repeated == {"inputs": 8, "not_completed": {}}
+    assert repeated == {"inputs": 8, "not_completed": {}, "runs_not_kept": 0}
     assert "(compile.flags as they are, no sanitizers), 8 of the 8 different inputs that ran to the end did so again" in statement(result)
 
 
@@ -132,8 +134,23 @@ def test_a_byte_that_is_no_bool_is_not_given_to_a_build_that_cannot_report_it(tm
     assert replayed(result)[OWN_BUILD]["inputs"] > 0 and not replayed(result)[OWN_BUILD]["not_completed"]
 
 
+@pytest.mark.parametrize("kept", [0, 3])
+def test_runs_with_too_much_input_to_keep_are_counted(kept, tmp_path, monkeypatch, needs_toolchain):
+    monkeypatch.setattr(native_replay, "run_endings", lambda printed: replace(run_endings(printed), finished=run_endings(printed).finished[:kept]))
+    result = run_cbmc(replay_project(tmp_path, SIMPLE, flags=OPTIMISED))
+    assert result.outcome is Outcome.PASS, result.summary
+    runs = (replayed(result), replayed(result)["changed_copies"])
+    ended = sum(found["inputs"] - sum(found["not_completed"].values()) for found in runs)
+    own_build = replayed(result)[OWN_BUILD]
+    if kept:
+        assert own_build["runs_not_kept"] == ended - kept
+        assert f"{ended - kept} more runs came to the end, but their inputs are too large to be kept" in statement(result)
+    else:
+        assert own_build == {"not_run": native_replay.TOO_LARGE_TO_KEEP.format(ended)} and own_build["not_run"] in statement(result)
+
+
 def test_the_statement_says_why_an_input_did_not_end_there_too():
-    own_build = {"inputs": 5, "not_completed": {STOPPED_BECAUSE[70]: 2}}
+    own_build = {"inputs": 5, "not_completed": {STOPPED_BECAUSE[70]: 2}, "runs_not_kept": 0}
     copies = {"inputs": 0, "not_completed": {}, "from_comparisons": 0}
     text = native_replay_statement({"inputs": 5, "not_completed": {}, "changed_copies": copies, OWN_BUILD: own_build})
     assert "3 of the 5 different inputs" in text and text.endswith(f"not completed there: 2: {STOPPED_BECAUSE[70]}")

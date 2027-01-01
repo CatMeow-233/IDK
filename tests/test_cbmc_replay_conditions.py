@@ -78,4 +78,5 @@ def test_the_inputs_for_many_conditions_all_run_in_each_build(tmp_path, monkeypa
     result = run_cbmc(replay_project(tmp_path, WIDE, MANY_CONDITIONS, flags=("-O2",)))
     assert result.outcome is Outcome.PASS, result.summary
     assert replayed(result)["inputs"] > 64 and NOT_STARTED not in replayed(result)["not_completed"]
-    assert replayed(result)["own_build"]["inputs"] > 64 and not replayed(result)["own_build"]["not_completed"]
+    own_build = replayed(result)["own_build"]
+    assert own_build["inputs"] > 64 and not own_build["not_completed"] and own_build["runs_not_kept"] == 0

@@ -141,6 +141,7 @@ NOT_ON_THIS_SYSTEM = "only done on Linux"
 NO_INPUT = "CBMC gave no path through the harness"
 NOT_OPTIMISED = "compile.flags asks for no optimisation"
 NO_FINISHED_RUN = "no run of the build with sanitizers came to the end of the harness"
+TOO_LARGE_TO_KEEP = "{} runs of the build with sanitizers came to the end of the harness, but Lean C could not keep their inputs, which are too large"
 DISAGREE = "CBMC and the compiled program disagree: CBMC found no violation, but"
 UNREPORTED_UNDEFINED_BEHAVIOUR = "the compiled program has undefined behaviour that CBMC did not report:"
 UNDEFINED_BEHAVIOUR_TOOL = "ubsan"
@@ -376,14 +377,14 @@ class _Replay:
         has_all_results = proc.exit_code == FINISHED and len(endings.codes) >= len(paths)
         return endings if has_all_results else replace(endings, codes=(NO_RESULT_CODE,) * len(paths))
 
-    def run_as_the_project_builds(self, runs: Sequence[NativeRun], sites: InputSites) -> dict | Diagnostic:
+    def run_as_the_project_builds(self, runs: Sequence[NativeRun], not_kept: int, sites: InputSites) -> dict | Diagnostic:
         if not may_optimise(self.ctx.spec.compile.flags):
             return {NOT_RUN: NOT_OPTIMISED}
         is_copy: dict[bytes, bool] = {}
         for run in runs:
             is_copy.setdefault(run.taken, run.is_copy)
         if not is_copy:
-            return {NOT_RUN: NO_FINISHED_RUN}
+            return {NOT_RUN: TOO_LARGE_TO_KEEP.format(not_kept) if not_kept else NO_FINISHED_RUN}
         for argv in (*compiles_of_missing_objects(self.ctx), self.link_as_the_project_builds()):
             built = self.clang("build without sanitizers", argv)
             if isinstance(built, str):
@@ -391,7 +392,9 @@ class _Replay:
         paths = [ReplayInputs(taken, exact=True) for taken in is_copy]
         options, copies = ReplayOption.BLOCKS_MAY_BE_REMOVED, sum(is_copy.values())
         endings = self.run_paths(PROGRAM_OF_THE_PROJECT, paths, sites, options, copies_among_the_paths=copies)
-        return endings if isinstance(endings, Diagnostic) else _counts([_why_not_completed(code) for code in endings.codes])
+        if isinstance(endings, Diagnostic):
+            return endings
+        return {**_counts([_why_not_completed(code) for code in endings.codes]), "runs_not_kept": not_kept}
 
     def runs_elsewhere(self, harness: ReplayHarness, runs: Sequence[NativeRun]) -> list[EndedElsewhere] | Diagnostic:
         paths = [ReplayInputs(run.taken, exact=True) for run in runs]
@@ -438,6 +441,7 @@ class _Replay:
         if isinstance(endings, Diagnostic):
             return endings
         copies = [_why_not_completed(code) for code in endings.codes[len(paths) :]]
+        ended = endings.codes.count(FINISHED)
         with_numbers = tuple(run for run in endings.finished if run.looks)
         all_chosen = dict.fromkeys((*chosen, *for_conditions))
         further = paths_that_fit([inputs for inputs in all_chosen if inputs not in paths], MAX_FURTHER_PATHS)
@@ -446,12 +450,13 @@ class _Replay:
             if isinstance(others, Diagnostic):
                 return others
             endings, paths = endings.with_those_of(others, len(paths)), [*paths, *further]
+            ended += others.codes.count(FINISHED)
         codes = endings.codes
         completed = [inputs for code, inputs in zip(codes, paths, strict=False) if code == FINISHED]
         repeated = self.run_paths(PROGRAM_WITH_EVERY_CALL, completed, sites) if completed else endings
         if isinstance(repeated, Diagnostic):
             return repeated
-        own_build = self.run_as_the_project_builds(endings.finished, sites)
+        own_build = self.run_as_the_project_builds(endings.finished, ended - len(endings.finished), sites)
         if isinstance(own_build, Diagnostic):
             return own_build
         chosen_by_cbmc = [_why_not_completed(code, inputs.exact) for code, inputs in zip(codes, paths, strict=False)]
