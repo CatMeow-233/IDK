@@ -8,7 +8,7 @@ main: 68a94dc (the owner merged #31, #32 and #33 on GitHub on 2027-01-01, 07:22Z
 | #31 CBMC's model against the real program | claude/great-gauss-l0scdq-models | cd5c294 | camp-pr/X | pass, 14374 tests | 484 | merged by the owner 2027-01-01 07:22Z |
 | #32 141 more ways to succeed with a wrong program closed | claude/great-gauss-l0scdq-closer | 2fcea26 (main merged, same files as 23a4bc6) | camp-pr/K2 | pass on 2fcea26 against d4638e9 (2027-01-01 08:38Z), 16141 tests | 707 | merged by the owner 2027-01-01 09:05Z |
 | #33 second SAT solver (CaDiCaL) | claude/great-gauss-l0scdq-solver | 8849f0a (main merged, same files as 50b0086) | camp-pr/S2 | pass on 8849f0a against c46c35f (2027-01-01 10:06Z), 16250 tests | 707 | merged by the owner 2027-01-01 10:58Z |
-| #34 fewer refusals of correct C | claude/great-gauss-l0scdq-accept | b6cfdb8 (main merged, same files as 0e33a27) | camp-pr/Y3 | pass on e598688 against c46c35f, 16808 tests; rerun on b6cfdb8 against 68a94dc started 11:54Z (int/Y3-m4.log) | 764 | owner's word |
+| #34 fewer refusals of correct C | claude/great-gauss-l0scdq-accept | b6cfdb8 (main merged, same files as 0e33a27) | camp-pr/Y3 | pass on b6cfdb8 against 68a94dc (2027-01-01 12:41Z), 16808 tests | 764 | owner's word |
 
 Then merge main into the fifth branch before its gate.
 
