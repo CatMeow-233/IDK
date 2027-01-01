@@ -128,7 +128,7 @@ gates: [compile, static_analysis, sanitizer] # C++ 不能使用 cbmc / wp（沒�
 gates: [compile, static_analysis, sanitizer, cbmc, wp]
 wp:                                        # Frama-C/WP（只支援 C）
   provers: [alt-ergo, z3]                  # Why3 prover 名稱；不可列 qed（WP 內建的化簡器，一定會執行，但不檢查 smoke test）
-  prover_timeout_s: 10                     # 每個證明目標的 prover 時限；smoke test 不用此值（見下）
+  prover_timeout_s: 10                     # 每個證明目標的 prover 時限；smoke test 不用此值（見下）。正確的程式碼因逾時而未證明時：加大此值，或在 provers 加入另一個 prover（例如 cvc5）
   timeout_s: 600
   memory_mb: 4096
   require_termination: false               # true：每個迴圈都需要 loop variant，並證明終止

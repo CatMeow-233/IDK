@@ -80,6 +80,14 @@ def test_missing_clauses_are_reported_once_beside_the_open_goals(fake_framac):
         assert text in report and text in prompt
 
 
+@pytest.mark.parametrize(("verdict", "is_advised"), [("timeout", True), ("unknown", False)])
+def test_a_goal_that_reached_the_time_limit_names_what_the_spec_can_change(fake_framac, verdict, is_advised):
+    goals = [fake_goal("ensures", passed=False, verdict=verdict), *PASSING[1:]]
+    res = run_wp(fake_framac(goals, PASS_CONSOLE.replace("6 / 6", "5 / 6")))
+    (failure,) = res.failures
+    assert ("cvc5 in wp.provers, raise wp.prover_timeout_s" in failure.explanation) is is_advised
+
+
 def test_a_proof_with_a_missing_clause_reports_no_finding(fake_framac):
     res = run_wp(fake_framac(PASSING, MISSING_ASSIGNS + PASS_CONSOLE))
     assert res.outcome is Outcome.PASS and not res.diagnostics
