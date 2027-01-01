@@ -50,7 +50,7 @@ tests:                              # 可信測試（受保護）
     - {name: normal, args: [normal], expect_exit: 0}
     - {name: echo, args: [echo], stdin: "abc", expect_stdout: "abc"}
   sanitizers: [address, undefined, leak]
-  timeout_s: 10
+  timeout_s: 10                     # 每個案例；`compile.flags` 沒有最佳化等級時，在專案自己的建置中為四倍
   memory_mb: 1024                   # ASan hard_rss_limit_mb；在沒有 sanitizer 的專案建置中是位址空間的上限
   max_output_bytes: 1048576
 
@@ -165,7 +165,7 @@ lean:                                      # Lean 4（可選；需要 lean 與 l
     - {name: in_bounds, statement: Spec.clamp_in_bounds, proof: Proofs.clamp_in_bounds_proof}
   vectors:                                 # 可選：模型 ↔ C 的差分測試
     generator: lean/Vectors.lean           # 受保護：以模型計算輸入/期望輸出（`lean --run`）
-    driver: tests/vectors_driver.c         # 受保護：從 stdin 讀取向量並檢查 C 實作
+    driver: tests/vectors_driver.c         # 受保護：從 stdin 讀取向量並檢查 C 實作（之後在專案自己的建置中再執行一次）
   timeout_s: 300
 ```
 
