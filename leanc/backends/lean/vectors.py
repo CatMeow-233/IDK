@@ -394,7 +394,7 @@ class VectorCheck:
         if proc.output_truncated:
             return self._output_limit_exceeded()
         if proc.timed_out or is_cpu_limit_signal(sig):
-            return self._done("timeout", f"the vector driver{self.where} did not finish within {self.run_budget:.0f}s")
+            return self._done("timeout", f"the vector driver{self.where} did not finish within {self.run_budget:.0f}s, what was left of lean.timeout_s")
         if proc.exit_code != 0:
             return self._driver_failed(proc, sig)
         return self._judge_vector_count(proc, problem)

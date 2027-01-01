@@ -152,7 +152,7 @@ def test_a_case_of_the_own_build_has_the_limits_of_its_program(driver, memory_mb
 def test_the_own_build_is_not_linked_ahead_of_the_objects_it_needs(tmp_path, needs_clang, needs_bwrap):
     ready = context(tmp_path)
     result = run_sanitizer_tests(make_context(ready.spec, tmp_path / "proj", tmp_path / "other", VerifyOptions(jobs=4)))
-    assert result.outcome is Outcome.PASS, result.summary
+    assert result.outcome is Outcome.PASS and "-fsanitize=address,undefined" not in result.details["own_build"]["argv"], result.summary
 
 
 def test_the_memory_limit_bounds_the_address_space_of_the_own_build(tmp_path, needs_clang, needs_bwrap):

@@ -73,7 +73,9 @@ MANY_CONDITIONS = SOURCE.replace("int twice", f"static int known(int value) {{ r
 )
 
 
-def test_the_inputs_for_many_conditions_all_run(tmp_path, needs_toolchain):
-    result = run_cbmc(replay_project(tmp_path, WIDE, MANY_CONDITIONS))
+def test_the_inputs_for_many_conditions_all_run_in_each_build(tmp_path, monkeypatch, needs_toolchain):
+    monkeypatch.setattr(native_replay, "CHANGED_COPIES", 0)
+    result = run_cbmc(replay_project(tmp_path, WIDE, MANY_CONDITIONS, flags=("-O2",)))
     assert result.outcome is Outcome.PASS, result.summary
     assert replayed(result)["inputs"] > 64 and NOT_STARTED not in replayed(result)["not_completed"]
+    assert replayed(result)["own_build"]["inputs"] > 64 and not replayed(result)["own_build"]["not_completed"]
