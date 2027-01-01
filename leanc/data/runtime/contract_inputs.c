@@ -20,7 +20,7 @@ extern const double leanc_reals[];
 extern const size_t leanc_real_count;
 
 static struct {
-    const char *evaluated[MOST_CLAUSES + 1];
+    const char *evaluated[MOST_CLAUSES + 1], *broken[MOST_CLAUSES + 1];
     int is_inside;
     char text[MOST_TEXT];
 } *shared;
@@ -31,7 +31,7 @@ static struct block {
 } blocks[MOST_BLOCKS];
 static size_t block_count, last_count;
 static uint64_t random_state, last_value;
-static int is_tame, open_calls;
+static int is_tame, open_calls, disagrees;
 
 static uint64_t next_random(void)
 {
@@ -150,26 +150,31 @@ __attribute__((no_instrument_function)) void __cyg_profile_func_exit(void *funct
     open_calls -= function == (void *)LEANC_TARGET;
 }
 
+static int is_new(const char *clause, const char **known)
+{
+    int i = 0;
+    while (i < MOST_CLAUSES && known[i] != NULL && known[i] != clause) i++;
+    if (i == MOST_CLAUSES || known[i] == clause) return 0;
+    known[i] = clause;
+    return 1;
+}
+
 void __e_acsl_assert(int holds, __e_acsl_assert_data_t *data)
 {
-    static int undefined_lines[MOST_CLAUSES], undefined_count;
-    int i = 0, is_known = __e_acsl_sound_verdict && undefined_count < MOST_CLAUSES && !is_misread_by_e_acsl(data->pred_txt);
-    if (strcmp(data->kind, "RTE") == 0) {
-        if (!holds && is_known) undefined_lines[undefined_count++] = data->line;
-        return;
-    }
-    while (i < undefined_count) is_known &= undefined_lines[i++] != data->line;
+    int is_known = __e_acsl_sound_verdict && !is_misread_by_e_acsl(data->pred_txt);
+    int is_a_promise = open_calls == 0 && strcmp(data->kind, "Postcondition") == 0;
+    if (strcmp(data->kind, "RTE") == 0) return;
     if (!shared->is_inside && !(is_known && holds)) _exit(is_known ? NOT_ALLOWED : UNDECIDED);
     if (!is_known) return;
-    if (holds) {
-        if (open_calls > 0 || strcmp(data->kind, "Postcondition") != 0) return;
-        for (i = 0; shared->evaluated[i] != NULL && shared->evaluated[i] != data->pred_txt; i++) {}
-        if (i < MOST_CLAUSES) shared->evaluated[i] = data->pred_txt;
-        return;
+    if (is_a_promise) is_new(data->pred_txt, shared->evaluated);
+    if (holds) return;
+    if (is_new(data->pred_txt, shared->broken)) {
+        dprintf(STDERR_FILENO, "\n" LEANC_MARKER " broken %s:%d ", data->file, data->line);
+        for (const char *c = data->pred_txt; *c; c++) dprintf(STDERR_FILENO, "%c", *c == '\n' ? ' ' : *c);
+        dprintf(STDERR_FILENO, "\n" LEANC_MARKER " input %s\n", shared->text);
     }
-    dprintf(STDERR_FILENO, "\n" LEANC_MARKER " broken %s:%d ", data->file, data->line);
-    for (const char *c = data->pred_txt; *c; c++) dprintf(STDERR_FILENO, "%c", *c == '\n' ? ' ' : *c);
-    _exit(DISAGREES);
+    disagrees = 1;
+    if (!is_a_promise) _exit(DISAGREES);
 }
 #endif
 
@@ -177,7 +182,7 @@ int leanc_next_input(int count, char **arguments)
 {
     static char allowed[INPUTS + 1];
     const char *chosen = count > 1 ? arguments[1] : NULL;
-    int returned = 0, not_allowed = 0, undecided = 0, cut_short = 0, evaluated = 0, status;
+    int ended = 0, not_allowed = 0, undecided = 0, cut_short = 0, evaluated = 0, status;
     time_t end = time(NULL) + TIME_OF_ALL_CALLS_S;
     shared = mmap(NULL, sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     for (int index = 0; index < INPUTS && cut_short < MOST_CUT_SHORT && time(NULL) < end; index++) {
@@ -198,19 +203,19 @@ int leanc_next_input(int count, char **arguments)
         }
         waitpid(child, &status, 0);
         int code = WIFEXITED(status) ? WEXITSTATUS(status) : 0;
-        if (code == DISAGREES || (chosen != NULL && LEANC_IS_A_REPORT(code))) {
+        if (chosen != NULL && LEANC_IS_A_REPORT(code)) {
             dprintf(STDERR_FILENO, "\n" LEANC_MARKER " input %s\n", shared->text);
             break;
         }
-        returned += code == RETURNED;
+        ended += code == RETURNED || code == DISAGREES;
         not_allowed += code == NOT_ALLOWED;
-        undecided += code != RETURNED && code != NOT_ALLOWED;
+        undecided += code != RETURNED && code != DISAGREES && code != NOT_ALLOWED;
         cut_short += WIFSIGNALED(status) && (WTERMSIG(status) == SIGPROF || WTERMSIG(status) == SIGALRM);
         if (code == RETURNED || shared->is_inside) allowed[index] = '+';
     }
     while (shared->evaluated[evaluated] != NULL) evaluated++;
-    dprintf(STDERR_FILENO, "\n" LEANC_MARKER " calls %d %d %d %d\n" LEANC_MARKER " allowed %s\n", returned, not_allowed, undecided, evaluated, allowed);
+    dprintf(STDERR_FILENO, "\n" LEANC_MARKER " calls %d %d %d %d\n" LEANC_MARKER " allowed %s\n", ended, not_allowed, undecided, evaluated, allowed);
     return 0;
 }
 
-void leanc_call_returned(void) { _exit(RETURNED); }
+void leanc_call_returned(void) { _exit(disagrees ? DISAGREES : RETURNED); }

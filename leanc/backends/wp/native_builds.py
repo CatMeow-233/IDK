@@ -10,6 +10,7 @@ from leanc.backends.sanitizer.build import instrumented_compile_flags
 from leanc.backends.sanitizer.plan import find_llvm_symbolizer, sanitizer_env, sanitizer_plan
 from leanc.backends.sanitizer.runtime_reports import RSS_LIMIT_RULE, parse_sanitizer_findings
 from leanc.backends.wp.argv import ENUM_TYPES_FLAG, preprocessor_define_args
+from leanc.backends.wp.e_acsl_code import GENERATED_PREFIX, may_be_misread, with_exact_arithmetic
 from leanc.backends.wp.gate_state import WpGate
 from leanc.foundation.runner import MIB, Limits, ProcResult
 from leanc.foundation.sandbox import SandboxMounts
@@ -18,24 +19,12 @@ from leanc.toolchain.context import leanc_runtime_dir
 
 E_ACSL_COMPILER = "e-acsl-gcc"
 E_ACSL_TEST = "e-acsl-test"
-GENERATED_PREFIX = "__gen_e_acsl_"
 CHECKED, SANITIZED = "checked", "sanitized"
 EXPIRED = "the time for this check was used up"
 KEEPS_ARRAY_READS = "--no-constfold"
-SHIFTS_ROUND_DOWN = "-D__gmpz_tdiv_q_2exp=__gmpz_fdiv_q_2exp"
 STOPS_AT_AN_OVERFLOW = "-fsanitize=signed-integer-overflow -fsanitize-undefined-trap-on-error"
 WARNS_ABOUT_SIGNS = "-Wsign-compare -Wsign-conversion"
-SIGN_WARNING_RE = re.compile(rf"/{CHECKED}\.c:(\d+):\d+: warning: .*sign")
-END_OF_A_FUNCTION_RE = re.compile(r"^(?=})", re.MULTILINE)
-EVALUATES_A_CONTRACT_RE = re.compile(rf"^\w[^;{{}}]*\b{GENERATED_PREFIX}\w+\([^;]*\)\n{{", re.MULTILINE)
-STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
-PART_OF_E_ACSL = "__e_acsl_", GENERATED_PREFIX
-EXACT_RE = re.compile(rf"(?:__e_acsl_assert_register_|__gmp[zq]_)\w*\(.*|{GENERATED_PREFIX}size\w* = .*", re.DOTALL)
-NARROW, WIDENING = r"[\w)] (?:[/%&|^]|>>) |~", r"[\w)] (?:[-+*]|<<) "
-DOUBTFUL_ARITHMETIC_RE = re.compile(rf"\(unsigned (?:int|long|long long)\)|(?:{NARROW}).*{WIDENING}|{WIDENING}.*(?:{NARROW})", re.DOTALL)
-DOUBTFUL_ANNOTATION_RE = re.compile(
-    r"\\exists\b[^;]*;[^;]*&&[^;]*&&|\b(?:assumes|predicate|logic)\b.*(?:\((?:float|double)\)\s*[(\d.]|[\d.]f\b)", re.DOTALL
-)
+WARNING_RE = re.compile(rf"/{CHECKED}\.c:(\d+):\d+: warning:")
 KEEPS_BEHAVIORS_ABOUT_NAN = "-warn-special-float none"
 ENDS_ON_BOOLEAN_CELLS = "-no-warn-invalid-bool"
 TERMS = "is_finite|is_NaN|valid_string|valid_read_string"
@@ -62,7 +51,6 @@ CHECK_RE = (
     r'\s*\w+\.file = "([^"]*)";\s*\w+\.fct = "{function}";\s*\w+\.line = (\d+);'
 )
 PLAN = sanitizer_plan(("address", "undefined"))
-CLAIMED_BY_WP_TOO = "-fsanitize=float-cast-overflow"
 NOT_CLAIMED_BY_WP = "-fno-sanitize=alignment,function,nonnull-attribute,pointer-overflow,returns-nonnull-attribute"
 LIMITS_OF_THE_MACHINE = frozenset({"stack-overflow", "out-of-memory", "allocation-size-too-big", RSS_LIMIT_RULE})
 REFUSED_TEXT_RE = re.compile(r"(?:User Error|Failure):\s*(.*)")
@@ -73,6 +61,7 @@ PLACED_CLAUSE_RE = re.compile(r"((.*?):\d+) (.*)")
 class Disagreement:
     file: str | None
     what: str
+    place: str = ""
     clause: str = ""
 
 
@@ -110,43 +99,33 @@ def build_with_e_acsl(
     terms.write_text(WORDS_E_ACSL_LACKS, encoding="utf-8")
     includes = [f"-I{directory}" for directory in spec.sources.include_dirs]
     language = " ".join([f"-std={spec.language.standard}", *includes, *preprocessor_define_args(spec.compile.defines)])
-    argv = [
-        E_ACSL_COMPILER, "--compile", "--quiet", "--instrumented-only", KEEPS_ARRAY_READS,
-        f"--frama-c-extra=-no-unicode {KEEPS_BEHAVIORS_ABOUT_NAN} {ENDS_ON_BOOLEAN_CELLS} {ENUM_TYPES_FLAG} {gate.enum_types} -e-acsl-functions={functions}",
-        f"--extra-cpp-args={language} -include {terms}", f"--cpp-flags={language} {SHIFTS_ROUND_DOWN} {STOPS_AT_AN_OVERFLOW} {WARNS_ABOUT_SIGNS} {flags}",
-        f"--external-assert={' '.join(map(str, checks))}", f"--ocode={work / CHECKED}.c", f"--oexec-e-acsl={work / CHECKED}",
-        *spec.sources.editable, *sources,
+    generated = work / f"{CHECKED}.c"
+    reads = f"-no-unicode {KEEPS_BEHAVIORS_ABOUT_NAN} {ENDS_ON_BOOLEAN_CELLS} {ENUM_TYPES_FLAG} {gate.enum_types} -e-acsl-functions={functions}"
+    instrument = [
+        "--no-compile", "--no-assert-print-data", KEEPS_ARRAY_READS, f"--frama-c-extra={reads}", f"--extra-cpp-args={language} -include {terms}",
+        f"--ocode={generated}", *spec.sources.editable, *sources,
     ]
-    return _problem(E_ACSL_COMPILER, gate.invoke(f"{work.name}-build", E_ACSL_COMPILER, argv, limits, cwd=project))
-
-
-def doubtful_arithmetic(text: str, build_log: str, clause: str) -> bool:
-    warned = {int(line) for line in SIGN_WARNING_RE.findall(build_log)}
-    file, _, line = clause.rpartition(":")
-    number = 1
-    for function in END_OF_A_FUNCTION_RE.split(text):
-        holds_the_clause = bool(file) and f'.file = "{file}";' in function and f".line = {line};" in function
-        is_read = holds_the_clause or EVALUATES_A_CONTRACT_RE.search(function) is not None
-        for statement in STRING_RE.sub("", function).split(";"):
-            lines = range(number, number + statement.count("\n") + 1)
-            number = lines[-1]
-            if is_read and any(part in statement for part in PART_OF_E_ACSL):
-                if warned.intersection(lines) or DOUBTFUL_ARITHMETIC_RE.search(EXACT_RE.sub("", statement)):
-                    return True
-    return False
+    proc = gate.invoke(f"{work.name}-instrument", E_ACSL_COMPILER, [E_ACSL_COMPILER, "--quiet", *instrument], limits, cwd=project)
+    if not proc.ok:
+        return _problem(E_ACSL_COMPILER, proc)
+    generated.write_text(with_exact_arithmetic(generated.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
+    build = [
+        "--compile-only", f"--cpp-flags={language} {STOPS_AT_AN_OVERFLOW} {WARNS_ABOUT_SIGNS} {flags}",
+        f"--external-assert={' '.join(map(str, checks))}", f"--oexec-e-acsl={work / CHECKED}", str(generated),
+    ]
+    return _problem(E_ACSL_COMPILER, gate.invoke(f"{work.name}-build", E_ACSL_COMPILER, [E_ACSL_COMPILER, "--quiet", *build], limits, cwd=project))
 
 
 def is_certain(gate: WpGate, work: Path, found: Disagreement) -> bool:
-    texts = [*gate.headers.values(), *((gate.snapshot / rel).read_text(encoding="utf-8", errors="replace") for rel in gate.spec.sources.editable)]
-    if any(DOUBTFUL_ANNOTATION_RE.search(annotation.body) for text in texts for annotation in find_annotations(text)):
-        return False
-    generated = (work / f"{CHECKED}.c").read_text(encoding="utf-8", errors="replace")
-    return not doubtful_arithmetic(generated, (gate.raw_root / f"{work.name}-build.log").read_text(encoding="utf-8"), found.clause)
+    code = (work / f"{CHECKED}.c").read_text(encoding="utf-8")
+    warnings = {int(number) for number in WARNING_RE.findall((gate.raw_root / f"{work.name}-build.log").read_text(encoding="utf-8"))}
+    file, _, line = found.place.rpartition(":")
+    return not may_be_misread(code, warnings, [found.clause, *(check[0] for check in _requires_checked(code, gate.target))], file, line)
 
 
 def build_with_sanitizers(gate: WpGate, work: Path, limits: Limits, sources: Sequence[str]) -> str | None:
     argv = [
-        str(gate.ctx.tools.clang), *instrumented_compile_flags(gate.ctx, PLAN), CLAIMED_BY_WP_TOO, NOT_CLAIMED_BY_WP, "-O0", "-w", "-Wno-error",
+        str(gate.ctx.tools.clang), *instrumented_compile_flags(gate.ctx, PLAN), NOT_CLAIMED_BY_WP, "-O0", "-w", "-Wno-error",
         *gate.spec.sources.editable, *sources, "-lm", "-o", str(work / SANITIZED),
     ]
     return _problem("clang", gate.invoke(f"{work.name}-sanitizer-build", "clang", argv, limits))
@@ -173,7 +152,7 @@ def run_program(
 
 def proved_but_false(reported: str) -> Disagreement:
     place, file, clause = PLACED_CLAUSE_RE.fullmatch(reported).groups()
-    return Disagreement(file, f"makes the proved clause at {place} false, which E-ACSL reads as `{clause}`", place)
+    return Disagreement(file, f"makes the proved clause at {place} false, which E-ACSL reads as `{clause}`", place, clause)
 
 
 def sanitizer_report(gate: WpGate, proc: ProcResult, inside: str | None = None) -> Disagreement | None:
@@ -197,8 +176,11 @@ def clauses_written(gate: WpGate, seen_by_frama_c: dict[str, str], clause: str) 
     return max(_written(target_contracts(gate.target, view), clause) for view in views)
 
 
+def _requires_checked(code: str, target: str) -> set[tuple[str, str, str]]:
+    return set(re.findall(CHECK_RE.format(function=re.escape(target)), code))
+
+
 def requires_clauses(gate: WpGate, work: Path, seen_by_frama_c: dict[str, str]) -> tuple[int, int]:
     text = (work / f"{CHECKED}.c").read_text(encoding="utf-8", errors="replace")
-    checks = re.findall(CHECK_RE.format(function=re.escape(gate.target)), text)
     contract = target_contracts(f"{GENERATED_PREFIX}{gate.target}", {CHECKED: text})[:1]
-    return len(set(checks)), max(_written(contract, "requires"), clauses_written(gate, seen_by_frama_c, "requires"))
+    return len(_requires_checked(text, gate.target)), max(_written(contract, "requires"), clauses_written(gate, seen_by_frama_c, "requires"))

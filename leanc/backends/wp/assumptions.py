@@ -155,8 +155,8 @@ def replay_statement(target: str, replay: dict) -> str:
     )
     return (
         f"the proof compared with native runs (evidence, not proof): {replay['calls']} generated calls of {target}() that satisfy every "
-        f"requires clause returned, no annotation that E-ACSL evaluates was false (in them it evaluated {replay['ensures_evaluated']} of the "
-        f"{replay['ensures']} ensures clauses of the approved contract), and {sanitizers}"
+        f"requires clause ended, {replay['doubt'] or 'no annotation that E-ACSL evaluates was false'} (in them it evaluated "
+        f"{replay['ensures_evaluated']} of the {replay['ensures']} ensures clauses of the approved contract), and {sanitizers}"
     )
 
 

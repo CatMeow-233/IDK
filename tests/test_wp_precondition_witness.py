@@ -274,6 +274,7 @@ REFUTED_BY_A_CASE = {
     "crash": ("requires n > 0;\n assigns \\nothing;\n ensures \\result >= 0;", "return 100 / (n >> 1);", "division by zero` at src/f.c:4"),
     "illegal-call": ("requires n > 1;\n assigns \\nothing;\n ensures \\result > 0;", "return n >> 1;", None),
     "left-out-requires": ("requires n > 0;\n requires \\subset(n, \\union(1, 2));\n assigns \\nothing;\n ensures \\result > 0;", "return n >> 1;", None),
+    "misread-ensures": ("requires n > 0;\n assigns \\nothing;\n ensures (\\exists integer i; 0 <= i < n && n > 9 && i >= 0) ==> \\result == 1;", "return 0;", None),
 }
 
 
@@ -283,6 +284,12 @@ def test_a_legal_case_that_refutes_the_proof_is_kept(tmp_path, needs_framac, nee
     ctx = project(tmp_path, "", f"/*@ {contract} */", "int f(int n)", f"{{ {body} }}", {"one": "return f(1) == 77;"})
     (case,) = witness(ctx)["cases"]
     assert (case["disagreement"] is None) if expected is None else expected in case["disagreement"]["what"], case
+
+
+def test_a_case_with_an_illegal_call_too_refutes_no_proof(tmp_path, needs_framac, needs_bwrap):
+    contract = "/*@ requires n > 1;\n assigns \\nothing;\n ensures \\result > 0; */"
+    (case,) = witness(project(tmp_path, "", contract, "int f(int n)", "{ return n >> 1; }", {"one": "return f(4) + f(1) == 77;"}))["cases"]
+    assert "a precondition is false" in case["problem"] and case["clauses"] and case["disagreement"] is None
 
 
 def test_a_crash_outside_the_target_refutes_no_proof(tmp_path, needs_framac, needs_bwrap):
