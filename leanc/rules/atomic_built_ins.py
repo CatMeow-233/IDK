@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Container, Iterator
 
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, PLACE_KEY, VAR_DECL
 from leanc.rules.clang_nodes import CALL, REFERENCE, Unit, called_function, nodes
@@ -12,13 +12,13 @@ from leanc.rules.object_lifetimes import COMPOUND_LITERAL
 from leanc.rules.skipped_declarations import CASES, LABEL
 from leanc.rules.typeof_types import names_of_types
 
-__all__ = ["atomic_accesses", "exact_atomics"]
+__all__ = ["FENCES", "atomic_accesses", "exact_atomics"]
 
 EXCHANGE, COMPARE_EXCHANGE = "__atomic_exchange", "__atomic_compare_exchange"
 KEPT = "__VERIFIER_atomic_"
 PLACE, OLD = (f"{KEPT}{name}" for name in ("place", "old"))
 LABELS = {LABEL, *CASES}
-ATOMIC_CALLS = frozenset({*LOCKED_ACCESSES, "__atomic_clear", "__atomic_thread_fence", "__atomic_signal_fence", "__sync_synchronize"})
+FENCES = ("__atomic_clear", "__atomic_thread_fence", "__atomic_signal_fence", "__sync_synchronize")
 BITS_OF_A_FLOAT = {"float": "unsigned int", "double": "unsigned long"}
 _SUM_RE = re.compile(r"__atomic_(?:fetch_(?:add|sub)|(?:add|sub)_fetch)|__sync_(?:fetch_and_(?:add|sub)|(?:add|sub)_and_fetch)_\d+")
 NAME_IN_USE = f"the text holds a name that starts with {KEPT}, like the names in the code that Lean C writes around an atomic built-in"
@@ -79,13 +79,13 @@ def _overflows(integer: IntegerType) -> bool:
     return integer.signed and integer.bits >= INT_BITS
 
 
-def _name(node: dict) -> str:
+def _name(node: dict, calls: Container[str | None] = LOCKED_ACCESSES) -> str:
     called = called_function(node) if node["kind"] == CALL else None
-    return node["name"] if node["kind"] == ATOMIC_ACCESS else called if called in ATOMIC_CALLS else ""
+    return node["name"] if node["kind"] == ATOMIC_ACCESS else called if called in calls else ""
 
 
-def atomic_accesses(unit: Unit) -> list[str]:
-    return ["{}:{}: {}()".format(*node[PLACE_KEY], name) for node in unit.nodes() if (name := _name(node))]
+def atomic_accesses(unit: Unit, calls: Container[str | None] = LOCKED_ACCESSES) -> list[str]:
+    return ["{}:{}: {}()".format(*node[PLACE_KEY], name) for node in unit.nodes() if (name := _name(node, calls))]
 
 
 def _written_out(root: dict, text: str, integers: dict[str, IntegerType], *, sums_may_wrap: bool) -> Iterator[Wrap]:

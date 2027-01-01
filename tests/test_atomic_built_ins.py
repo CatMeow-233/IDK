@@ -5,7 +5,7 @@ from check_agreement_support import SIGNED, ZERO, Shape, checked_text, model_err
 from inductive_outcome_support import inductive_outcome
 
 from leanc.backends.cbmc.execution import ToolProblem
-from leanc.backends.inductive.problems import ATOMIC_BUILT_IN
+from leanc.backends.inductive.problems import ATOMIC_BUILT_IN, REACHED_FENCE
 from leanc.foundation.status import Outcome
 from leanc.rules.atomic_built_ins import KEPT, NAME_IN_USE
 
@@ -133,7 +133,7 @@ def test_a_name_of_the_inserted_code_is_refused(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_toolchain")
-@pytest.mark.parametrize("step", ["__atomic_store_n(&c, c + 1, 5)", "__sync_fetch_and_add(&c, 1)", "__atomic_clear((_Bool *)&c, 5)", "__sync_synchronize()"])
+@pytest.mark.parametrize("step", ["__atomic_store_n(&c, c + 1, 5)", "__sync_fetch_and_add(&c, 1)"])
 def test_the_inductive_gate_names_each_atomic_built_in_of_the_program(tmp_path, step):
     refused = inductive_outcome(tmp_path, LOOP.replace("@", step), CONTRACT)
     assert refused.outcome is Outcome.INCONCLUSIVE and f"{ATOMIC_BUILT_IN}: src/tally.c:7: {step.partition('(')[0]}" in refused.summary
@@ -145,3 +145,12 @@ def test_the_inductive_gate_names_an_atomic_built_in_of_the_harness_and_passes_t
     assert in_the_harness.outcome is Outcome.INCONCLUSIVE and "harness/inductive.c:9: __atomic_fetch_add" in in_the_harness.summary, in_the_harness.summary
     plain = inductive_outcome(tmp_path / "plain", LOOP.replace("@", "c = c + 1"), CONTRACT)
     assert plain.outcome is Outcome.PASS, plain.summary
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("fence", ["__atomic_clear((_Bool *)&c, 5)", "__atomic_thread_fence(5)", "__atomic_signal_fence(5)", "__sync_synchronize()"])
+def test_the_inductive_gate_names_a_fence_that_the_harness_reaches_and_passes_one_that_it_does_not(tmp_path, fence):
+    reached = inductive_outcome(tmp_path / "reached", LOOP.replace("@", f"c = c + 1; {fence}"), CONTRACT)
+    assert reached.outcome is Outcome.INCONCLUSIVE and f"{REACHED_FENCE}: src/tally.c:7: {fence.partition('(')[0]}" in reached.summary
+    beside = inductive_outcome(tmp_path / "beside", f"{LOOP.replace('@', 'c = c + 1')}void publish(int c) {{ {fence}; }}\n", CONTRACT)
+    assert beside.outcome is Outcome.PASS, beside.summary
