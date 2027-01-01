@@ -50,7 +50,7 @@ tests:                              # 可信測試（受保護）
     - {name: normal, args: [normal], expect_exit: 0}
     - {name: echo, args: [echo], stdin: "abc", expect_stdout: "abc"}
   sanitizers: [address, undefined, leak]
-  timeout_s: 10                     # 每個案例；`compile.flags` 沒有最佳化等級時，在專案自己的建置中為四倍
+  timeout_s: 10                     # 每個案例；`compile.flags` 沒有最佳化等級時，在專案自己的建置中為六倍
   memory_mb: 1024                   # ASan hard_rss_limit_mb；在沒有 sanitizer 的專案建置中是位址空間的上限
   max_output_bytes: 1048576
 

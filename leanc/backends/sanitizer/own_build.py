@@ -28,7 +28,7 @@ NEEDS_MORE_TIME = (
     " Without an optimisation level in compile.flags this program can also be several times slower than the one with sanitizers, which is built "
     "with -O1, and gets {more} times as long: if it is only slow, raise tests.timeout_s."
 )
-TIMES_AS_LONG_WITHOUT_OPTIMISATION = 4
+TIMES_AS_LONG_WITHOUT_OPTIMISATION = 6
 WITHOUT_WARNINGS = "-w"
 MATH_LIBRARY = "-lm"
 
