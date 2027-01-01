@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: wr7-run-beside-an-unsigned-bound
+version: 1
+title: "The false proof about a half again, with an unsigned bound beside the signed size in every clause"
+requirement: |
+  Return half of the size, more than zero and below the bound.
+language: {name: c, standard: c17}
+target:
+  function: w_share
+  signature: "int w_share(int size, unsigned bound)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
