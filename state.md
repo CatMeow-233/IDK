@@ -1,16 +1,16 @@
 # State of the maintenance work (written 2027-01-01 08:00Z; re-read everything on GitHub, do not trust this file)
 
-main: c46c35f (the owner merged #31 and #32 on GitHub on 2027-01-01, 07:22Z and 09:05Z). A pull request is merged only on the owner's own word that names it. There is no standing merge authority. The word given on 2026-12-24 covered #26 to #30 and is used up.
+main: 68a94dc (the owner merged #31, #32 and #33 on GitHub on 2027-01-01, 07:22Z, 09:05Z and 10:58Z). A pull request is merged only on the owner's own word that names it. There is no standing merge authority. The word given on 2026-12-24 covered #26 to #30 and is used up.
 
 ## Open pull requests, one stack, all with base main, in this order
 | PR | branch | head | local branch | gate | corpus | waits for |
 |---|---|---|---|---|---|---|
 | #31 CBMC's model against the real program | claude/great-gauss-l0scdq-models | cd5c294 | camp-pr/X | pass, 14374 tests | 484 | merged by the owner 2027-01-01 07:22Z |
 | #32 141 more ways to succeed with a wrong program closed | claude/great-gauss-l0scdq-closer | 2fcea26 (main merged, same files as 23a4bc6) | camp-pr/K2 | pass on 2fcea26 against d4638e9 (2027-01-01 08:38Z), 16141 tests | 707 | merged by the owner 2027-01-01 09:05Z |
-| #33 second SAT solver (CaDiCaL) | claude/great-gauss-l0scdq-solver | 8849f0a (main merged, same files as 50b0086) | camp-pr/S2 | pass on 8849f0a against c46c35f (2027-01-01 10:06Z), 16250 tests | 707 | owner's word |
-| #34 fewer refusals of correct C | claude/great-gauss-l0scdq-accept | e598688 (main merged, same files as 0e33a27) | camp-pr/Y3 | pass on e598688 against c46c35f (2027-01-01 10:53Z), 16808 tests | 764 | #33, owner's word |
+| #33 second SAT solver (CaDiCaL) | claude/great-gauss-l0scdq-solver | 8849f0a (main merged, same files as 50b0086) | camp-pr/S2 | pass on 8849f0a against c46c35f (2027-01-01 10:06Z), 16250 tests | 707 | merged by the owner 2027-01-01 10:58Z |
+| #34 fewer refusals of correct C | claude/great-gauss-l0scdq-accept | b6cfdb8 (main merged, same files as 0e33a27) | camp-pr/Y3 | pass on e598688 against c46c35f, 16808 tests; rerun on b6cfdb8 against 68a94dc started 11:54Z (int/Y3-m4.log) | 764 | owner's word |
 
-#34 holds all commits of #33, so merging #34 alone would merge both. After #33 is merged on its own: merge main into camp-pr/Y3, push, rerun the gate, update the text of #34.
+Then merge main into the fifth branch before its gate.
 
 ## Campaign (many subagents, efficiency and accuracy of the whole system)
 - Everything since #34 is joined in one local branch, camp/J5-final (snapshot of all campaign branches: claude/great-gauss-l0scdq-campaign-wip, its commit message lists names and heads). It becomes the fifth and last pull request of the stack; then open no further one until some are merged. The longer history of the packages X16, C, F and G is in older commits of this notes branch (state.md before 2026-12-31).
