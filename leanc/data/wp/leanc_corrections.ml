@@ -244,8 +244,9 @@ let warn_about_dropped_behaviors _ =
   List.iter (fun (contract, before) ->
       let kept = promises contract in
       List.iter (fun promise ->
-          if not (List.memq promise kept) then
-            warn promise.ip_content.tp_statement.pred_loc
+          let place = promise.ip_content.tp_statement.pred_loc in
+          if is_in_the_project place && not (List.memq promise kept) then
+            warn place
               "Frama-C drops this clause: it takes a named behavior that promises a NaN or an infinity out of the contract, its other clauses \
                too, and assumes that it never applies; WP cannot prove such a promise: exclude its inputs with a requires clause")
         before)

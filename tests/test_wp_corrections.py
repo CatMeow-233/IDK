@@ -50,6 +50,7 @@ FALSE_CONTRACTS = {
 }
 TRUE_CONTRACTS_C = """\
 #include "add.h"
+#include <math.h>
 struct grid { int m[2][2]; };
 /*@ requires 2 <= n; assigns \\nothing; ensures 1 <= \\result <= n; */
 static int half(int n) { return n >> 1; }
@@ -121,6 +122,8 @@ static int early(int n)
     behavior above: assumes x >= 0.0; ensures \\result == x;
     complete behaviors; disjoint behaviors; */
 static double natural(double x) { return x < 0.0 ? 0.0 : x; }
+/*@ requires \\is_finite(x); assigns \\nothing; ensures \\result == 0 || \\result == 1; */
+static int is_far(double x) { return fabs(x) > 2.0; }
 int same(int a)
 {
     int t[2][3], x = 1, y = a;
