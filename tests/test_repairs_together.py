@@ -18,7 +18,7 @@ from leanc.rules.pointer_stores import LostStore
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 
-ARGUMENTS, COPIES_OF_A_TEXT, PARTS = range(4), ("strcpy", "strcat"), 7
+ARGUMENTS, COPIES_OF_A_TEXT, PARTS, WRONG_PARTS = range(4), ("strcpy", "strcat"), 7, 4
 NULL_CALL, DEAD_OBJECT = "dereference failure: pointer NULL", "dereference failure: dead object"
 EVERY_TEXT = pytest.mark.parametrize("kind", [PointerChecks.NONE.name, PointerChecks.COPIED_POINTERS.name, "exact stores and copied pointers"])
 FUNCTION_RE = re.compile(r"\b(f_\w+)\(")
@@ -516,9 +516,11 @@ def test_every_pair_of_repairs_gives_the_value_of_the_build_for_any_argument(tmp
 
 
 @EVERY_TEXT
-def test_an_error_beside_two_repairs_is_reported(tmp_path, kind):
-    shapes = {**{name: code for name, (code, _) in WRONG.items()}, "last": f"int F(int n) {{ return n; }}\n{COMPLETED}"}
-    calls = one_of([f"int n = nondet_int(); if (n >= 0 && n < {len(ARGUMENTS)}) f_{name}(n);" for name in WRONG])
+@pytest.mark.parametrize("part", range(WRONG_PARTS))
+def test_an_error_beside_two_repairs_is_reported(tmp_path, kind, part):
+    wrong = dict(list(WRONG.items())[part::WRONG_PARTS])
+    shapes = {**{name: code for name, (code, _) in wrong.items()}, "last": f"int F(int n) {{ return n; }}\n{COMPLETED}"}
+    calls = one_of([f"int n = nondet_int(); if (n >= 0 && n < {len(ARGUMENTS)}) f_{name}(n);" for name in wrong])
     failed = failed_checks(tmp_path, _text(tmp_path, f"{TYPES}{named(shapes)}{calls}", kind))
-    reported = {name: {text for function, text in failed if function.startswith(f"f_{name}")} for name in WRONG}
-    assert {name: found for name, found in reported.items() if not any(text.startswith(WRONG[name][1]) for text in found)} == {}
+    reported = {name: {text for function, text in failed if function.startswith(f"f_{name}")} for name in wrong}
+    assert {name: found for name, found in reported.items() if not any(text.startswith(wrong[name][1]) for text in found)} == {}
