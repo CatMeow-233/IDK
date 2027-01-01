@@ -18,7 +18,7 @@ audience: AI only. optimize for machine efficiency. no human-oriented prose anyw
 - MUST: express intent via names, UPPER_CASE constants, small named functions, Enum/Literal/frozen dataclass.
 - MUST: every .py file in leanc/ tests/ scripts/ <= 600 lines (same `fixtures/` exemption; split by responsibility; shared test helpers -> tests/<area>_support.py).
 - MUST NOT: write human docs/notes; machine-critical constraints -> the rule file of their module (.claude/rules, index below), one line each.
-- exception: README.md (en) README.zh-Hans.md README.zh-Hant.md = developer usage guide; docs/*.md and examples/*/README.md = reference docs. keep all in sync with code and CLI behavior, and the three READMEs with each other.
+- exception: README.md (en) README.zh-Hans.md README.zh-Hant.md = developer usage guide; docs/*.md and examples/*/README.md = reference docs. keep all in sync with code and CLI behavior, and the three languages (.md .zh-Hans.md .zh-Hant.md) of the READMEs and of each docs page that has them with each other. README = short guide (each < 45,000 bytes, tests/test_guide_documents); details -> docs page.
 
 ## layers (import only lower; module graph acyclic; leanc imports top-level only)
 <!-- constraints:layers -->
