@@ -9,6 +9,7 @@ from leanc.backends.cbmc.replay_inputs import InputSites, Place
 from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
 from leanc.rules.clang_nodes import CALL, COMPOUND_ASSIGNMENT, REFERENCE, called_function, inner, nodes, without_parentheses
 from leanc.rules.clang_tree import RefusedCode, parsed_tree
+from leanc.rules.pointer_checks import variables_that_start_arbitrary
 from leanc.rules.preprocessor import origin_lines
 
 __all__ = ["ReplayHarness", "declared_for_replay", "read_harness"]
@@ -54,6 +55,7 @@ class _Harness:
     functions: dict[str, int] = field(default_factory=dict)
     variables: dict[Place, int | None] = field(default_factory=dict)
     assigned: dict[Place, str] = field(default_factory=dict)
+    valued_twice: set[Place] = field(default_factory=set)
     insertions: list[tuple[int, str]] = field(default_factory=list)
     in_order: bool = True
 
@@ -110,6 +112,7 @@ class _Harness:
     def read(self, root: dict) -> None:
         functions = [node for node in inner(root) if node["kind"] == FUNCTION_DECL]
         self.read_functions(functions)
+        self.valued_twice = {self.place(variable["loc"]["offset"], variable["name"]) for _, variable in variables_that_start_arbitrary(root)}
         for node in (found for function in functions for found in nodes(function)):
             for statement in inner(node):
                 if statement["kind"] == DECLARATIONS:
@@ -141,4 +144,5 @@ def read_harness(text: str, syntax_tree: str) -> ReplayHarness:
         harness.read(root)
     except (KeyError, IndexError, TypeError) as unreadable:
         raise RefusedCode(f"clang's syntax tree of the harness cannot be read ({unreadable!r})") from unreadable
-    return ReplayHarness(harness.replayed_text(), InputSites(harness.functions, harness.variables, harness.assigned, harness.in_order))
+    sites = InputSites(harness.functions, harness.variables, harness.assigned, harness.in_order, frozenset(harness.valued_twice))
+    return ReplayHarness(harness.replayed_text(), sites)

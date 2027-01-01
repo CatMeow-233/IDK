@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import struct
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -117,6 +118,12 @@ def own_model_input(name: str) -> dict:
     return assigned("leanc_any_result", integer(1), 3, LIBRARY.format(name=name), hidden=True)
 
 
+def test_the_second_value_of_a_variable_that_starts_arbitrary_counts():
+    trace = [assigned("x", integer(value), 4) for value in (1, 2, 3, 4)]
+    twice = replace(SITES, valued_twice=frozenset({Place(HARNESS, 4, "x")}))
+    assert replay_inputs(trace, twice).data == b"".join(record(3, bytes([value, 0, 0, 0]), b"s...") for value in (2, 4))
+
+
 def test_values_are_read_in_the_order_of_the_path():
     trace = [
         assigned("x", integer(1), 4),
@@ -163,6 +170,7 @@ NOTHING_KNOWN = record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
         ([assigned("return_value___VERIFIER_nondet_int", integer(1), 3, LIBRARY.format(name="getchar"))], b"", False),
         ([assigned("return_value___VERIFIER_nondet_int", integer(1), 3, LIBRARY.format(name="free"))], b"", True),
         ([own_model_input("strcmp")], b"", False),
+        ([own_model_input("leanc_memory")], b"", True),
         (
             allocation("malloc", requested(1), own_model_input("leanc_allocation_may_fail"), {**new_object(ONE_BYTE), "hidden": True}),
             record(ALLOCATION_ID, b"\x09", b"s"),
@@ -174,7 +182,7 @@ NOTHING_KNOWN = record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
     ],
     ids=[
         "malloc", "malloc fails", "no content", "content not shown", "calloc", "realloc", "library allocation", "library input", "free",
-        "own model", "own malloc", "own malloc with errno", "no site", "union",
+        "own model", "own memory function", "own malloc", "own malloc with errno", "no site", "union",
     ],
 )
 def test_allocations_and_values_that_cannot_be_taken_over(trace, data, exact):

@@ -5,7 +5,9 @@ from collections import Counter
 
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL
 from leanc.backends.counterexample import fingerprint
+from leanc.backends.inductive.loop_state import LOOP_STATE_DETAIL
 from leanc.backends.wp.compile_flags import unapplied_compile_flags
 from leanc.backends.wp.model_gaps import gaps_outside_editable_code
 from leanc.foundation.models import FailureReport, ReasonCode, StageResult, VerificationResult
@@ -15,6 +17,7 @@ from leanc.pipeline.reason_codes import refused_library_calls, stage_reason_code
 from leanc.specs.model import INDUCTIVE_GATE
 
 PROOF_GATES = ("wp", "lean", INDUCTIVE_GATE)
+DETAILS_NO_CONTRACT_REPAIRS = (EVALUATION_ORDER_DETAIL, UNKNOWN_POINTERS_DETAIL, LOOP_STATE_DETAIL, CONTRADICTION_DETAIL)
 STAGES_PROGRESSING_BY_REASON_CODES = (INDUCTIVE_GATE,)
 INCONCLUSIVE_FAILURE_KINDS = ("unwind", "vacuity")
 _DEFINITE_OUTCOMES = (Outcome.PASS, Outcome.FAIL)
@@ -149,9 +152,8 @@ def _proof_open_to_repair(stage: StageResult) -> bool:
         and stage.outcome is Outcome.INCONCLUSIVE
         and not unapplied_compile_flags(stage.details)
         and not gaps_outside_editable_code(stage.details)
-        and not stage.details.get(EVALUATION_ORDER_DETAIL)
+        and not any(map(stage.details.get, DETAILS_NO_CONTRACT_REPAIRS))
         and not refused_library_calls(stage)
-        and CONTRADICTION_DETAIL not in stage.details
     )
 
 

@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from leanc.rules.number_literals import canonical_number
+from leanc.rules.number_literals import canonical_number, is_rounded_twice_by_frama_c
 from leanc.rules.project_tokens import (
     END_OF_DIRECTIVE,
     END_OF_TEXT,
@@ -220,3 +220,14 @@ def test_an_inline_function_of_the_project_that_is_not_static_may_hide_its_body(
 )
 def test_an_outside_inline_function_may_hide_its_body_where_the_unit_uses_it(outside, project, omitted):
     assert inline_bodies_clang_may_omit(_tokens(project), _tokens(f"{outside}\n{project}")) is omitted
+
+
+@pytest.mark.parametrize("literal", ["0x1.00000100000001p0f", "0X1.00000100000001P0F", "0x100000100000001p-56f", "0x.ffffff7ffffffffp1f", "0x1p-9999f"])
+def test_a_hexadecimal_float_that_two_roundings_change_is_found(literal):
+    assert is_rounded_twice_by_frama_c(literal)
+
+
+@pytest.mark.parametrize("literal", ["0x1.8p1f", "0x.8p0f", "0x8.p0f", "0x1.fffffep127f", "0x1p-149f", "0x1.000001p0f", "0x1.000001000001p0f",
+                                     "0x1.00000100000001p0", "0x1.00000100000001p0L", "1.00000005960464484f", "0x1f", "0x0p0f", "x"])
+def test_a_number_that_one_rounding_gives_is_not_reported(literal):
+    assert not is_rounded_twice_by_frama_c(literal)

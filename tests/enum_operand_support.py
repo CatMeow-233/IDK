@@ -12,6 +12,7 @@ from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
 from leanc.foundation.models import Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.inserted_checks import CHECKED_VALUE, OUTSIDE_THE_ARRAY
 from leanc.toolchain.context import BackendContext
 
 TOOL_TIMEOUT_S = 240
@@ -50,8 +51,20 @@ PROLOGUE = "unsigned x = nondet_uint(), y = nondet_uint(); int i = (int)y;"
 
 OPTIONAL_CHECKS = ("unsigned-overflow", "conversion")
 
+_OUTSIDE = f'"{re.escape(OUTSIDE_THE_ARRAY)}"'
+_INDEX_CHECK_RE = re.compile(
+    rf"\(\{{ [\w ]+ {CHECKED_VALUE} = \((?P<held>(?:(?!{CHECKED_VALUE}).)*)\); __CPROVER_assert\([^\"]*, {_OUTSIDE}\); {CHECKED_VALUE}; \}}\)"
+    rf"|\(__CPROVER_assert\(\((?P<sum>[^\"]*?)\) >= 0 [^\"]*, {_OUTSIDE}\), \((?P=sum)\)\)",
+    re.DOTALL,
+)
 _RESULT_RE = re.compile(r"^\[[^\]]+\] line \d+ (?P<form>.*): (?P<verdict>SUCCESS|FAILURE)$", re.MULTILINE)
 _OVERFLOW_RE = re.compile(r"^\[form_(?P<form>\d+)\.overflow\.\d+\] line \d+ (?P<kind>.*?) in .*: FAILURE$", re.MULTILINE)
+
+
+def without_index_checks(text: str) -> str:
+    while (shorter := _INDEX_CHECK_RE.sub(lambda check: check["held"] or check["sum"], text)) != text:
+        text = shorter
+    return text
 
 
 def is_refused_at(problem: object, line: int, why: str) -> bool:
@@ -102,9 +115,9 @@ class DirectRuns:
         return self.ctx.run(argv, limits=limits)
 
 
-def converted(ctx: BackendContext, text: str) -> tuple[str | ToolProblem, list[list[str]]]:
+def converted(ctx: BackendContext, text: str, checks: tuple[str, ...] = ()) -> tuple[str | ToolProblem, list[list[str]]]:
     runs = DirectRuns(ctx, [])
-    return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", runs).text, runs.argvs
+    return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", runs, checks).text, runs.argvs
 
 
 def _cbmc_output(directory: Path, text: str, *options: str) -> str:

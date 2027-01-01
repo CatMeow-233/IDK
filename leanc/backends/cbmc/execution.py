@@ -4,7 +4,8 @@ import os
 import signal
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
+from itertools import chain, count
 from pathlib import Path
 from typing import Literal, NamedTuple
 
@@ -14,14 +15,14 @@ from leanc.backends.cbmc.output import CbmcOutput, interpret_output
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, trusted_tool_terminating_signal
 from leanc.foundation.models import Diagnostic, ToolInvocation
-from leanc.foundation.runner import Limits, ProcResult
+from leanc.foundation.runner import MIB, Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.specs.model import VerificationConfig
 from leanc.toolchain.context import BackendContext
 
 STAGE = "cbmc"
 TOOL = "cbmc"
-MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+MAX_OUTPUT_BYTES = 256 * MIB
 MAX_LISTED_ITEMS = 3
 GATE_WALL_SECONDS_PER_CPU_SECOND = 8
 OUT_OF_MEMORY_MARKERS = ("out of memory", "bad_alloc", "cannot allocate memory", "memory exhausted")
@@ -33,6 +34,13 @@ INVARIANT_REPORT_FIELDS = ("File:", "Condition:", "Reason:")
 MAX_INVARIANT_FIELD_CHARS = 300
 INTERNAL_ERROR_RULE = "cbmc-internal-error"
 STOPPED_RUN_RULE = "cbmc-stopped-run"
+MEMORY_REMEDY = (
+    "use fewer or shorter nondet_ inputs in the harness or a smaller unwind, then raise memory_mb. Three things cost most, where the program "
+    "does them: a copy whose size or place is no constant into an object of more than a few hundred bytes (verify with a smaller size "
+    "constant); such a copy into a buffer that grows, while the program makes heap records behind a condition or more than 8 of them (make "
+    "them without a condition, or as variables); and a goto back out of a loop, which multiplies the rounds of both (write one loop, or "
+    "give one of the two its own bound in verification.unwindset)"
+)
 
 ExpectedSection = Literal["result", "goals"]
 
@@ -48,6 +56,7 @@ FRONTEND_FAILURES = (
     FrontendFailure(
         "CONVERSION ERROR", "could not type-check / convert the program (CONVERSION ERROR)", "conversion-error"
     ),
+    FrontendFailure("too many addressed objects", "needs a larger verification.object_bits in the spec (8 if not set)", "object-bits"),
 )
 FRONTEND_ERROR_MARKERS = tuple(failure.marker for failure in FRONTEND_FAILURES)
 
@@ -84,24 +93,24 @@ def cbmc_limits(ctx: BackendContext) -> Limits:
     )
 
 
+def new_raw_file(ctx: BackendContext, stem: str) -> Path:
+    numbers = chain([""], (f"-{number}" for number in count(2)))
+    return next(path for number in numbers if not (path := ctx.raw_dir / f"{stem}{number}.json").exists())
+
+
 def snapshot_cwd(ctx: BackendContext) -> Path:
     return Path(os.path.abspath(ctx.snapshot_dir))
 
 
 def execute_cbmc(
-    ctx: BackendContext, mode: Mode, limits: Limits, inputs: Sequence[str], selected: Sequence[str] = ()
+    ctx: BackendContext, mode: Mode, limits: Limits, inputs: Sequence[str], log_name: str, selected: Sequence[str] = ()
 ) -> CbmcRun:
     argv = build_cbmc_argv(ctx, mode=mode, inputs=inputs, selected=selected)
     proc = ctx.run(argv, limits=limits, cwd=snapshot_cwd(ctx))
-    raw_path = ctx.raw_dir / f"cbmc-{mode}.json"
+    raw_path = new_raw_file(ctx, f"cbmc-{mode}")
     raw_path.write_text(proc.stdout, encoding="utf-8")
     raw_ref = ctx.relrun(raw_path)
-    notes = [f"output truncated at {limits.max_output_bytes} bytes"] if proc.output_truncated else []
-    logged = proc
-    if mode == "paths":
-        logged = replace(proc, stdout="")
-        notes.append(f"standard output: {raw_ref}")
-    invocation = logged.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, mode), note="; ".join(notes) or None)
+    note = f"output truncated at {limits.max_output_bytes} bytes" if proc.output_truncated else None
     return CbmcRun(
         mode=mode,
         argv=list(argv),
@@ -109,7 +118,7 @@ def execute_cbmc(
         raw_path=raw_path,
         raw_ref=raw_ref,
         output=interpret_output(proc.stdout),
-        invocation=invocation,
+        invocation=proc.to_invocation(TOOL, ctx.run_dir, log_name, note, stdout_path=raw_ref),
     )
 
 
@@ -269,7 +278,7 @@ def tool_problem(run: CbmcRun, limits: Limits, ctx: BackendContext, *, expect: E
     if out_of_memory and _verdicts_unusable(output, section):
         return ToolProblem(
             Outcome.ERROR,
-            f"{what} ran out of memory (verification.memory_mb={verification.memory_mb}): "
+            f"{what} ran out of memory (verification.memory_mb={verification.memory_mb}); {MEMORY_REMEDY}: "
             f"{messages_excerpt(output, proc.stderr)}",
             error_diagnostics(output, "out-of-memory"),
         )

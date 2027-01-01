@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j3-end-of-another-object
+version: 1
+title: end of one buffer compared with the start of another
+requirement: |
+  Tell whether two buffers are the same; two different ones never are.
+language: {name: c, standard: c17}
+target:
+  function: w_same
+  signature: "int w_same(const char *first, size_t length, const char *second)"
+  returns: {type: "int", description: "0 for two different buffers"}
+contract:
+  postconditions:
+    - {id: POST1, text: "0 for two different buffers"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 4
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

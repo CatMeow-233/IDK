@@ -65,6 +65,7 @@ def checker_request(
 
 CHECKER_SOURCE = """\
 import Lean.CoreM
+import Lean.Replay
 import Lean.Util.CollectAxioms
 
 namespace LeancCheck
@@ -182,8 +183,19 @@ def kernelOptions : Options := {}
 def addChecked (env : Environment) (decl : Declaration) : Except Kernel.Exception Environment :=
   env.addDeclCore (Core.getMaxHeartbeats kernelOptions).toUSize (maxRecDepth.get kernelOptions).toUSize decl none
 
-def check (env : Environment) (dups : NameMap (Array ConstantInfo)) (idx : Nat) (stmt proof specMod : Name)
-    (proofMods : Array Name) : IO Report := do
+def replayed (env : Environment) (projectMods : Array Name) : IO (Except String Environment) := do
+  let mut toolchain : Array Import := #[]
+  let mut constants : Std.HashMap Name ConstantInfo := {}
+  for (m, md) in env.header.moduleNames.zip env.header.moduleData do
+    if nameMem m projectMods then
+      toolchain := toolchain ++ md.imports.filter (fun i => !nameMem i.module projectMods)
+      for ci in md.constants do constants := constants.insert ci.name ci
+  let base ← importModules toolchain {} (trustLevel := 0) (loadExts := false)
+  try return .ok (.ofKernelEnv (← base.toKernelEnv.replay constants))
+  catch e => return .error ("the kernel refuses a declaration of the compiled modules: " ++ toString e)
+
+def check (env : Environment) (fresh : Except String Environment) (dups : NameMap (Array ConstantInfo)) (idx : Nat)
+    (stmt proof specMod : Name) (proofMods : Array Name) : IO Report := do
   let modOf := fun (c : Name) => (env.getModuleIdxFor? c).map (fun i => env.header.moduleNames[i.toNat]!)
   let some sci := env.find? stmt | return { idx, status := "spec-error", detail := "the statement is not defined" }
   unless (modOf stmt).any (fun m => Name.beq m specMod) do
@@ -217,13 +229,15 @@ def check (env : Environment) (dups : NameMap (Array ConstantInfo)) (idx : Nat) 
     return { idx, status := "unproved", detail := "the proof constant has universe parameters" }
   let chk := Name.mkStr `LeancCheck ("check_" ++ Nat.repr idx)
   let decl := Declaration.thmDecl { name := chk, levelParams := [], type := mkConst stmt, value := mkConst proof }
-  let checked ← match addChecked env decl with
-    | .ok checked => pure checked
-    | .error e =>
-      return { idx, status := "unproved", detail := "the kernel rejected the proof for the approved statement: " ++
-               (← (e.toMessageData kernelOptions).toString) }
-  let (axs, miss, unsafes, n) := walk checked dups proof
-  let axs := union axs (axiomsOf checked proof)
+  let (axs, miss, unsafes, n) := walk env dups proof
+  let axs := union axs (axiomsOf env proof)
+  if miss.isEmpty && unsafes.isEmpty then
+    match fresh with
+    | .error refusal => return { idx, status := "unproved", detail := refusal }
+    | .ok fresh =>
+      if let .error e := addChecked fresh decl then
+        return { idx, status := "unproved", detail := "the kernel rejected the proof for the approved statement: " ++
+                 (← (e.toMessageData kernelOptions).toString) }
   return { idx, status := "checked", detail := "", axs, miss, unsafes, walked := n }
 
 def nameClash (msg : String) : Bool :=
@@ -284,10 +298,11 @@ def main (args : List String) : IO UInt32 := do
   unless repeated.isEmpty do
     IO.println (importError req.nonce ("a compiled module stores a constant twice: " ++ moduleList repeated))
     return 0
+  let fresh ← replayed env projectMods
   let dups := duplicateCopies env projectMods
   let mut i := 0
   for (stmt, proof) in req.theorems do
-    let r ← check env dups i stmt proof req.specMod req.proofMods
+    let r ← check env fresh dups i stmt proof req.specMod req.proofMods
     IO.println (render req.nonce r)
     i := i + 1
   return 0

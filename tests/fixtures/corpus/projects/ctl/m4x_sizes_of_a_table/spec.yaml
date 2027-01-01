@@ -1,0 +1,42 @@
+leanc_spec: 1
+spec_id: m4x-sizes-of-a-table
+version: 1
+title: Sizes from an offset with an index and from a compound literal
+requirement: |
+  Allocate count keys and two marks for each, write the last byte and the last mark and return their sum.
+language: {name: c, standard: c17}
+target:
+  function: table_marked
+  signature: "int table_marked(size_t count)"
+  params:
+    - {name: count, type: "size_t", description: "number of keys"}
+  returns:
+    type: int
+    description: "7, or -1 without memory"
+contract:
+  preconditions:
+    - {id: PRE1, text: "count is at least 1"}
+  postconditions:
+    - {id: POST1, text: "the result is 7"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/table.c]
+  headers: [include/table.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_table.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

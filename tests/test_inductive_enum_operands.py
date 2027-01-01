@@ -15,13 +15,19 @@ from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.program_inputs import converted_unit_path, prepare_inputs
 from leanc.backends.cbmc.text_agreement import Agreement
 from leanc.backends.inductive import run_inductive
+from leanc.backends.inductive.harness_narrowing import PRE_CALL_WRITE_RULE
+from leanc.backends.inductive.harness_operands import converted_harness
 from leanc.backends.inductive.preprocess import NO_CONVERTED_TEXT
+from leanc.backends.inductive.program import BuildMode
+from leanc.backends.inductive.steps import ToolSteps
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.float_conversions import OUT_OF_RANGE
+from leanc.rules.float_quotients import DIVISOR
+from leanc.rules.pointer_checks import FIRST
 from leanc.toolchain.context import BackendContext
 
 pytestmark = [pytest.mark.usefixtures("needs_cbmc"), pytest.mark.usefixtures("needs_toolchain")]
@@ -58,6 +64,22 @@ SOURCE_WITH_A_BIT_FIELD = SOURCE.replace(MODES, STATE).replace(
     "enum tally_mode mode = x == 7 ? TALLY_ON : TALLY_OFF;", "struct tally_state state = {0};"
 )
 ALWAYS_IN_C = "(state.level = (unsigned)n) - 8 < 0"
+OPTIONAL_CHECKS = ("unsigned-overflow", "conversion", "float-overflow", "nan", "enum-range")
+COVERED_BY_OPTIONAL_CHECKS = f"""{STATE}
+enum tally_mode {{ TALLY_OFF, TALLY_ON }}; struct tally_view {{ enum tally_mode mode; }};
+double tally_harness(struct tally_state *state, struct tally_view *view, unsigned n, double x, double y)
+{{
+    state->level = n; view->mode = (enum tally_mode)(int)(-n); if (view->mode == TALLY_ON) n++; return (float)(x * y);
+}}
+"""
+CLAIMED_CALL = "int c = tally_below(a, n, nondet_int());"
+CHECKED_BEFORE_THE_CALL = """int cells[2] = {0};
+        int *at = nondet_bool() ? cells : cells + 1;
+        float one = nondet_bool() ? 1.0f : 3.0f;
+        float half = nondet_bool() ? 0.25f : 4.0f;
+        int same = at == cells;
+        float ratio = one / half;
+        int c = tally_below(a, n, (int)(one / half) + same + (at != cells));"""
 FITS_INT = "(int)(x > 3 ? 3.5 : 1.5) < 0"
 LEAVES_INT = "(int)(x * 4294967296.0) != 0"
 
@@ -127,6 +149,15 @@ def test_a_floating_point_value_of_the_harness_is_checked_too(tmp_path):
         assert result.outcome is outcome and (OUT_OF_RANGE in result.summary) is (outcome is not Outcome.PASS), result.summary
 
 
+def test_code_that_lean_c_inserts_before_the_claimed_call_is_no_write_of_the_harness(tmp_path):
+    honest = _gate(_context(tmp_path / "honest", NEVER_IN_C, RETURN_ONLY.replace(CLAIMED_CALL, CHECKED_BEFORE_THE_CALL)))
+    assert honest.outcome is Outcome.PASS, honest.summary
+    checked = [text.read_text(encoding="utf-8") for text in (tmp_path / "honest").rglob("trusted_1_harness.i")]
+    assert {text.count(f"{name} = (") for text in checked for name in (FIRST, DIVISOR)} == {2}
+    narrowed = _gate(_context(tmp_path / "narrowed", NEVER_IN_C, RETURN_ONLY.replace(CLAIMED_CALL, f"n = 1; {CLAIMED_CALL}")))
+    assert narrowed.outcome is Outcome.ERROR and PRE_CALL_WRITE_RULE in narrowed.summary, narrowed.summary
+
+
 def test_the_harness_is_compared_and_its_assumptions_are_listed_as_it_writes_them(tmp_path):
     assumption = "mode <= TALLY_ON"
     declaration = f"{MODES}\nint main(void)"
@@ -166,3 +197,12 @@ def test_an_editable_unit_the_cbmc_gate_did_not_convert_is_an_error(tmp_path):
     converted_unit_path(ctx, ctx.spec.sources.editable[0]).unlink()
     result = run_inductive(ctx)
     assert result.outcome is Outcome.ERROR and NO_CONVERTED_TEXT in result.summary
+
+
+def test_the_harness_gets_the_mandatory_checks_only(tmp_path):
+    def texts(checks: tuple[str, ...]) -> dict[BuildMode, str]:
+        data = tally_spec_data(BELOW, checks=list(checks))
+        steps = ToolSteps.start(tally_context(tmp_path / str(len(checks)), data=data, contracts=json.dumps({"loops": [CONTRACT]})))
+        return dict(converted_harness(steps, tmp_path / str(len(checks)), INDUCTIVE_HARNESS, COVERED_BY_OPTIONAL_CHECKS).texts)
+
+    assert texts(OPTIONAL_CHECKS) == texts(()) and "__CPROVER_assert" not in texts(OPTIONAL_CHECKS)[BuildMode.VERIFY]

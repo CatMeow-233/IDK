@@ -1,0 +1,48 @@
+leanc_spec: 1
+spec_id: m2x-loop-over-a-block
+version: 1
+title: A loop over a block of pairs with an exit that is never taken
+requirement: |
+  Order each of the n pairs; return 0, or 1 when limit is negative.
+language: {name: c, standard: c17}
+target:
+  function: pairs_order
+  signature: "int pairs_order(int *pairs, int n, int limit)"
+  params:
+    - {name: pairs, type: "int *", description: "2 * n values"}
+    - {name: n, type: "int", description: "number of pairs"}
+    - {name: limit, type: "int", description: "a negative limit stops the function"}
+  returns:
+    type: int
+    description: "0 when every pair is in order"
+contract:
+  preconditions:
+    - {id: PRE1, text: "pairs holds 2 * n values"}
+  postconditions:
+    - {id: POST1, text: "the first pair is in order"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/pairs.c]
+  headers: [include/pairs.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_pairs.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 6
+  timeout_s: 120
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [pairs_order]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

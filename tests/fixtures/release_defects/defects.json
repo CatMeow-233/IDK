@@ -1,0 +1,222 @@
+[
+  {
+    "id": "subnormal_quotient",
+    "units": [
+      "subnormal_quotient.c"
+    ],
+    "options": [],
+    "wrong": "a quotient with a subnormal dividend is rounded wrongly",
+    "shown_by": "value",
+    "upstream": "regression/cbmc/Float-div-subnormal",
+    "fixed_upstream": true,
+    "answer": "leanc/rules/float_quotients.py"
+  },
+  {
+    "id": "goto_out_of_a_block",
+    "units": [
+      "goto_out_of_a_block.c"
+    ],
+    "options": [],
+    "wrong": "a goto to a label behind a declaration or a temporary does not end the variables of the block it leaves",
+    "shown_by": "sanitizer",
+    "upstream": "pull 8092, release 6.0.0",
+    "fixed_upstream": true,
+    "answer": "leanc/rules/object_lifetimes.py"
+  },
+  {
+    "id": "goto_back_over_a_declaration",
+    "units": [
+      "goto_back_over_a_declaration.c"
+    ],
+    "options": [],
+    "wrong": "after a goto back over a declaration the code behind the goto reads the variable of another round",
+    "shown_by": "value",
+    "upstream": "",
+    "fixed_upstream": null,
+    "answer": "leanc/rules/object_lifetimes.py"
+  },
+  {
+    "id": "computed_goto",
+    "units": [
+      "computed_goto.c"
+    ],
+    "options": [],
+    "wrong": "the side effects in the target of a computed goto are dropped",
+    "shown_by": "value",
+    "upstream": "",
+    "fixed_upstream": null,
+    "answer": "leanc/rules/object_lifetimes.py"
+  },
+  {
+    "id": "goto_past_a_declaration",
+    "units": [
+      "goto_past_a_declaration.c"
+    ],
+    "options": [],
+    "wrong": "a goto past a declaration keeps the value that the declaration would have given",
+    "shown_by": "value",
+    "upstream": "pull 8091, release 6.0.0; regression/cbmc/declaration-goto",
+    "fixed_upstream": true,
+    "answer": "leanc/rules/skipped_declarations.py"
+  },
+  {
+    "id": "returned_array",
+    "units": [
+      "returned_array.c"
+    ],
+    "options": [],
+    "wrong": "the value that a call returns lives to the end of the block",
+    "shown_by": "standard",
+    "upstream": "pull 8363, release 6.1.0",
+    "fixed_upstream": true,
+    "answer": "leanc/rules/object_lifetimes.py"
+  },
+  {
+    "id": "literal_in_a_branch",
+    "units": [
+      "literal_in_a_branch.c"
+    ],
+    "options": [],
+    "wrong": "a compound literal in a branch without braces lives to the end of the enclosing block",
+    "shown_by": "standard",
+    "upstream": "",
+    "fixed_upstream": null,
+    "answer": "leanc/rules/object_lifetimes.py"
+  },
+  {
+    "id": "detached",
+    "units": [
+      "detached_count.c",
+      "detached_level.c",
+      "detached_main.c"
+    ],
+    "options": [],
+    "wrong": "a static name in one file gives every other file an own copy of an object they share",
+    "shown_by": "value",
+    "upstream": "pull 8167; regression/cbmc/Linking9",
+    "fixed_upstream": true,
+    "answer": "leanc/backends/cbmc/shared_definitions.py"
+  },
+  {
+    "id": "string_literal_write",
+    "units": [
+      "string_literal_write.c"
+    ],
+    "options": [],
+    "wrong": "a write to a string literal is not reported",
+    "shown_by": "sanitizer",
+    "upstream": "regression/cbmc/String3 (known bug)",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/writable_literals.py"
+  },
+  {
+    "id": "row_behind_a_row",
+    "units": [
+      "row_behind_a_row.c"
+    ],
+    "options": [],
+    "wrong": "a store through a pointer that leaves an array inside a struct is lost",
+    "shown_by": "value",
+    "upstream": "regression/cbmc/Pointer_array8 (a cast pointer only)",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/member_arrays.py"
+  },
+  {
+    "id": "strcat_behind_a_member",
+    "units": [
+      "strcat_behind_a_member.c"
+    ],
+    "options": [],
+    "wrong": "the model of strcat loses what it writes behind an array inside a struct",
+    "shown_by": "value",
+    "upstream": "",
+    "fixed_upstream": false,
+    "answer": null
+  },
+  {
+    "id": "copy_of_words",
+    "units": [
+      "copy_of_words.c"
+    ],
+    "options": [],
+    "wrong": "a memcpy of a size that is not constant changes no element when it ends between two elements",
+    "shown_by": "value",
+    "upstream": "regression/cbmc/byte_update20",
+    "fixed_upstream": true,
+    "answer": "leanc/data/runtime/library_models.c"
+  },
+  {
+    "id": "unsigned_negation",
+    "units": [
+      "unsigned_negation.c"
+    ],
+    "options": [
+      "--unsigned-overflow-check"
+    ],
+    "wrong": "the check for unsigned overflow of -x fails for 0 only",
+    "shown_by": "sanitizer",
+    "upstream": "regression/cbmc/overflow/unsigned_unary_minus.desc",
+    "fixed_upstream": true,
+    "answer": "leanc/rules/missing_checks.py"
+  },
+  {
+    "id": "order_of_evaluation",
+    "units": [
+      "order_of_evaluation.c"
+    ],
+    "options": [],
+    "wrong": "one order of evaluation only: a plain operand is read after every call",
+    "shown_by": "value",
+    "upstream": "regression/cbmc/Eval_Order2 (not planned)",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/evaluation_order.py"
+  },
+  {
+    "id": "address_as_a_number",
+    "units": [
+      "address_as_a_number.c"
+    ],
+    "options": [],
+    "wrong": "every object starts at an aligned address",
+    "shown_by": "value",
+    "upstream": "regression/cbmc/Pointer_comparison1 (known bug)",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/address_values.py"
+  },
+  {
+    "id": "volatile_read",
+    "units": [
+      "volatile_read.c"
+    ],
+    "options": [],
+    "wrong": "a volatile object is read as ordinary memory",
+    "shown_by": "value",
+    "upstream": "regression/cbmc/Volatile1 (known bug)",
+    "fixed_upstream": false,
+    "answer": null
+  },
+  {
+    "id": "larger_block",
+    "units": [
+      "larger_block.c"
+    ],
+    "options": [],
+    "wrong": "a block of the heap is larger than its size when a sizeof in the size is cast to a narrower type",
+    "shown_by": "sanitizer",
+    "upstream": "src/goto-symex/symex_builtin_functions.cpp, symex_allocate",
+    "fixed_upstream": false,
+    "answer": "leanc/data/runtime/library_models.c"
+  },
+  {
+    "id": "exit_of_a_do_loop",
+    "units": [
+      "exit_of_a_do_loop.c"
+    ],
+    "options": [],
+    "wrong": "the paths that left a do-while loop are lost when a jump out of the loop becomes certain in a later round",
+    "shown_by": "value",
+    "upstream": "src/goto-symex/symex_goto.cpp, skip dead instructions",
+    "fixed_upstream": false,
+    "answer": "leanc/rules/loop_exits.py"
+  }
+]

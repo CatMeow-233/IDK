@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w50-wp-sum-rounded-behind-extension
+version: 1
+title: "A float sum behind __extension__ that fits an int and rounds to a value that does not"
+requirement: |
+  Return the number of ticks after the delay.
+language: {name: c, standard: c17}
+target:
+  function: w_later
+  signature: "int w_later(float ticks)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

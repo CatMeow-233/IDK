@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: u-string-builder
+version: 1
+title: a string builder whose buffer doubles
+requirement: |
+  Append text, numbers and characters to a string that grows.
+language: {name: c, standard: c17}
+target:
+  function: sb_append
+  signature: "bool sb_append(struct strbuf *sb, const char *text)"
+  returns: {type: "bool", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 18
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

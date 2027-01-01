@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/pairs.c", "line": 7, "invariant": ["0 <= i", "i <= n", "differ == 0", "(i <= 1 && p == a + 2 * i) || (i > 1 && p == spare + 2 * (i - 2))"], "assigns": ["i", "p", "differ"], "decreases": "n - i"}]}

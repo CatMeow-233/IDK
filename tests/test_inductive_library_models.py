@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -7,16 +8,20 @@ from inductive_build_support import BOUNDED_HARNESS, CONTRACTS, INDUCTIVE_HARNES
 from inductive_replay_support import cbmc_checked
 from inductive_soundness_support import NO_LOOPS
 
+import leanc.backends.cbmc.library_models as model_choice
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
-from leanc.backends.cbmc.library_models import PADDING_COMPARED
-from leanc.backends.inductive import run_inductive
-from leanc.backends.inductive.library_calls import LIBRARY_CALLS_LABEL
+from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, BYTES_LOST, PADDING_COMPARED, WRONG_BLOCK_SIZE
+from leanc.backends.inductive import gate, run_inductive
+from leanc.backends.inductive.library_calls import FUNCTIONS_LABEL, LIBRARY_CALLS_LABEL
+from leanc.backends.inductive.problems import timed_out
 from leanc.backends.inductive.program import TRUSTED_LIBRARY_STEM
+from leanc.backends.inductive.runs import checked_run
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.pipeline.reason_codes import stage_reason_codes
+from leanc.rules.library_models import HAVOC_SLICE
 from leanc.specs.model import Spec
 from leanc.toolchain.context import VerifyOptions, make_context
 
@@ -27,7 +32,7 @@ HEADER_FILE = "include/w.h"
 SIGNATURE = "int w_put(int c)"
 HEADER = f"#ifndef W_H\n#define W_H\n{SIGNATURE};\n#endif\n"
 SOURCE = (
-    '#include "w.h"\n#include <stdio.h>\nstatic const int w_failed[1] = {{0}};\n'
+    '#include "w.h"\n#include <stdio.h>\nstatic const char w_failed[1] = {{0}};\n'
     "int w_put(int c)\n{{\n    int written = putchar({written});\n    if (written == EOF) {{\n        return -1;\n    }}\n"
     "    return w_failed[written != {written}];\n}}\n"
 )
@@ -40,7 +45,8 @@ HARNESS = (
 COMPARES_PADDING = (
     "    struct w_padded left = {{1, 2}}, right = {{1, 2}};\n    assert(memcmp(&left, &right, 1) == 0);\n".replace("{{", "{").replace("}}", "}")
 )
-COMPARISON_LINE = 14
+MAKES_A_SLICE_ARBITRARY = "    unsigned words[2] = {1, 2};\n    __CPROVER_havoc_slice(words, sizeof words);\n"
+REFUSED_LINE = 14
 
 
 STATIC_PUTCHAR = "static int putchar(int c) {{ return c; }}\n" + HARNESS.replace("#include <stdio.h>\n", "").replace("return 0;", "return putchar(0);")
@@ -108,11 +114,93 @@ def test_a_loop_of_an_own_model_is_no_obstacle(tmp_path, function, more):
     assert result.details["library_models"] == {"own": sorted([function, "putchar"]), "refused": []}
 
 
-def test_a_refused_call_of_the_inductive_harness_ends_the_gate_with_its_place(tmp_path):
-    result = _gate(tmp_path, "(unsigned char)c", COMPARES_PADDING)
-    assert result.outcome is Outcome.INCONCLUSIVE and PADDING_COMPARED in result.summary
+BLOCK = (
+    "    size_t n = (size_t)(c & 3) + 1;\n    char *block = malloc({size});\n    block[{last}] = 1;\n    assert(block[{last}] == 1);\n"
+    "    free(block);\n"
+)
+READ_RIGHT = BLOCK.format(size="n * sizeof(int)", last="4 * n - 1")
+HALF_IN_CBMC = BLOCK.format(size="n * 2 * sizeof(int)", last="8 * n - 1")
+LONGER_IN_CBMC = BLOCK.format(size="n * (unsigned char)sizeof(char[260])", last="4 * n")
+WITH_BLOCKS = HARNESS.replace("<stdio.h>", "<stdio.h>\n#include <stdlib.h>")
+CLEARED_BY_NOBODY = "int *w_cleared(int n) {{ return calloc((size_t)n, sizeof(int)); }}\nint main(void)"
+A_CALL_THAT_NEVER_RUNS = WITH_BLOCKS.replace("int main(void)", CLEARED_BY_NOBODY)
+A_SECOND_CLAIMED_CALL = "    r = w_put(c);\n"
+
+
+def _verify_runs(result: StageResult) -> int:
+    return sum(Path(run.stdout_path).name.startswith("inductive-verify") for run in result.invocations if run.stdout_path)
+
+
+@pytest.mark.parametrize(
+    "more, outcome, repeated",
+    [(READ_RIGHT, Outcome.PASS, False), (HALF_IN_CBMC, Outcome.PASS, True), (LONGER_IN_CBMC, Outcome.INCONCLUSIVE, True)],
+    ids=["read right", "half the size", "a longer block"],
+)
+def test_the_gate_repeats_a_misread_program_with_blocks_of_bytes(tmp_path, more, outcome, repeated):
+    result = _gate(tmp_path, "(unsigned char)c", more, harness=WITH_BLOCKS)
+    assert result.outcome is outcome, result.summary
+    assert (BLOCKS_OF_BYTES_NOTE in result.details["notes"]) == repeated
+    assert all("dereference failure" in failure.description for failure in result.failures)
+    assert result.details["library_models"]["own"] == ["malloc", "putchar"]
+    outputs = [Path(run.stdout_path).name for run in result.invocations if run.stdout_path]
+    assert [name for name in outputs if name.startswith("inductive-verify")] == ["inductive-verify.json", "inductive-verify-2.json"][: 1 + repeated]
+    assert _verify_runs(result) == 1 + repeated and FUNCTIONS_LABEL not in result.details["argv"]
+
+
+@pytest.mark.parametrize("more, own", [(READ_RIGHT, ["calloc", "malloc"]), ("", ["calloc"])], ids=["another one runs", "none runs"])
+def test_an_allocator_that_main_does_not_reach_has_no_size_to_show(tmp_path, more, own):
+    result = _gate(tmp_path, "(unsigned char)c", more, harness=A_CALL_THAT_NEVER_RUNS)
+    assert result.outcome is Outcome.PASS and result.details["library_models"]["own"] == [*own, "putchar"], result.summary
+    assert _verify_runs(result) == 1 and FUNCTIONS_LABEL in result.details["argv"]
+
+
+def test_an_allocator_without_a_size_check_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(model_choice, "BLOCK_SIZE_CHECK", "a check no allocator makes")
+    result = _gate(tmp_path, "(unsigned char)c", READ_RIGHT, harness=WITH_BLOCKS)
+    assert (result.outcome, result.summary, result.failures) == (Outcome.ERROR, WRONG_BLOCK_SIZE, [])
+
+
+def test_a_timed_out_run_is_not_repeated(tmp_path, monkeypatch):
+    monkeypatch.setattr(gate, "checked_run", lambda *given: replace(checked_run(*given), problem=timed_out("stopped")))
+    result = _gate(tmp_path, "(unsigned char)c", HALF_IN_CBMC, harness=WITH_BLOCKS)
+    assert result.outcome is Outcome.TIMEOUT and _verify_runs(result) == 1 and result.details["notes"] == []
+
+
+def test_a_run_that_counts_is_not_repeated(tmp_path):
+    result = _gate(tmp_path, "(unsigned char)c", A_SECOND_CLAIMED_CALL + READ_RIGHT, harness=WITH_BLOCKS)
+    assert result.outcome is Outcome.ERROR and "structural rules" in result.summary, result.summary
+    assert _verify_runs(result) == 1 and result.details["notes"] == []
+
+
+@pytest.mark.parametrize(
+    "more, summary", [(HALF_IN_CBMC, WRONG_BLOCK_SIZE), (LONGER_IN_CBMC, "")], ids=["half the size", "a longer block"]
+)
+def test_a_block_of_a_wrong_size_never_gives_a_verdict(tmp_path, monkeypatch, more, summary):
+    monkeypatch.setattr(model_choice, "BLOCKS_OF_BYTES", model_choice.BLOCKS_OF_ELEMENTS)
+    result = _gate(tmp_path, "(unsigned char)c", more, harness=WITH_BLOCKS)
+    assert (result.outcome, result.failures) == (Outcome.ERROR, []) and summary in result.summary, result.summary
+
+
+COPIES_WORDS = (
+    "    unsigned words[4] = {1, 2, 3, 4}, copy[4] = {0, 0, 0, 0};\n    size_t last = (size_t)(c & 3);\n"
+    "    memcpy(copy, words, (last + 1) * sizeof copy[0]);\n    assert(copy[last] == 0);\n"
+)
+
+
+def test_a_copy_into_an_array_of_the_harness_reaches_its_last_word(tmp_path):
+    result = _gate(tmp_path, "(unsigned char)c", COPIES_WORDS)
+    assert result.outcome is Outcome.INCONCLUSIVE, result.summary
+    assert Reason.PROPERTY_UNPROVED in {code.code for code in stage_reason_codes(result)}
+
+
+@pytest.mark.parametrize(
+    "function, more, reason", [("memcmp", COMPARES_PADDING, PADDING_COMPARED), (HAVOC_SLICE, MAKES_A_SLICE_ARBITRARY, BYTES_LOST)]
+)
+def test_a_refused_call_of_the_inductive_harness_ends_the_gate_with_its_place(tmp_path, function, more, reason):
+    result = _gate(tmp_path, "(unsigned char)c", more)
+    assert result.outcome is Outcome.INCONCLUSIVE and reason in result.summary
     (code,) = [code for code in stage_reason_codes(result) if code.code is Reason.UNMODELLED_CALLEE]
-    assert (code.location.file, code.location.line) == (INDUCTIVE_HARNESS, COMPARISON_LINE)
+    assert (code.location.file, code.location.line) == (INDUCTIVE_HARNESS, REFUSED_LINE)
     (refused,) = result.details["library_models"]["refused"]
     (problem,) = result.details[APPROVED_FILE_PROBLEMS]
-    assert refused["function"] == "memcmp" and problem in result.summary
+    assert refused["function"] == function and problem in result.summary

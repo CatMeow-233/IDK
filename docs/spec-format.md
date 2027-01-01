@@ -62,7 +62,7 @@ verification:                       # CBMC
   input_bounds:                     # 記錄用：原樣寫入報告；沒有工具拿它與 harness 比對，實際輸入由 harness 決定
     - {name: len, min: "0", max: "8"}
   malloc_may_fail: false            # true：malloc 可回傳 NULL（不能與 inductive 關卡一起使用）
-  object_bits: null
+  object_bits: null                 # 指標中用來區分物件的位元數；null：CBMC 預設 8（最多 256 個物件，字串常值也算）
   vacuity_check: true               # false → 結果只能是 UNKNOWN
   coverage: false                   # true：--cover location 執行不縮短時限，並逐檔列出覆蓋數與未覆蓋行
   timeout_s: 300                    # cbmc 與 inductive 關卡每次工具執行的 CPU 秒數（見下）
@@ -80,7 +80,8 @@ provenance: {origin: human}         # human | ai-draft（AI 草案）
 
 `verification.timeout_s` 乘上 `--timeout-scale` 後以 CPU 秒計（不足一秒進位），適用於 `cbmc` 與 `inductive` 關卡的每一次工具執行
 （cbmc、goto-cc、goto-instrument、gcc、clang），所以在忙碌的機器上等待其他程式不會用掉時限。牆鐘上限是它的四倍；從關卡開始算起過了八倍之後，每次執行只剩
-一倍（牆鐘）。觸及任一上限都是 `TIMEOUT`，訊息寫明是 CPU 時間還是牆鐘時間。其他關卡的 `timeout_s` 是牆鐘時間。
+一倍（牆鐘）。觸及任一上限都是 `TIMEOUT`，訊息寫明是 CPU 時間還是牆鐘時間；觸及上限時若還有其他工具同時執行（`--jobs`），會先單獨以完整上限重跑一次。
+其他關卡的 `timeout_s` 是牆鐘時間。
 
 CBMC 分析的規模記在 `details.cost`（每次執行的 `program_steps`、`conditions`、`variables`、`clauses`），這些數字與機器快慢無關。
 CBMC 的分析執行逾時時，診斷 `cbmc-stopped-run` 寫明停在哪個階段：
@@ -144,11 +145,13 @@ lean:                                      # Lean 4（可選；需要 lean 與 l
   timeout_s: 300
 ```
 
-Lean 關卡在沙箱中以 kernel 檢查證明（可信 checker 是只 import Lean 工具鏈模組（`Lean.CoreM`、`Lean.Util.CollectAxioms`）的獨立程式，以 `lean --run` 執行，用 `importModules`
-把編譯後的規格與證明模組當資料載入，不執行其中任何程式碼，證明檔無法改變 checker 的名稱解析），以 `leanchecker` 重新 replay，且只接受
+Lean 關卡在沙箱中以 kernel 檢查證明（可信 checker 是只 import Lean 工具鏈模組（`Lean.CoreM`、`Lean.Replay`、`Lean.Util.CollectAxioms`）的獨立程式，以 `lean --run` 執行，用 `importModules`
+把編譯後的規格與證明模組當資料載入，不執行其中任何程式碼，證明檔無法改變 checker 的名稱解析；規格與證明模組的所有宣告先在只含工具鏈模組的環境中由 kernel 重新檢查，證明再對照批准的敘述），以 `leanchecker` 重新 replay，且只接受
 `propext`、`Classical.choice`、`Quot.sound` 三個公理；`sorry`、`native_decide`、自訂 axiom 都會使定理「未證明」。關卡即將 PASS 時，toolchain 附帶的 `leanexport` 匯出每個證明
 與其依賴的所有宣告，再由第二個 kernel `con-ron`（與 Lean 的 kernel 沒有共用程式碼）從頭檢查，包括「證明的型別就是批准的敘述」：
 它拒絕 → `ERROR`（兩個 kernel 不一致）；工具不存在、逾時或它沒有給出判斷 → 仍然 PASS，assumptions 寫明「NOT re-checked」與原因。
+判決確定為 PASS 之後，關卡再以 Lean 的 `grind` 尋找前提互相矛盾的定理（這種定理的證明沒有說明任何事）：找到的列在摘要與 assumptions 中，
+每個定理的結果在 `details.theorems[i].hypotheses`（`contradictory`、`no contradiction found`、`not examined: <原因>`）。判決不會因此改變，找不到也不表示前提可以成立。
 向量 driver 必須在成功時印出恰好一行 `LEANC-VECTORS-CHECKED <n>`，不符時印 `LEANC-VECTOR-MISMATCH k=v ...`。
 Lean 結果是關於**模型**的，不會把 C 的判決提升為 `PROVED`。
 
@@ -200,6 +203,9 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
   CBMC 不會執行。harness 走不到的迴圈的契約是 `contract_rejected`（請移除它）。
 * 契約只是提案：CBMC 證明 invariant 在進入時成立、從任意滿足 invariant 的狀態走一步後仍成立、迴圈只寫入 assigns 列出的物件
   （包括被呼叫函式的寫入）、decreases 每步嚴格遞減；沒有任何子句被假設。
+* 迴圈透過指標寫入時，不要移動該指標，也不要把它（或以 `__CPROVER_object_whole` 涵蓋它的物件）列入 assigns：請移動索引（`p[i]`）。
+  迴圈移動指標來讀取時，每次迭代請在指標移動或記憶體改變之前完成所有讀取（例如 `p[0]`、`p[1]`）。
+  迴圈呼叫的函式不要使用靜態區域變數：請在檔案作用域宣告，並列入 assigns。違反時關卡是 `INCONCLUSIVE`（`gate_inconclusive`）。
 
 ### 子句文法
 
@@ -212,7 +218,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
   `unsigned long`、`size_t`、`uint32_t`…）。
 * `invariant` 中可用 `__CPROVER_loop_entry(<lvalue>)`（不可巢狀）。`assigns` 的每一項是 lvalue（名稱、成員、索引、`*p`），
   或 `__CPROVER_object_whole(<指標>)`、`__CPROVER_object_upto(<指標>, <位元組數>)`（逗號只能出現在這裡）。這三個內建名稱不能
-  出現在其他位置。
+  出現在其他位置。CBMC 無法讓範圍的每個位元組都變為任意值時，該契約是 `contract_rejected`：請直接寫該陣列（`m[row]`、`s->buf`）。
 * 拒絕：函式呼叫、指定與複合指定、`++` / `--`、`?:`、逗號運算子、取址 `&`、一元 `+`、`sizeof` 與其他 C 關鍵字、量詞
   （`__CPROVER_forall`、`__CPROVER_exists`）、大括號（statement expression、compound literal、區塊）、註解、digraph、浮點常數、
   字串與字元常值、轉型以外的型別名稱與非整數轉型、保留識別字（`__*`、`_[A-Z]*`）、以 `nondet_`、`LEANC_`、`leanc_` 開頭的名稱、
@@ -240,7 +246,29 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
 | `enum-range` | `--enum-range-check` | |
 
 強制檢查（`MANDATORY_CHECKS`）無法被規格關閉；實際啟用的檢查 = 強制檢查 + `verification.checks` + `contract.safety[].checks`。
-`conversion` 對轉換為列舉型別的值不產生檢查（CBMC 5.95.1）。
+CBMC 5.95.1 的檢查漏掉一部分錯誤（`tests/test_cbmc_check_agreement.py` 對每個運算子與算術型別逐一與 clang 的 sanitizer 比對）。Lean C 在 CBMC
+讀取的文字中加入檢查或明確的轉換，補上這些：
+
+| 類別 | CBMC 漏掉、由 Lean C 補上的 | 拒絕（`operand-types`，`TOOL_ERROR`） |
+|---|---|---|
+| `bounds` | 離開成員陣列或二維陣列一列、但仍在同一物件內的索引（`s.a[-1]`、`grid[r][-1]`、`p->a[4]`）；由 0 往下迴繞的 `size_t` 索引（`n` 為 0 時的 `own[n - 1]`）；`&t[i]`（`i` 可等於長度；`*&t[i]` 與 `(&t[i])->m` 不可） | 靜態初始值中落在陣列外、或不是數字而讀不出的成員陣列索引 |
+| `pointer` | | 由其他型別的指標得到的函式指標（`(int (*)(int))narrow`；CBMC 接受型別相近的函式）；轉換為以 `typeof` 寫出的指標型別 |
+| `div-by-zero` | 浮點數除以 `-0.0` | |
+| 所有強制類別 | CBMC 不計算的運算式：只有 `default` 的 `switch`、`return (void)t[i];`、`__builtin_prefetch` 的位址、`__builtin_expect` 的第二個引數 | |
+| 不屬於任何類別，每個規格都檢查 | 位元組既非 0 也非 1 的 `_Bool`：union 的成員，以及在轉換 `_Bool *` 的原始檔中的變數、陣列元素與 `*p`（`*(_Bool *)&byte`、`memcpy(&flag, &byte, 1)`）；宣告為 `inline` 而不帶 `static` 的函式，只要任一原始檔或 harness 轉換 `_Bool *` 就檢查。CBMC 把這樣的值當作真，編譯後的程式只看最低位元 | |
+| 不屬於任何類別，每個規格都檢查 | 寫入字串常值，不論經由哪個指標（`char *`、去掉 `const` 的型別轉換、`strchr` 的結果）或函式庫函式（`strcpy`、`memcpy`）。CBMC 丟棄這樣的寫入，編譯後的程式則當掉 | |
+| `unsigned-overflow` | 無號數的 `-x`（CBMC 的檢查方向相反：`x` 不為 0 時通過）；`-1u` 也是迴繞 | `offsetof(struct s, m[i - 1])` 這類非常數索引；位元欄位的宣告型別比計算型別寬時的 `+=`、`-=`、`*=` |
+| `conversion` | 放不進位元欄位的值、由位元欄位讀入較小型別的值、轉換為列舉型別的值；沒有同時要求 `unsigned-overflow` 時 `unsigned char` 與 `unsigned short` 的 `++`、`--` | 位元欄位的 `++`、`--` 與結果可能放不下的複合指定（請寫 `s.n = s.n + 1`）；`__builtin_choose_expr` 或 `_Generic` 中的位元欄位 |
+| `nan` | 0 乘以無限大（0 在左邊） | 浮點數的 `x *= y`（`y` 是有限的常數或整數時除外） |
+| `float-overflow` | `double` 轉換為 `float` 時變成無限大 | `f += d`（`float` 與 `double`） |
+| `enum-range` | 經指標讀取的列舉成員（`p->mode == ON`） | 經指標讀取、列舉型別沒有名稱的成員 |
+
+不在任何類別中：靜態初始值等常數運算式中的迴繞與截斷、無號數 `<<` 移出的位元（與 clang 的 `unsigned-integer-overflow` 相同）、數學函式的結果
+（`nan`、`float-overflow` 只看運算子與轉換）、由空指標算出而沒有存取的位址（`&p->m`）、整個 struct 的位元組以其他型別寫入後（`memcpy(&s, bytes, sizeof s)`）其 `_Bool` 成員的值、在另一個原始檔中轉換指標後才讀取的 `_Bool`。窄型別的 `++`、`--` 超出範圍時，CBMC 以
+`signed-overflow`（強制）或 `unsigned-overflow` 回報，雖然 C 先提升為 `int` 再轉換。`wp` 關卡以 Frama-C 的執行期守衛檢查 `unsigned-overflow` 與
+`conversion`；它不產生目標的寫法（無號數的 `-x`、負值轉換為較寬的無號型別、轉換為可能放不下該值的列舉型別、由列舉型別轉換為放不下其所有值的型別，複合指定中的轉換也算）在要求該類別時不會是 `PROVED`，並指明檔案與行；
+浮點值轉換為列舉型別，以及 Frama-C 丟棄的運算式（值未被使用：`(void)(7 / a);`、`n = (7 / a, 1);`、`*p++;`），不論要求哪些類別都不會是 `PROVED`；
+`memory-leak`、`pointer-primitive`、`enum-range` 不由 `wp` 檢查，會寫在它的假設中。
 可編輯單元與 harness 中每個由浮點值到整數型別的轉換都檢查範圍（NaN 或放不進該型別的值是反例），不需要 `conversion`；`conversion` 本身不回報 NaN。
 在靜態初始值、列舉常數等常數中，這種轉換只能用數字、列舉常數與 `+ - * /`（`sizeof` 等為 `TOOL_ERROR`），而且值必須放得進該型別。
 `inductive` 關卡只使用強制檢查（從任意狀態出發，合法的模運算環繞與洩漏沒有意義）；其他類別只有 `cbmc` 關卡的有界結果。
@@ -279,6 +307,10 @@ int main(void) {
   名稱帶括號的內建函式（`(__VERIFIER_assume)(n = 4)`；此時報告會寫明假設未列出）。
 * 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。實作通過之後，`leanc spec strength <spec>` 會列出測試與 harness 仍放行的小改動（見 trust-model.md）。
 * `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義；通過時報告會列出沒有任何執行到達的函式與行，可協助發現。
+* 指標用指定選物件，不要用假設：`view.cell = nondet_bool() ? first : second;`。`struct view v; LEANC_ASSUME(v.cell == first || v.cell == second);` 不告訴 CBMC 是哪個物件，
+  經由它的寫入會消失，所以關卡為 `INCONCLUSIVE`（`details.unknown_pointers`）；直接的 `LEANC_ASSUME(v.cell == first)` 可以，寫在 helper 函式裡則不行。
+  以分支選定（`if (v.cell != first) return 0;`），或同一個 helper 也用在斷言裡時，任意的指標還可能是另一個物件的結尾，正確的程式碼也會得到 `COUNTEREXAMPLE_FOUND`。
+* 記憶體區塊用 `malloc` 或 `calloc` 配置，不要直接呼叫 `__CPROVER_allocate`：CBMC 可能給它與要求不同的大小，所以 `cbmc` 與 `inductive` 關卡拒絕它（`TOOL_ERROR`）。
 * 會改變狀態的呼叫寫成獨立的敘述，再斷言結果：`int rc = pop(&q, &v);`，然後 `assert(rc == 0 && v == expected);`。用在不同變數上的兩個呼叫（`assert(push(&s, v) == model_push(&m, v))`）可以留在同一個斷言裡；`assert(q.count == pop(&q, &v))` 這類結果取決於 C 未規定的求值順序的運算式，會使 `cbmc` 與 `inductive` 關卡為 `INCONCLUSIVE`（見 README.zh-Hant.md「關卡規則」表的「求值順序（CBMC）」列）。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。
 * harness 與受保護標頭檔必須讓 clang 與 CBMC 讀到相同的程式：依 `__clang__`、`__GNUC__`、`__STDC_VERSION__`、`__OPTIMIZE__`、`__CPROVER__` 等巨集或 `__has_include` 選擇不同的程式碼、三字元序列、把 `__LINE__` 當作值使用且寫成跨多行的巨集呼叫、以及 harness 中的 `#line`，都會使 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，`project_text_differs`），`inductive` 關卡為 `ERROR`；只改變標註或診斷 pragma 的檢測通常可以通過（見 README.zh-Hant.md「關卡規則」表的「程式文字（CBMC）」列）。含 `wp` 關卡的規格中，受保護標頭檔也必須讓 clang 與 Frama-C 讀到相同的程式（Frama-C 不定義 `__GNUC__` 與 `__clang__`），否則 `wp` 為 `TOOL_ERROR`，只改變標註的檢測也不例外；`compile.defines` 或專案檔案若提供系統標頭檔或函式庫巨集會讀取的名稱（例如 `__WCHAR_TYPE__`、`SCHAR_MAX`、`_FORTIFY_SOURCE`），`wp` 同樣為 `TOOL_ERROR`（同表「程式文字與大小常數（WP）」列）。
@@ -376,6 +408,7 @@ sandbox: auto         # auto | none
 | `LEANC_LLM_TIMEOUT` | 請求逾時秒數 |
 | `LEANC_LLM_JSON_MODE=1` | 送出 `response_format: json_object` |
 | `LEANC_HOME` | 批准金鑰與帳本目錄（預設 `$XDG_CONFIG_HOME/leanc`，未設定 `XDG_CONFIG_HOME` 時為 `~/.config/leanc`） |
+| `LEANC_JOBS` | `--jobs`（一個關卡內最多同時執行幾次工具）的預設值 |
 | `LEANC_CLANG` / `LEANC_CBMC` | 指定工具路徑 |
 | `LEANC_GOTO_CC` / `LEANC_GOTO_INSTRUMENT` | 指定 `inductive` 關卡的 goto-cc 與 goto-instrument 路徑（必須與 cbmc 同為 5.95.1） |
 | `LEANC_CLANGXX` / `LEANC_FRAMAC` / `LEANC_LEAN` | 指定 clang++、frama-c（需 ≥ 27，含 WP）、lean 的路徑 |

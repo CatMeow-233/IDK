@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 from wp_support import PASS_CONSOLE, PASSING, fake_framac, fake_goal, make_project, variables_in_memory
 
+from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp import run_wp
 from leanc.backends.wp.argv import FRAMA_C_LIBC_VARIABLES, PROPERTY_REPORT_FLAG
 from leanc.backends.wp.assumptions import NOT_CHECKED_BY_RTE, NOT_PROVED_CLAUSES
@@ -20,7 +21,9 @@ from leanc.backends.wp.model_gaps import OVERRIDDEN_INITIALIZER
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Outcome, Status
 from leanc.pipeline.repair_progress import proof_repairable
+from leanc.rules.clang_tree import RefusedCode
 from leanc.rules.evaluation_order import UNFIXED_ORDER
+from leanc.rules.misread_annotations import DOUBLY_ROUNDED_LITERAL, GUARDED_LOOP_ASSIGNS
 from leanc.rules.unmodelled_c import BIT_FIELD, MEMBER_POINTER, VOLATILE_DROPPED
 
 UNION_WARNING = (
@@ -58,6 +61,16 @@ void fill(void *to, unsigned long n);
 int same(int a);
 """
 FILLED_C = '#include "add.h"\nint same(int a) { int x = a; fill(&x, sizeof x); return x; }\n'
+MISREAD_LITERAL = "0x1.00000100000001p0f"
+MISREAD_TEXT = f"""\
+# 1 "src/impl.c"
+int add(int a, int b) {{
+ float scale = {MISREAD_LITERAL};
+ /*@ loop invariant scale != {MISREAD_LITERAL};
+     for one: loop assigns a; */
+ while (a < b) a++;
+ return a + b; }}
+"""
 SAME_CONTRACT = "/*@ requires 0 <= a <= 10; assigns \\nothing; ensures \\result == a; */\nint same(int a);\n"
 MISREAD_C = """\
 #include "add.h"
@@ -131,6 +144,16 @@ def test_a_warning_not_known_to_be_harmless_blocks_the_proof_at_its_line(fake_fr
     assert not any(PROPERTY_REPORT_FLAG in run.argv for run in res.invocations)
 
 
+def test_a_syntax_tree_with_an_unreadable_constant_is_an_error(fake_framac, monkeypatch):
+    def refuse(gate, declarations):
+        raise RefusedCode("clang gave no value for LAST")
+
+    ctx = fake_framac(PASSING, PASS_CONSOLE)
+    monkeypatch.setattr(wp_gate, "gaps_in_code", refuse)
+    res = run_wp(ctx)
+    assert res.outcome is Outcome.ERROR and "clang gave no value for LAST" in res.summary
+
+
 @pytest.mark.parametrize(("place", "repairable"), [("src/impl.c:2", True), ("include/add.h:4", False)])
 def test_only_a_gap_in_editable_code_is_open_to_repair(fake_framac, place, repairable):
     res = run_wp(fake_framac(PASSING, UNION_WARNING.format(place=place) + PASS_CONSOLE))
@@ -200,6 +223,14 @@ def test_a_used_bit_field_of_a_system_header_is_a_gap_that_repair_cannot_close(t
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE, syntax_tree={"stdout": json.dumps(tree)}))
     assert res.outcome is Outcome.INCONCLUSIVE and f"{header}:2: bit-field 'version'" in res.summary
     assert not proof_repairable(_verified(res)) and variables_in_memory(res) == list(FRAMA_C_LIBC_VARIABLES)
+
+
+def test_text_that_frama_c_misreads_blocks_the_proof_at_its_line(fake_framac):
+    kept = MISREAD_TEXT.replace("{", "{{").replace("}", "}}")
+    res = run_wp(fake_framac(PASSING, PASS_CONSOLE, clang_text=MISREAD_TEXT, unit_text=kept, pass_text=kept))
+    assert res.outcome is Outcome.INCONCLUSIVE, res.summary
+    literal = DOUBLY_ROUNDED_LITERAL.format(MISREAD_LITERAL)
+    assert sorted((gap["line"], gap["problem"]) for gap in res.details["model_gaps"]) == [(2, literal), (3, literal), (4, GUARDED_LOOP_ASSIGNS)]
 
 
 @pytest.mark.parametrize(("answer", "outcome"), UNUSABLE_SYNTAX_TREES.values(), ids=UNUSABLE_SYNTAX_TREES)

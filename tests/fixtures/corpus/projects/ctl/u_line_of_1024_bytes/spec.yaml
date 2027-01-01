@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: u-line-of-1024-bytes
+version: 1
+title: append to a line buffer of 1024 bytes
+requirement: |
+  Append count characters and a final zero, or return -1 when they do not fit.
+language: {name: c, standard: c17}
+target:
+  function: w_append
+  signature: "int w_append(struct reader *reader, const char *text, size_t count)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the line ends with the appended characters and a zero"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, cbmc]

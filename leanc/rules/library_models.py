@@ -6,11 +6,17 @@ from collections.abc import Collection
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 
 __all__ = [
+    "BYTE_ARRAY_BUILT_INS",
     "ERRNO_FUNCTION",
     "FORMAT_ARGUMENT",
+    "HAVOC_SLICE",
+    "LOST_STORE",
     "MEASURED_MODELS",
+    "MEMORY_READERS",
+    "MEMORY_WRITERS",
+    "MOVING_ALLOCATOR",
+    "OWN_ALLOCATORS",
     "OWN_MODELS",
-    "OWN_MODELS_WHERE_ERRNO_IS_READ",
     "STRING_CONVERSION",
     "consumed_arguments",
     "own_models",
@@ -19,17 +25,24 @@ __all__ = [
 
 ERRNO_FUNCTION = "__errno_location"
 MOVING_ALLOCATOR = "realloc"
+MODEL_CALLED_BY = {"bzero": "memset", MOVING_ALLOCATOR: "malloc"}
+HAVOC_SLICE = "__CPROVER_havoc_slice"
+LOST_STORE = "no known object behind the pointer that a memory function writes through"
+BYTE_ARRAY_BUILT_INS: frozenset[str] = frozenset({"__CPROVER_array_copy", "__CPROVER_array_replace", "__CPROVER_array_set"})
 FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1}
+MEMORY_WRITERS: frozenset[str] = frozenset({"memcpy", "memmove", "memset", "__builtin_memset", HAVOC_SLICE})
+MEMORY_READERS: frozenset[str] = frozenset({"memcpy", "memmove", MOVING_ALLOCATOR})
+OWN_ALLOCATORS: frozenset[str] = frozenset({"malloc", "calloc"})
 OWN_MODELS: frozenset[str] = frozenset(
     {
         "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
         "fputs", "tolower", "toupper", "__atomic_test_and_set", *FORMAT_ARGUMENT,
+        *OWN_ALLOCATORS, *MEMORY_WRITERS,
     }
 )
-OWN_MODELS_WHERE_ERRNO_IS_READ: frozenset[str] = frozenset({"malloc", "calloc"})
 MEASURED_MODELS: frozenset[str] = frozenset(
     {
-        "malloc", "calloc", "free", "memcpy", "memmove", "memset", "__builtin_memset", "bzero",
+        "free", "bzero",
         "strlen", "strcpy", "strncpy", "strcat", "strchr", "strrchr",
         "abs", "labs", "llabs", "htonl", "htons", "ntohl", "ntohs",
         "fabs", "fabsf", "fabsl", "__builtin_fabs", "__builtin_fabsf", "__builtin_fabsl", "copysign", "copysignf", "copysignl",
@@ -53,20 +66,13 @@ CONVERSION_RE = re.compile(
 
 
 def own_models(called: Collection[str], defined: Collection[str]) -> frozenset[str]:
-    supplied = OWN_MODELS.intersection(called)
-    if ERRNO_FUNCTION in called:
-        supplied |= OWN_MODELS_WHERE_ERRNO_IS_READ.intersection(called)
-        if MOVING_ALLOCATOR in supplied and "malloc" not in defined:
-            supplied |= {"malloc"}
-    return supplied
+    needed = {model for caller, model in MODEL_CALLED_BY.items() if caller in called}
+    return OWN_MODELS.intersection(called) | needed.difference(defined)
 
 
 def refused_models(called: Collection[str]) -> frozenset[str]:
-    return frozenset(
-        name
-        for name in CBMC_LIBRARY_MODELS.intersection(called) - OWN_MODELS - MEASURED_MODELS
-        if not name.startswith(CPROVER_NAME_PREFIX)
-    )
+    unmeasured = CBMC_LIBRARY_MODELS.intersection(called) - OWN_MODELS - MEASURED_MODELS
+    return BYTE_ARRAY_BUILT_INS.intersection(called) | {name for name in unmeasured if not name.startswith(CPROVER_NAME_PREFIX)}
 
 
 def consumed_arguments(text: str) -> tuple[str, ...] | None:

@@ -304,7 +304,7 @@ def test_a_clang_run_without_a_result_is_named_with_its_outcome(tmp_path, failin
         return replace(proc, **change) if len(limits) == failing_run + 1 else proc
 
     text = "enum u { A, B };\nint f(enum u a) { return a - 1 > 0; }\n"
-    problem = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", run).text
+    problem = operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "enum", run, ()).text
     assert isinstance(problem, ToolProblem) and problem.outcome is outcome and shown in problem.summary, problem
     assert {given.max_output_bytes for given in limits} == {MAX_DUMP_BYTES}
 
@@ -403,6 +403,6 @@ def test_atomic_enum_objects_and_the_macros_of_gcc_are_read(tmp_path):
 
 
 def test_offsets_count_bytes(tmp_path):
-    text = 'enum u { A, B };\nconst char *s = "日本";\nint f(enum u a) { const char *t = "é"; return (a - 1 > 0) + (t == s); }\n'
+    text = 'enum u { A, B };\nconst char *s = "日本";\nint f(enum u a) { const char *t = "é"; return (a - 1 > 0) + (*t == *s); }\n'
     result, _ = converted(enum_context(tmp_path), text)
     assert result == text.replace("(a - 1", "(((unsigned int)(a)) - 1")

@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/p.c", "line": 7, "invariant": ["left <= x", "at == marks || at == other"], "assigns": ["left", "again", "at"], "decreases": "left"}]}

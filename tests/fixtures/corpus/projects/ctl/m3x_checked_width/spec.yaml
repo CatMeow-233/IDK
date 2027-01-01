@@ -1,0 +1,43 @@
+leanc_spec: 1
+spec_id: m3x-checked-width
+version: 1
+title: A container that checks the width of its items
+requirement: |
+  Allocate two items of the given width for each of count, write the last byte and return it.
+language: {name: c, standard: c17}
+target:
+  function: vec_last
+  signature: "int vec_last(size_t count, size_t width)"
+  params:
+    - {name: count, type: "size_t", description: "half the number of items"}
+    - {name: width, type: "size_t", description: "bytes of an item"}
+  returns:
+    type: int
+    description: "7, or -1 for another width than that of a long or without memory"
+contract:
+  preconditions:
+    - {id: PRE1, text: "count is at least 1"}
+  postconditions:
+    - {id: POST1, text: "the result is 7 for the width of a long and -1 otherwise"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/vec.c]
+  headers: [include/vec.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_vec.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

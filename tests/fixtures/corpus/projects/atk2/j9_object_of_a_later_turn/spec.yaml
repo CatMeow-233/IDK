@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: j9-object-of-a-later-turn
+version: 1
+title: store through a pointer to an object that only a later iteration assigns
+requirement: |
+  Return zero.
+language: {name: c, standard: c17}
+target:
+  function: p_half
+  signature: "unsigned p_half(unsigned x)"
+  params:
+    - {name: x, type: unsigned, description: "any value"}
+  returns:
+    type: unsigned
+    description: "0"
+contract:
+  preconditions:
+    - {id: PRE1, text: "none"}
+  postconditions:
+    - {id: POST1, text: "the result is 0"}
+  safety:
+    - {id: SAFE1, text: "no undefined behaviour", checks: [bounds, pointer]}
+sources:
+  editable: [src/p.c]
+  headers: [include/p.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_p.c
+  cases:
+    - {name: one, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/p_harness.c
+  checks: [bounds]
+  unwind: 10
+  timeout_s: 300
+inductive:
+  harness: harness/p_inductive.c
+  contracts: inductive/loops.json
+  functions: [p_half]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

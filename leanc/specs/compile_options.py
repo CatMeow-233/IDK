@@ -126,6 +126,23 @@ INCLUDE_PATH_PREFIXES = (
 WARNING_OPTION_PREFIX = "-W"
 DIAGNOSTIC_ONLY_FLAGS = frozenset({"-w", "--no-warnings", "-pedantic", "-pedantic-errors"})
 DEBUG_INFO_PREFIX = "-g"
+ONE_FILE_PREFIXES = ("-D", "-U", "-I", "-std=", "-O", "-m", "-l", "-L", "-T")
+ONE_FILE_FLAGS = frozenset({
+    "-g",
+    "-s",
+    "-fPIC",
+    "-fPIE",
+    "-fcommon",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-fno-common",
+    "-fno-strict-aliasing",
+    "-fshort-enums",
+    "-fsigned-char",
+    "-fstack-protector-strong",
+    "-funsigned-char",
+    "-fwrapv",
+})
 
 
 def sanitizer_control_flags(flags: list[str]) -> list[str]:
@@ -200,6 +217,10 @@ def is_forced_include_option(flag: str) -> bool:
 
 def is_debug_info_option(flag: str) -> bool:
     return flag.startswith(DEBUG_INFO_PREFIX)
+
+
+def writes_one_file(flag: str) -> bool:
+    return is_diagnostic_option(flag) or flag in ONE_FILE_FLAGS or flag.startswith(ONE_FILE_PREFIXES)
 
 
 def has_no_semantic_effect(flag: str) -> bool:

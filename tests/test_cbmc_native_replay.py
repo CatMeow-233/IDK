@@ -33,6 +33,7 @@ from leanc.backends.cbmc.replay_harness import declared_for_replay, read_harness
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, InputKind, Place, ValueKind, replay_inputs
 from leanc.backends.cbmc.replay_request import MAX_PATHS, MAX_REQUEST_BYTES
 from leanc.foundation.models import StageResult
+from leanc.foundation.runner import WALL_SECONDS_PER_CPU_SECOND
 from leanc.foundation.status import Outcome
 from leanc.rules.clang_tree import RefusedCode
 from leanc.toolchain.context import leanc_runtime_dir
@@ -250,6 +251,26 @@ def test_a_comparison_result_that_only_cbmc_chose_leaves_the_run_not_completed(t
     assert replayed(result)["not_completed"] == {NOT_TAKEN_OVER: replayed(result)["inputs"]}
 
 
+COPIED_BY_THE_LIBRARY = """int main(void)
+{
+    char from[2] = {nondet_char(), 1}, to[2] = {0, 0};
+    size_t n = nondet_size_t();
+    LEANC_ASSUME(n <= 2);
+    memcpy(to, from, n);
+    LEANC_REACH("called");
+    assert(to[1] == (n == 2) && twice(2) == 4);
+    return 0;
+}
+"""
+
+
+def test_a_copy_of_any_size_is_replayed_to_the_end(tmp_path, needs_toolchain):
+    result = run_cbmc(replay_project(tmp_path, "#include <string.h>\n" + COPIED_BY_THE_LIBRARY))
+    assert result.outcome is Outcome.PASS, result.summary
+    assert result.details["library_models"]["own"] == ["memcpy"]
+    assert replayed(result)["inputs"] > 0 and replayed(result)["not_completed"] == {}
+
+
 def test_a_program_that_never_ends_natively_is_not_completed(tmp_path, monkeypatch, needs_toolchain):
     monkeypatch.setattr(native_replay, "RUN_LIMIT_S", 1.0)
     source = '#include "p.h"\nint twice(int value)\n{\n    while (BIAS != 0) { }\n    return value * 2;\n}\n'
@@ -318,6 +339,7 @@ def test_a_value_that_is_not_taken_over_is_counted(tmp_path, needs_toolchain):
     assert result.outcome is Outcome.PASS and NOT_TAKEN_OVER in replayed(result)["not_completed"]
 
 
+OWN_HOOK = "void __sanitizer_cov_trace_const_cmp4(unsigned one, unsigned other)\n{\n    (void)(one + other);\n}\n"
 COUNTED_RELEASES = "static int released;\nvoid free(void *block)\n{\n    (void)block;\n    released++;\n}\n"
 
 
@@ -328,8 +350,9 @@ COUNTED_RELEASES = "static int released;\nvoid free(void *block)\n{\n    (void)b
         (SIMPLE.replace("assert(", "assert(__CPROVER_r_ok(&value, 4) && "), ("compile", "sanitizer", "cbmc"), "'__CPROVER_r_ok'"),
         (SIMPLE.replace("main(void)", "main(int argc, char **argv)"), ("compile", "sanitizer", "cbmc"), "main() takes parameters"),
         (COUNTED_RELEASES + SIMPLE.replace("assert(", "free(NULL);\n    assert(released == 1 && "), GATES, "defines free()"),
+        (OWN_HOOK + SIMPLE, GATES, "`__sanitizer_cov_trace_const_cmp4'"),
     ],
-    ids=["no sanitizer gate", "verifier function", "main with parameters", "a function that runs before main"],
+    ids=["no sanitizer gate", "verifier function", "main with parameters", "a function that runs before main", "a hook of the replay"],
 )
 def test_the_reason_for_no_replay_is_stated(harness, gates, reason, tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, harness, gates=gates))
@@ -352,9 +375,10 @@ def test_the_runtime_and_the_gate_name_the_same_codes():
     assert (codes["NO_RESULT"], codes["NOT_STARTED"]) == (native_replay.NO_RESULT_CODE, native_replay.NOT_STARTED_CODE)
     assert set(codes.values()) == set(STOPPED_BECAUSE)
     assert f"MAX_RUNS_CUT_SHORT = {native_replay.MAX_RUNS_CUT_SHORT} }};" in runtime
+    assert f"WALL_TIME_PER_CPU_TIME = {WALL_SECONDS_PER_CPU_SECOND}, " in runtime
     assert f"MAX_PATHS = {MAX_PATHS}, " in runtime and MAX_REQUEST_BYTES == 32 << 20 and "MAX_REQUEST_BYTES = 32 << 20" in runtime
     leaves = {name: value for name, value in re.findall(r"LEAF_(\w+) = '(.)'", runtime)}
-    assert leaves == {kind.name: kind.value for kind in ValueKind if kind not in (ValueKind.SIGNED, ValueKind.UNSIGNED)}
+    assert leaves == {kind.name: kind.value for kind in ValueKind if kind is not ValueKind.UNSIGNED}
     kinds = ", ".join(f"INPUT_{kind.name} = {kind.value}" for kind in InputKind)
     assert f"enum input_kind {{ {kinds} }};" in runtime and f"ALLOCATION_ID = {ALLOCATION_ID}," in runtime
 
@@ -407,9 +431,15 @@ def test_the_harness_gets_its_inputs_where_cbmc_chooses_them(tmp_path, needs_cla
     mapped = {spot for spot, number in variables.items() if number is not None}
     letters = [f"l{number}" for number in range(10)]
     assert mapped == {place(3, "own"), place(8, "a"), place(8, "c"), place(15, "wide"), place(17, "d"), *(place(19, name) for name in letters)}
-    assert re.findall(r"sizeof (l[0-9])\)", harness.text) == letters
+    assert re.findall(r"sizeof (l[0-9])\)", harness.text) == letters and harness.sites.valued_twice == frozenset()
     call = f"leanc_replay_input({variables[place(8, 'c')]}, (void *)&c, sizeof c);\n    static int kept;"
     assert call in harness.text and harness.text.count("\n") == text.count("\n") + 2
+
+
+def test_a_pointer_that_cbmc_starts_arbitrary_has_two_values_in_the_trace(tmp_path, needs_clang):
+    statements = "int *open, *set = 0, number; __CPROVER_assume(number == 3 && open == set);"
+    text = declared_for_replay(f'# 1 "harness/h.c"\nint main(void) {{ {statements} return 0; }}\n')
+    assert harness_sites(tmp_path, text).sites.valued_twice == {Place("harness/h.c", 1, "open")}
 
 
 @pytest.mark.parametrize("operator", ["=", "+="])

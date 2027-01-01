@@ -32,6 +32,7 @@ CHECK_FLAGS: dict[str, str] = {
 VACUITY_DEFINE = "-DLEANC_VACUITY_CHECK"
 UNWINDING_ASSERTIONS = "--unwinding-assertions"
 NO_SELF_LOOPS_TO_ASSUMPTIONS = "--no-self-loops-to-assumptions"
+SHOW_POINTS_TO_SETS = "--show-points-to-sets"
 COVERAGE_CRITERION = ("--cover", "location")
 PRINT_COVERING_PATHS = ("--show-test-suite", "--trace")
 MALLOC_MAY_FAIL_FLAGS = ("--malloc-may-fail", "--malloc-fail-null")
@@ -39,8 +40,9 @@ NO_MALLOC_MAY_FAIL_FLAG = "--no-malloc-may-fail"
 CBMC_DEFAULT_MALLOC_MAY_FAIL_MAJOR = 6
 _CBMC_MAJOR_RE = re.compile(r"^\s*(\d+)\.")
 
-Mode = Literal["verify", "vacuity", "coverage", "paths"]
-MODES: tuple[str, ...] = ("verify", "vacuity", "coverage", "paths")
+Mode = Literal["verify", "pointers", "vacuity", "coverage", "paths"]
+MODES: tuple[str, ...] = ("verify", "pointers", "vacuity", "coverage", "paths")
+VERIFY_MODES = ("verify", "pointers")
 COVER_MODES = ("coverage", "paths")
 
 
@@ -66,8 +68,8 @@ def _property_check_flags(spec: Spec) -> list[str]:
 def _mode_args(spec: Spec, mode: Mode) -> list[str]:
     if mode == "vacuity":
         return []
-    if mode == "verify":
-        return _property_check_flags(spec)
+    if mode in VERIFY_MODES:
+        return [*_property_check_flags(spec), SHOW_POINTS_TO_SETS]
     return [*COVERAGE_CRITERION, *(PRINT_COVERING_PATHS if mode == "paths" else ())]
 
 

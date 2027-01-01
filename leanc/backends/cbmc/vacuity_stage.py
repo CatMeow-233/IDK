@@ -12,12 +12,12 @@ from leanc.backends.cbmc.vacuity import evaluate_probes
 from leanc.backends.cbmc.vacuity_sites import site_failures, unreported_reason, unreported_sites
 from leanc.backends.counterexample.properties import is_reach_probe
 from leanc.foundation.models import Diagnostic, FailureReport, ToolInvocation
-from leanc.foundation.runner import Limits
+from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.specs.model import VerificationConfig
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["UNWIND_CUTOFF_SUFFIX", "VACUITY_DISABLED", "VacuityGate", "check_vacuity", "vacuity_run_wanted"]
+__all__ = ["UNWIND_CUTOFF_SUFFIX", "VACUITY_DISABLED", "VacuityGate", "check_vacuity", "start_vacuity", "vacuity_run_wanted"]
 
 VACUITY_DISABLED = "vacuity check disabled in spec; cannot exclude vacuous verification"
 UNWIND_CUTOFF_SUFFIX = " (possibly only because executions beyond the unwind bound were cut off)"
@@ -65,20 +65,37 @@ def _record_failures(gate: VacuityGate, failures: list[FailureReport]) -> None:
         )
 
 
-def _listed_probes(gate: VacuityGate) -> list[str] | ToolProblem:
+def _vacuity_argv(gate: VacuityGate, selected: Sequence[str] = ()) -> list[str]:
     if gate.inputs is None:
         raise ValueError("the CBMC translation units were not prepared")
+    return build_cbmc_argv(gate.ctx, mode="vacuity", inputs=gate.inputs.for_mode("vacuity"), selected=selected)
+
+
+def _probe_names(listing: ProcResult) -> list[str] | str:
+    listed = property_list(listing.stdout)
+    return listed if isinstance(listed, str) else [entry["name"] for entry in listed if is_reach_probe(entry)]
+
+
+def start_vacuity(gate: VacuityGate) -> None:
+    options = {"limits": gate.limits, "cwd": snapshot_cwd(gate.ctx)}
+
+    def run_over_the_probes(listing: ProcResult) -> None:
+        probes = _probe_names(listing)
+        if not isinstance(probes, str):
+            gate.ctx.ahead(_vacuity_argv(gate, probes), **options)
+
+    gate.ctx.ahead([*_vacuity_argv(gate), SHOW_PROPERTIES_FLAG], run_over_the_probes, **options)
+
+
+def _listed_probes(gate: VacuityGate) -> list[str] | ToolProblem:
     ctx = gate.ctx
-    argv = [*build_cbmc_argv(ctx, mode="vacuity", inputs=gate.inputs.for_mode("vacuity")), SHOW_PROPERTIES_FLAG]
-    proc = ctx.run(argv, limits=gate.limits, cwd=snapshot_cwd(ctx))
+    proc = ctx.run([*_vacuity_argv(gate), SHOW_PROPERTIES_FLAG], limits=gate.limits, cwd=snapshot_cwd(ctx))
     gate.invocations.append(proc.to_invocation(TOOL, ctx.run_dir, ctx.log_name(STAGE, PROPERTY_LIST_LOG)))
     problem = auxiliary_run_problem(PROPERTY_LIST_RUN, proc, gate.limits)
     if problem is not None:
         return problem
-    listed = property_list(proc.stdout)
-    if isinstance(listed, str):
-        return ToolProblem(Outcome.ERROR, f"{PROPERTY_LIST_RUN}: {listed}")
-    return [entry["name"] for entry in listed if is_reach_probe(entry)]
+    probes = _probe_names(proc)
+    return ToolProblem(Outcome.ERROR, f"{PROPERTY_LIST_RUN}: {probes}") if isinstance(probes, str) else probes
 
 
 def _run_over_the_probes(gate: VacuityGate) -> CbmcRun | ToolProblem:

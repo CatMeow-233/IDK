@@ -17,13 +17,18 @@ __all__ = [
     "ENUM_CONSTANT_DECL",
     "ENUM_DECL",
     "ENUM_WORD",
+    "EXTENSION",
     "FIELD_DECL",
     "INT",
     "INTEGERS",
+    "IMPLICIT_CAST",
     "INITIALISER_LIST",
     "INT_BITS",
     "MEMBER",
     "PARENTHESES",
+    "POINTER_CAST",
+    "SELECTIONS",
+    "TRANSLATION_UNIT",
     "TYPEDEF_DECL",
     "UNSIGNED_INT",
     "IntegerType",
@@ -36,6 +41,7 @@ __all__ = [
     "enumerators_of",
     "has_source",
     "hidden_definitions",
+    "holds",
     "integer_types",
     "nodes",
     "parsed_tree",
@@ -45,6 +51,8 @@ __all__ = [
     "spelled_type",
     "typedefs_of",
     "types_defined_inside",
+    "without_casts",
+    "without_parentheses",
     "wrapped",
 ]
 
@@ -57,9 +65,12 @@ BIT_FIELD_MARK = "isBitfield"
 CONSTANT_EXPR = "ConstantExpr"
 IMPLICIT_CAST = "ImplicitCastExpr"
 CASTS = frozenset({IMPLICIT_CAST, "CStyleCastExpr"})
+POINTER_CAST = "BitCast"
 COMPOUND_ASSIGNMENT = "CompoundAssignOperator"
 PARENTHESES = "ParenExpr"
+EXTENSION = "__extension__"
 MEMBER = "MemberExpr"
+SELECTIONS = frozenset({"ChooseExpr", "GenericSelectionExpr"})
 INITIALISER_LIST = "InitListExpr"
 ARM_OF_A_TYPE_SELECTION = "associationKind"
 ENUM_WORD = "enum"
@@ -100,7 +111,7 @@ class IntegerType:
 INTEGERS = {
     kind.name: kind
     for kind in (
-        IntegerType("void", 0), IntegerType("_Bool", 1, False), IntegerType("char", 8), IntegerType("short", 16), IntegerType("int", 32),
+        IntegerType("_Bool", 1, False), IntegerType("char", 8), IntegerType("short", 16), IntegerType("int", 32),
         IntegerType("signed char", 8), IntegerType("unsigned char", 8, False), IntegerType("unsigned short", 16, False),
         IntegerType("unsigned int", 32, False), *(IntegerType(f"{sign}{name}", 64, not sign) for sign in ("", "unsigned ") for name in LONG_TYPES),
     )
@@ -109,6 +120,10 @@ WIDE_INTEGERS = {
     kind.name: kind for kind in (IntegerType("__int128", 128), IntegerType("unsigned __int128", 128, signed=False))
 }
 INT, UNSIGNED_INT, BOOL = INTEGERS["int"], INTEGERS["unsigned int"], INTEGERS["_Bool"]
+
+
+def holds(values: range, others: range) -> bool:
+    return values.start <= others.start and others.stop <= values.stop
 
 
 def integer_types(*, char_is_unsigned: bool) -> dict[str, IntegerType]:
@@ -129,13 +144,13 @@ class Wrap:
 
 def wrapped(text: str, wraps: Iterable[Wrap]) -> str:
     data = text.encode("utf-8")
-    edits = [edit for order, wrap in enumerate(wraps) for edit in (
+    edits = [edit for order, wrap in enumerate(dict.fromkeys(wraps)) for edit in (
         (wrap.begin, 1, -wrap.end, order, wrap.opening), (wrap.end, 0, -wrap.begin, -order, wrap.closing)
     )]
     pieces: list[bytes] = []
     position = 0
     for offset, *_, inserted in sorted(edits):
-        pieces += [data[position:offset], inserted.encode("ascii")]
+        pieces += [data[position:offset], inserted.encode("utf-8")]
         position = offset
     return b"".join([*pieces, data[position:]]).decode("utf-8")
 
@@ -162,6 +177,18 @@ def nodes(root: dict, below: Callable[[dict], list[dict]] = children) -> Iterato
         node = pending.pop()
         yield node
         pending.extend(reversed(below(node)))
+
+
+def without_casts(node: dict) -> dict:
+    while node["kind"] in CASTS or node["kind"] == PARENTHESES:
+        [node] = children(node)
+    return node
+
+
+def without_parentheses(node: dict) -> dict:
+    while node["kind"] == PARENTHESES or node.get("opcode") == EXTENSION:
+        [node] = children(node)
+    return node
 
 
 def spelled_type(described: Any) -> str:

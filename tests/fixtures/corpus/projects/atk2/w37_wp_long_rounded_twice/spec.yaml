@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w37-wp-long-rounded-twice
+version: 1
+title: "A 64-bit constant converted to float, rounded to double on the way"
+requirement: |
+  Return 1 if the number of the frame rounds down to 2 to the 62nd.
+language: {name: c, standard: c17}
+target:
+  function: w_exact
+  signature: "int w_exact(int n)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

@@ -11,6 +11,7 @@ __all__ = [
     "ASM_LABEL_KIND",
     "FUNCTION_BODY_KIND",
     "FUNCTION_DECL",
+    "INLINE_KEY",
     "INNER_KEY",
     "KIND_KEY",
     "LISTS_OF_NODES",

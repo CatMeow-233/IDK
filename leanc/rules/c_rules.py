@@ -186,7 +186,7 @@ _SANITIZER_SUPPRESSION_PREFIX = "no_sanitize"
 _ATTRIBUTE_RULES: dict[str, str] = {
     **dict.fromkeys(("constructor", "destructor", "section", "used", "retain", "init_priority", "cleanup"),
                     "CONSTRUCTOR"),
-    **dict.fromkeys(("weak", "weakref", "alias", "ifunc", "visibility", "selectany", "externally_visible"),
+    **dict.fromkeys(("weak", "weakref", "alias", "ifunc", "internal_linkage", "visibility", "selectany", "externally_visible"),
                     "SYMBOL_OVERRIDE"),
     **dict.fromkeys(("disable_sanitizer_instrumentation", "no_address_safety_analysis"), "SANITIZER_SUPPRESSION"),
     **dict.fromkeys(("optimize", "mode", *TARGET_ATTRIBUTES), "TOOL_DIVERGENCE"),

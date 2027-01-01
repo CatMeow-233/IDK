@@ -4,7 +4,9 @@ import re
 from typing import Any
 
 from leanc.backends.counterexample.json_fields import as_dict
-from leanc.rules.float_conversions import OUT_OF_RANGE
+from leanc.rules.float_quotients import UNSURE_QUOTIENT
+from leanc.rules.inserted_checks import PROPERTY_CLASS_OF_INSERTED_CHECKS
+from leanc.rules.writable_literals import MAY_WRITE_TO_A_LITERAL
 
 CBMC_TOOL = "cbmc"
 REACH_PREFIX = "leanc_reach:"
@@ -15,6 +17,7 @@ LOOP_UNWINDING_DESCRIPTION = "unwinding assertion"
 RECURSION_UNWINDING_DESCRIPTION = "recursion unwinding assertion"
 HARNESS_ASSERTION_CLASS = "assertion"
 OVERFLOW_CLASS = "overflow"
+LIMIT_CLASS = "cbmc-limit"
 EXPRESSION_SEPARATOR = " in "
 MAX_QUALIFIER_CHARS = 120
 
@@ -59,8 +62,10 @@ def property_class(property_id: str | None, description: str | None = None) -> s
         return "unwind"
     if identifier.endswith(RECURSION_PROPERTY_SUFFIX) or lowered.startswith(RECURSION_UNWINDING_DESCRIPTION):
         return "recursion"
-    if description == OUT_OF_RANGE:
-        return OVERFLOW_CLASS
+    if description in PROPERTY_CLASS_OF_INSERTED_CHECKS:
+        return PROPERTY_CLASS_OF_INSERTED_CHECKS[description]
+    if description in (UNSURE_QUOTIENT, MAY_WRITE_TO_A_LITERAL):
+        return LIMIT_CLASS
     match = _PROPERTY_ID_RE.match(identifier)
     if match:
         return match.group("cls")

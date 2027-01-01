@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: a-header-of-a-ring
+version: 1
+title: decide on an event
+requirement: |
+  An event is due when its index was passed since the last one.
+language: {name: c, standard: c17}
+target:
+  function: w_due
+  signature: "int w_due(unsigned short event, unsigned short next, unsigned short old)"
+  returns: {type: "int", description: "1 or 0"}
+contract:
+  postconditions:
+    - {id: POST1, text: "1 when the index lies between old and next"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 4
+  timeout_s: 120
+gates: [compile, sanitizer, cbmc]

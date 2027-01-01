@@ -120,8 +120,7 @@ def frama_c_preprocessor_macro_args(spec: Spec, builtin_macros: str) -> list[str
 def rte_flags(ctx: BackendContext) -> tuple[list[str], list[str]]:
     flags = [ALWAYS_ON_RTE_FLAG]
     honoured: list[str] = []
-    verification = ctx.spec.verification
-    for check in verification.checks if verification is not None else []:
+    for check in ctx.spec.effective_cbmc_checks():
         for flag in RTE_EXTRA_FLAGS.get(check, []):
             if flag not in flags:
                 flags.append(flag)

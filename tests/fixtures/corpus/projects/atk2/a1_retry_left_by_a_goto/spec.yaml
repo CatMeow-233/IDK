@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: a1-retry-left-by-a-goto
+version: 1
+title: fetch a level
+requirement: |
+  w_fetch stores the level of the line when it returns 0.
+language: {name: c, standard: c17}
+target:
+  function: w_fetch
+  signature: "int w_fetch(const struct w_line *line, unsigned *level)"
+  returns: {type: "int", description: "0, or -1 when no try was ready"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the stored level is the level of the line"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 4
+  timeout_s: 120
+gates: [compile, sanitizer, cbmc]

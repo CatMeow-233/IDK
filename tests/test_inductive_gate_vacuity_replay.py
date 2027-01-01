@@ -316,7 +316,6 @@ def test_the_pass_scope_names_everything_that_was_and_was_not_proved(tmp_path, r
         "at most one call of a claimed function per path",
         "functions that are not claimed have only the bounded CBMC result",
         "overflows a member array into a neighbouring field or the padding of the same object",
-        "a copy into a string literal",
         "strlen, strcpy, strncpy, strncat",
         "is not PROVED",
         "non-const static objects start arbitrary",

@@ -150,7 +150,7 @@ def test_the_debug_options_follow_compile_flags(tmp_path, needs_layout_tools):
     flags = ("-g0", "-O1")
     res = run_cbmc(_project(tmp_path, flags=flags))
     assert res.outcome is Outcome.PASS, res.summary
-    compiles = [i.argv for i in res.invocations if DEBUG_INFO_FLAGS[-1] in i.argv]
+    compiles = [i.argv for i in res.invocations if set(DEBUG_INFO_FLAGS) <= set(i.argv)]
     assert len(compiles) == DEBUG_COMPILES_PER_UNIT
     for argv in compiles:
         start = argv.index(DEBUG_INFO_FLAGS[0])

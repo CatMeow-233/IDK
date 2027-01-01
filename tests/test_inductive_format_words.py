@@ -267,7 +267,7 @@ def spec_data_with_the_editable_only_header(flags: list[str]) -> dict[str, Any]:
 
 
 def with_the_raw_text_where_clang_reads_a_keyword(monkeypatch) -> None:
-    monkeypatch.setattr(inductive_build, "converted_text", lambda ctx, source: checked_unit_path(ctx, source).read_text(encoding="utf-8"))
+    monkeypatch.setattr(inductive_build, "converted_text", lambda ctx, source, **_: checked_unit_path(ctx, source).read_text(encoding="utf-8"))
     monkeypatch.setattr(inductive_build, "editable_tree", lambda steps, root, source, text: Unit(source, []))
 
 

@@ -1,0 +1,32 @@
+leanc_spec: 1
+spec_id: w31-wp-label-before-the-library
+version: 1
+title: A label inside sizeof renames a function that a system header declares after it
+requirement: |
+  Read the text with atoi and return the kept 1.
+language: {name: c, standard: c17}
+target:
+  function: w_keep
+  signature: "int w_keep(int a)"
+  params:
+    - {name: a, type: int, description: "0 to 10"}
+  returns:
+    type: int
+    description: "one"
+contract:
+  preconditions:
+    - {id: PRE1, text: "a is 0 to 10"}
+  postconditions:
+    - {id: POST1, text: "the result is 1"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+static_analysis:
+  policy: block
+wp: {provers: [alt-ergo], prover_timeout_s: 10, timeout_s: 180}
+gates: [compile, static_analysis, wp]

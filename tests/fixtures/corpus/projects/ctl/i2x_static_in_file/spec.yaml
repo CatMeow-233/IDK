@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: inductive-static-in-file
+version: 1
+title: A static object at file scope that the loop contract names
+requirement: |
+  Draw n more tickets after the first one and return the distance, which must never exceed 2.
+language: {name: c, standard: c17}
+target:
+  function: tickets_drawn
+  signature: "unsigned tickets_drawn(int n)"
+  params:
+    - {name: n, type: "int", description: "number of tickets"}
+  returns:
+    type: unsigned
+    description: "distance between the last and the first ticket"
+contract:
+  preconditions:
+    - {id: PRE1, text: "n is not negative"}
+  postconditions:
+    - {id: POST1, text: "the result is at most 2"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/tickets.c]
+  headers: [include/tickets.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_tickets.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 5
+  timeout_s: 120
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [tickets_drawn]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

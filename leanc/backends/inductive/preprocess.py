@@ -102,8 +102,8 @@ def checked_text_problem(ctx: BackendContext, source: str, text: str) -> BuildPr
     return None
 
 
-def converted_text(ctx: BackendContext, source: str) -> str | BuildProblem:
-    converted = converted_unit_path(ctx, source)
+def converted_text(ctx: BackendContext, source: str, *, pointer_checks: bool) -> str | BuildProblem:
+    converted = converted_unit_path(ctx, source, pointer_checks=pointer_checks)
     if converted is None or not converted.is_file():
         return tool_error(f"{source} {NO_CONVERTED_TEXT}")
     return converted.read_text(encoding="utf-8")

@@ -16,6 +16,7 @@ from leanc.backends.cbmc import (
     parse_cbmc_json,
     run_cbmc,
 )
+from leanc.backends.cbmc.execution import MEMORY_REMEDY
 from leanc.foundation.status import Outcome, Status
 
 
@@ -37,7 +38,7 @@ def test_out_of_memory_is_error(tmp_path, silent_gcc):
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.ERROR, res.summary
     assert "ran out of memory" in res.summary and "memory_mb=4096" in res.summary
-    assert "could not decide 2 property(ies)" in res.summary
+    assert "could not decide 2 property(ies)" in res.summary and MEMORY_REMEDY in res.summary
     assert res.diagnostics and res.diagnostics[0].rule_id == "out-of-memory"
     assert res.failures == []
 
@@ -49,7 +50,7 @@ def test_out_of_memory_without_results_is_error(tmp_path):
     _fake_tools(ctx, cbmc=_fake_cbmc(tmp_path, "cat @PAYLOAD@\nexit 6", json.dumps(data)))
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.ERROR
-    assert res.summary.startswith("CBMC (verify run) ran out of memory (verification.memory_mb=4096)")
+    assert res.summary.startswith(f"CBMC (verify run) ran out of memory (verification.memory_mb=4096); {MEMORY_REMEDY}: ")
     assert "SAT checker ran out of memory" in res.summary
 
 

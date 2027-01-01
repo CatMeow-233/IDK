@@ -13,6 +13,7 @@ from leanc.backends.counterexample.names import (
     clean_name,
     is_internal_function,
     is_internal_name,
+    without_inserted_names,
 )
 from leanc.backends.counterexample.values import render_value
 from leanc.foundation.models import Location, TraceStep
@@ -100,7 +101,7 @@ def _return_step(step: dict, location: Location | None) -> TraceStep | None:
 
 
 def _failure_step(step: dict, location: Location | None) -> TraceStep:
-    reason = step.get("reason") or "property violated"
+    reason = without_inserted_names(str(step.get("reason") or "property violated"))
     violated = step.get("property")
     text = f"FAILURE {violated}: {reason}" if violated else f"FAILURE: {reason}"
     return TraceStep(kind="failure", location=location, text=text)
@@ -233,3 +234,11 @@ def _frame_text(frame: _Frame) -> str:
 def call_stack_at_failure(trace: Any, property_id: str | None = None) -> list[str]:
     frames = _frames_at_failure(steps_of(trace), property_id)
     return [_frame_text(frame) for frame in frames if not is_internal_function(frame.function)]
+
+
+def library_call_at_failure(trace: Any, property_id: str | None = None) -> tuple[str, Location] | None:
+    frames = _frames_at_failure(steps_of(trace), property_id)
+    for caller, called in reversed(list(zip(frames, frames[1:]))):
+        if caller.position is not None and not _inside_cprover_library_model(caller.position):
+            return called.function, caller.position
+    return None

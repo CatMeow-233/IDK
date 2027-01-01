@@ -1,0 +1,43 @@
+leanc_spec: 1
+spec_id: copy-to-a-pointer-of-an-assumption
+version: 1
+title: a copy through a pointer that only an assumption sets
+requirement: |
+  keeps returns 1 when *cell keeps its value while n elements at p become 9.
+language: {name: c, standard: c17}
+target:
+  function: keeps
+  signature: "int keeps(int *p, int *cell, int n)"
+  params:
+    - {name: p, type: "int *", description: "the first element that is written"}
+    - {name: cell, type: "int *", description: "the element that is read"}
+    - {name: n, type: int, description: "number of elements"}
+  returns:
+    type: int
+    description: "1 if *cell kept its value"
+contract:
+  preconditions:
+    - {id: PRE1, text: "p and cell point to elements of one array"}
+  postconditions:
+    - {id: POST1, text: "the result is 1 (wrong if p == cell and *cell is not 9)"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/keep.c]
+  headers: [include/keep.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_keep.c
+  cases:
+    - {name: another_cell, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 5
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

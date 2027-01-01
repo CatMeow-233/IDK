@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w33-wp-float-to-an-enum
+version: 1
+title: "A finite double converted to an enum type without a range check"
+requirement: |
+  Return 1 if the number stands for the idle state.
+language: {name: c, standard: c17}
+target:
+  function: w_idle
+  signature: "int w_idle(double value)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

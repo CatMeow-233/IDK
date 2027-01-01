@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: k4-messages-and-names
+version: 1
+title: name a level and cut a line
+requirement: |
+  w_name returns the name of the level; w_cut ends the first word of a line in place and tells its length.
+language: {name: c, standard: c17}
+target:
+  function: w_cut
+  signature: "int w_cut(char *line)"
+  returns: {type: "int", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 8
+  timeout_s: 120
+gates: [compile, sanitizer, cbmc]

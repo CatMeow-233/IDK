@@ -1,0 +1,16 @@
+{
+ "loops": [
+  {
+   "file": "src/w.c",
+   "line": 15,
+   "invariant": [
+    "done <= count"
+   ],
+   "assigns": [
+    "done",
+    "__CPROVER_object_upto(copy, count * 4)"
+   ],
+   "decreases": "count - done"
+  }
+ ]
+}

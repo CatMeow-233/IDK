@@ -70,8 +70,13 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
     assert layouts["alignment_probes"] == 1 and layouts["probes"] > layouts["alignment_probes"]
     assert layouts["cbmc_records"] > 1 and layouts["clang_records"] > 1
     assert all(i.exit_code is not None for i in res.invocations)
-    unlogged = [i.argv for i in res.invocations if not i.stdout_path]
-    assert len(unlogged) == OPERAND_TREE_RUNS and all(AST_DUMP_FLAGS[-1] in argv for argv in unlogged)
+    dumps = [i.argv for i in res.invocations if not i.stdout_path]
+    assert len([argv for argv in dumps if AST_DUMP_FLAGS[-1] in argv]) == OPERAND_TREE_RUNS
+    assert len([argv for argv in dumps if "--show-symbol-table" in argv]) == len(dumps) - OPERAND_TREE_RUNS == SYMBOL_TABLE_RUNS + 1
+    kept = [i.stdout_path for i in res.invocations if i.stdout_path]
+    assert sorted(path for path in kept if path.startswith("raw/")) == sorted(d["raw"].values())
+    assert len(set(kept)) == len(kept) and all((ctx.run_dir / path).is_file() for path in kept)
+    assert not [path for mode in d["raw"] for path in (ctx.run_dir / "logs").glob(f"*-cbmc-{mode}.stdout.txt")]
     assert res.invocations[0].sandbox == ctx.sandbox.kind
     text = " ".join(d["assumptions"])
     assert "unwound at most 5" in text and "unwinding assertions" in text

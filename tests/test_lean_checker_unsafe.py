@@ -14,6 +14,7 @@ from leanc.foundation.status import Outcome
 from leanc.toolchain.lean import find_lean
 
 from lean_support import (
+    FRESH_REPLAY_OFF,
     NEVER,
     NEVER_SPEC,
     SWAP_RECURSOR_RULES,
@@ -135,7 +136,7 @@ def test_a_false_statement_through_an_unsafe_recursor_is_not_proved(tmp_path, ne
 
 def test_the_unsafe_search_is_what_refuses_the_false_statement(tmp_path, needs_lean, monkeypatch):
     _swap_in_proofs(monkeypatch, tmp_path, FLAGGED)
-    monkeypatch.setattr(lean_gate, "CHECKER_SOURCE", patched_source([(UNSAFE_SEARCH, "")]))
+    monkeypatch.setattr(lean_gate, "CHECKER_SOURCE", patched_source([(UNSAFE_SEARCH, ""), FRESH_REPLAY_OFF]))
     res = _never_gate(tmp_path)
     assert res.outcome is Outcome.PASS, res.summary
 

@@ -30,6 +30,8 @@ from inductive_repair_support import (
 )
 
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL
+from leanc.backends.inductive.loop_state import LOOP_STATE_DETAIL
 from leanc.foundation.models import StageResult
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
@@ -214,9 +216,11 @@ def test_an_inductive_only_unknown_is_proof_repairable():
     ("detail", "found"),
     [
         (EVALUATION_ORDER_DETAIL, [f"{INDUCTIVE_HARNESS}:9"]),
+        (UNKNOWN_POINTERS_DETAIL, ["a pointer made from an integer in f()"]),
+        (LOOP_STATE_DETAIL, [f"{SOURCE}:3: f() keeps the static local variable last"]),
         (LIBRARY_MODELS_DETAIL, {"own": [], REFUSED_KEY: [{"function": "atoi", "reason": "is called", "location": None}]}),
     ],
-    ids=["open evaluation order", "refused library call"],
+    ids=["open evaluation order", "pointer made from an integer", "static local variable", "refused library call"],
 )
 def test_no_contract_repairs_what_the_gate_refuses_before_the_proof(detail, found):
     stage = residual_stage()

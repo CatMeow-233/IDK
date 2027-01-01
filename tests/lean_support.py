@@ -14,7 +14,8 @@ from leanc.toolchain.context import VerifyOptions, make_context
 from leanc.toolchain.lean import find_lean
 
 FORGE_TIMEOUT_S = 300
-CHECKER_IMPORT_LINES = ["import Lean.CoreM", "import Lean.Util.CollectAxioms"]
+CHECKER_IMPORT_LINES = ["import Lean.CoreM", "import Lean.Replay", "import Lean.Util.CollectAxioms"]
+FRESH_REPLAY_OFF = ("let fresh ← replayed env projectMods", "let fresh : Except String Environment := .ok env")
 SPEC_LEAN = textwrap.dedent(
     """\
     namespace T

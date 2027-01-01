@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w51-wp-sum-in-an-arm
+version: 1
+title: "A float sum in an arm of a conditional that is assigned to an int"
+requirement: |
+  Return the number of ticks after the delay if the clock is on, else 0.
+language: {name: c, standard: c17}
+target:
+  function: w_later
+  signature: "int w_later(float ticks, int on)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
