@@ -33,6 +33,9 @@ paths:
 - see .claude/rules/ownership-trace.md: `ownership trace (backends/sanitizer/ownership`
 - see .claude/rules/approval-and-snapshot.md: `approved view`
 - see .claude/rules/cbmc-native-replay.md: `cbmc native replay`
+- see .claude/rules/cbmc-preprocessed-text.md: `cbmc entered files`
+- see .claude/rules/c-symbols.md: `C external symbols`
+- see .claude/rules/cbmc-runs-and-solvers.md: `run ahead`
 
 - MUST NOT set Limits.memory_mb (RLIMIT_AS) for ASan/LSan-instrumented programs; cap via ASan hard_rss_limit_mb.
 - test-oracle exit-code failure (backends/sanitizer/judge.last_stderr_lines): the stderr tail is output the code under test can forge: explanation only, labelled, non-printable characters replaced, redacted, then cut. MUST NOT put it into description, location or a verdict.

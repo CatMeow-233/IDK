@@ -47,13 +47,16 @@ paths:
 # inductive gate: copy models, link, accesses, runs, conditions of PASS, native replay
 - see .claude/rules/cbmc-linking.md: `private names of shared ones`, `linked table`
 - see .claude/rules/cbmc-runs-and-solvers.md: `a solver option new to a verify`, `inductive tool limits`, `second SAT solver`, `run ahead`
-- see .claude/rules/cbmc-gate.md: `vacuity run of both gates`, `vacuity probes bound to sites`, `cbmc and inductive claims`
+- see .claude/rules/cbmc-gate.md: `vacuity run of both gates`, `vacuity probes bound to sites`, `cbmc and inductive claims`, `MisreadCode`
 - see .claude/rules/cbmc-pointers.md: `unknown pointers`
 - see .claude/rules/cbmc-heap-and-stores.md: `memory writes`, `stores across members`
 - see .claude/rules/cbmc-library-models.md: `library calls refused`
 - see .claude/rules/cbmc-native-replay.md: `cbmc native replay`
 - see .claude/rules/approval-and-snapshot.md: `approved view`
 - see .claude/rules/repair-and-generation.md: `repair inductive code guard`, `repair inductive proof rounds`
+- see .claude/rules/inductive-loops.md: `inductive names`
+- see .claude/rules/cbmc-calls-and-atomics.md: `operand types, atomic built-ins`
+- see .claude/rules/cbmc-arrays.md: `operand types, whole arrays`
 
 - inductive copy models (data/runtime/inductive_models.c, inductive gate only): memcpy/memmove/memset keep the CBMC 5.95.1 library preconditions (memcpy no overlap, r_ok src, w_ok dst), then for n > 0 __CPROVER_havoc_slice(dst, n) (DFCC checks this write against the assigns) between __VERIFIER_leanc_before_store and _after_havoc (the bytes it loses, see memory writes); __builtin_memset calls memset. MUST NOT drop either (an assert-only stub hides content-dependent bugs, CBMC's havoc alone keeps the last element; tests/test_inductive_models). known gaps (not reported; text foundation.inductive_scope SUBOBJECT_GAP): an access that leaves a member array inside the same object through a pointer that lines arrays handed over and elements behind pointers do not follow, or past the end of the last array [], [0] or [1] of a struct reached through a pointer (CBMC checks these against the whole object; the index in s.a[i] and p->a[i] is checked by rules/array_indexes).
 - inductive trusted-symbol rename rule stays strict: a <trusted name>$link<N> is ERROR even when both definitions are static (symbols RENAME_REMEDY names the fix: rename the editable one).

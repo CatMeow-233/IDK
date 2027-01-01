@@ -31,7 +31,7 @@ paths:
   - "tests/test_status_inductive.py"
 ---
 # inductive gate: rules on the harness and the editable texts
-- see .claude/rules/inductive-link-and-runs.md: `inductive link`, `inductive PASS needs`
+- see .claude/rules/inductive-link-and-runs.md: `inductive link`, `inductive PASS needs`, `inductive copy models`
 - see .claude/rules/inductive-loops.md: `inductive loop fronts`
 - see .claude/rules/cbmc-gate.md: `order of the text steps`
 - see .claude/rules/cbmc-preprocessed-text.md: `cbmc gate runs only the texts it compared`, `__CPROVER_ declarations`, `cbmc implicit int`, `harness conditions that assign`

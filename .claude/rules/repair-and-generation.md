@@ -1,9 +1,11 @@
 ---
 paths:
+  - "leanc/foundation/status.py"
   - "leanc/llm/**/*.py"
   - "leanc/pipeline/attempt_feedback.py"
   - "leanc/pipeline/commands/workflow.py"
   - "leanc/pipeline/config.py"
+  - "leanc/pipeline/controller.py"
   - "leanc/pipeline/generation.py"
   - "leanc/pipeline/inductive_code_guard.py"
   - "leanc/pipeline/reason_codes.py"
@@ -15,8 +17,10 @@ paths:
   - "leanc/rules/optional_checks.py"
   - "tests/fixtures/repairs/*/spec.yaml"
   - "tests/inductive_repair_support.py"
+  - "tests/status_support.py"
   - "tests/test_attempt_feedback.py"
   - "tests/test_code_rules.py"
+  - "tests/test_controller_inductive.py"
   - "tests/test_generation.py"
   - "tests/test_inductive_repair_e2e.py"
   - "tests/test_llm_*.py"
@@ -24,16 +28,19 @@ paths:
   - "tests/test_patch.py"
   - "tests/test_reason_codes*.py"
   - "tests/test_repair_*.py"
+  - "tests/test_soundness_controller.py"
   - "tests/test_soundness_repair.py"
   - "tests/test_spec_draft.py"
+  - "tests/test_status_aggregation.py"
   - "tests/test_untrusted_input_robustness.py"
   - "tests/test_wp_prompts.py"
 ---
-# repair rounds, generation, prompts
-- see .claude/rules/approval-and-snapshot.md: `workspace drift`
-- see .claude/rules/inductive-link-and-runs.md: `inductive remedies`
+# repair rounds, generation, prompts, controller
+- see .claude/rules/approval-and-snapshot.md: `workspace drift`, `approved view`, `spec strength`
+- see .claude/rules/inductive-link-and-runs.md: `inductive remedies`, `inductive native replay`
 - see .claude/rules/cbmc-gate.md: `cbmc target never entered`, `cbmc repeated iterations`
-- see .claude/rules/cbmc-runs-and-solvers.md: `remedies at a limit`
+- see .claude/rules/cbmc-runs-and-solvers.md: `remedies at a limit`, `time limit of the cbmc`, `run ahead`
+- see .claude/rules/spec-and-flags.md: `cbmc unapplied compile.flags`
 
 - leanc/repair/patch: fuzz 0; DEFAULT_MAX_OFFSET <= 50 (wider window mis-matches repetitive C lines).
 - repair inductive code guard (pipeline/inductive_code_guard): required inductive stage not PASS (or missing) at session start -> a candidate whose editable files other than inductive.contracts differ from the session-initial sources and whose inductive stage is PASS is rejected after verification (INDUCTIVE_CODE_EDIT), whatever its status: never accepted or written back, sources in repair/round-<n>/blocked-candidate. CONTRACTS_ONLY_ROUND (proof-only rounds, before verification) unchanged.

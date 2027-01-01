@@ -12,7 +12,7 @@ paths:
   - "tests/test_toolchain_*.py"
 ---
 # version probes, measured releases, defects of the pinned CBMC
-- see .claude/rules/cbmc-runs-and-solvers.md: `second SAT solver`
+- see .claude/rules/cbmc-runs-and-solvers.md: `second SAT solver`, `run ahead`
 - see .claude/rules/approval-and-snapshot.md: `approved view`, `snapshot mtimes`
 - see .claude/rules/wp-corrections.md: `wp corrections`
 - see .claude/rules/lean.md: `lean second kernel`

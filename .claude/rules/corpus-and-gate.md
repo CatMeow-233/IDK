@@ -23,7 +23,7 @@ paths:
   - "tests/test_sharded_suite.py"
 ---
 # scripts: affected tests, corpus, pins, sharded suite, experiments, merge gate
-- see .claude/rules/cbmc-runs-and-solvers.md: `short limits inside the cbmc gate`
+- see .claude/rules/cbmc-runs-and-solvers.md: `short limits inside the cbmc gate`, `run ahead`
 - see .claude/rules/c-symbols.md: `rules/glibc_names = generated`
 - see .claude/rules/toolchain.md: `defects of the pinned CBMC release`
 

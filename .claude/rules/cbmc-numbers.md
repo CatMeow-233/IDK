@@ -12,7 +12,7 @@ paths:
   - "tests/test_overflow_builtins.py"
 ---
 # operand step: floats, quotients, overflow built-ins, constants
-- see .claude/rules/cbmc-operand-types.md: `operand types (backends/cbmc/operand_conversions`, `insertions of a unit together`
+- see .claude/rules/cbmc-operand-types.md: `operand types (backends/cbmc/operand_conversions`, `insertions of a unit together`, `operand types, bit-fields`
 - see .claude/rules/cbmc-gate.md: `MisreadCode`
 - see .claude/rules/cbmc-library-models.md: `library models`
 

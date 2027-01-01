@@ -30,8 +30,8 @@ paths:
   - "tests/wp_support.py"
 ---
 # wp gate: proof run, smoke tests, assumed properties, native evidence
-- see .claude/rules/wp-corrections.md: `wp memory model`, `wp corrections`
-- see .claude/rules/wp-model-gaps.md: `wp model gaps`, `wp library contracts`
+- see .claude/rules/wp-corrections.md: `wp memory model`, `wp corrections`, `wp dead variables`
+- see .claude/rules/wp-model-gaps.md: `wp model gaps`, `wp library contracts`, `wp checks without a goal`
 - see .claude/rules/wp-texts.md: `wp preprocessing`, `wp clang agreement`
 
 - wp smoke tests: build_wp_argv passes -wp-smoke-timeout = backends/wp/argv.SMOKE_TEST_TIMEOUT_S (2 = Frama-C's own default, read in the 27.1 and 33.0 sources; without the flag a smoke goal on the gate's command line gets that default, never -wp-timeout: only script/strategy runs set a time of their own, and tip/script provers are refused, no -wp-auto). wp.provers refuses qed: it starts no prover, and Frama-C reports a smoke test nobody tried as unknown, passed = true. the limit is per prover per smoke test (traced: 7 smoke tests -> 7 x alt-ergo --timelimit 2. and 7 x z3 -T:2). wp.prover_timeout_s and --timeout-scale MUST NOT reach it. passed = Frama-C verdict timeout, unknown, stepout or invalid with passed = true; valid with passed = false = vacuity; anything else = the prover crashed or did not run -> ERROR. a pass is never evidence that the hypotheses are satisfiable. the 2 s are wall clock (z3 -T; Frama-C kills any prover 2 s after the limit whatever CPU time it got): on a busy machine this run alone let contradictory contracts end PROVED, see the next line. changing the value: owner decision. console vs JSON report (framac_run._smoke_counts_agree): Frama-C 33.0 counts a refuted smoke test on the console once per prover that refuted it (every listed prover when Qed does) and once in the report, so passed must be equal and not passed on the console must lie in [f, f x provers of that run], f = not passed in the report; anything else, no such line included, -> ERROR. f = 0 demands equality: MUST NOT accept a difference there.

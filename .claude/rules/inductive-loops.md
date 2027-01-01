@@ -8,6 +8,7 @@ paths:
   - "leanc/backends/inductive/type_names.py"
   - "leanc/lang/c_expr.py"
   - "leanc/lang/c_expr_lexer.py"
+  - "leanc/rules/bit_field_writes.py"
   - "leanc/rules/loop_callees.py"
   - "leanc/rules/loop_contracts.py"
   - "leanc/rules/loop_fronts.py"
@@ -18,6 +19,7 @@ paths:
   - "tests/inductive_soundness_support.py"
   - "tests/loop_contract_support.py"
   - "tests/loop_site_support.py"
+  - "tests/test_bit_field_writes.py"
   - "tests/test_c_expr*.py"
   - "tests/test_inductive_harness_loops.py"
   - "tests/test_inductive_inner_loops.py"
@@ -36,9 +38,11 @@ paths:
 ---
 # inductive gate: loop contracts, sites, fronts, DFCC, loop state
 - see .claude/rules/spec-and-flags.md: `inductive spec`
-- see .claude/rules/inductive-link-and-runs.md: `inductive PASS needs`, `inductive range havoc`
+- see .claude/rules/inductive-link-and-runs.md: `inductive PASS needs`, `inductive range havoc`, `inductive lost accesses, further builds`
 - see .claude/rules/cbmc-operand-types.md: `insertions of a unit together`
 - see .claude/rules/cbmc-library-models.md: `library models`
+- see .claude/rules/inductive-harness.md: `inductive reserved names`
+- see .claude/rules/cbmc-gate.md: `cbmc target never entered`
 
 - rules/loop_sites (on cbmc --preprocess output): a loop contract (file, line) matches exactly one for|while|do|goto keyword whose linemarker origin is that line; it must be for/while, spelled on that source line (no macro loop), with a ( ) header ending in the same file and a { block body (not ;, not <%). clause, probe and jump insertions carry no line break and apply in descending offset. anything else -> site problem, never a guess. jump insertions (verify build): every goto in the body of a contracted loop becomes `{ ; goto out; }`: goto-instrument 5.95.1 puts the loop's exit check (loop_step_unwinding, then the end of its variables) before the target of a jump that belongs to the loop, and a path that comes to that label another way fails it where symex knows that the jump is never taken; behind the empty statement the jump is no longer part of the loop, as with any statement before it. what the check would show there, the unwinding assertions show.
 - inductive loop fronts (rules/loop_fronts, backends/inductive/annotation, harness_loops; both builds): every contracted loop and every loop of the harness becomes `{ __CPROVER_assume(1); <loop> __CPROVER_assume(1); }`: goto-instrument 5.95.1 (insert_before_and_update_jumps) redirects a conditional jump that falls through into a loop head to that loop, so the else branch leaves the proof; behind the loop, because a jump out of the outer loop directly behind an inner one ends in its abort (dfcc_instrument_loop.cpp add_exit_instructions, in a function that calls through a pointer; ctl/jf2x). MUST be an instruction that stays: remove_skip deletes `;`, a typedef and a static in functions that call through pointers; the assumption leaves the formula as it was (measured: equal variables and clauses; a declaration changed the model that CBMC finds, and its JSON trace of a copied heap block of that size ran out of memory). verify build, only for a loop inside another one or in a function that a loop may run, in place of the assumption: `int lean_c_front; if (lean_c_front) { <start of the for loop> <each assigns entry> __CPROVER_assume(0); }`, a path of its own that changes nothing: DFCC compares an inner list with the one around it only after a complete first turn. a place is written to itself as a `struct { __typeof__(place) lean_c_all; }` (arrays too), a range is overwritten with __CPROVER_array_replace, object_whole with __CPROVER_havoc_object; a variable that the start of the for loop declares is left out. MUST NOT declare an object per place: a helper called ten times then needs more than 8 object bits. body start of a contracted loop: `(void)sizeof(&(entry));` per member entry, goto-cc refuses a bit-field (CBMC forgets and compares whole bytes) -> contract_rejected. rules/bit_field_writes (editable units and harness, functions with a loop or run by one): DFCC compares a write to a bit-field with its width in whole bytes from its first byte, so a field that can reach one more byte (8 bits from bit 4; the start is taken from the widths before it, a guess on the safe side) is written behind `*s = *s` of its struct. a condition that a contracted for loop leaves out is written as 1: CBMC gives `for (;;)` the line of its first statement, so the contract had no loop. honest cost: a bit-field that starts a byte (CBMC is right there), an inner entry that no turn writes and the clause around it leaves out. insertions at one offset merge in the order of the layers (loop_sites.merged).

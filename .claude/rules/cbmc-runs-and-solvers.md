@@ -17,6 +17,7 @@ paths:
   - "leanc/foundation/sandbox.py"
   - "leanc/foundation/stream_pump.py"
   - "leanc/foundation/turns.py"
+  - "leanc/rules/ended_objects.py"
   - "tests/interrupt_support.py"
   - "tests/loop_bounds_support.py"
   - "tests/second_try_support.py"
@@ -45,9 +46,9 @@ paths:
   - "tests/verdict_runs_support.py"
 ---
 # runs of CBMC: options, loop bounds, limits, second solver, runs started ahead
-- see .claude/rules/cbmc-gate.md: `order of the cbmc gate`
+- see .claude/rules/cbmc-gate.md: `order of the cbmc gate`, `cbmc unreached code`
 - see .claude/rules/cbmc-heap-and-stores.md: `heap blocks by size`, `cleared blocks`
-- see .claude/rules/inductive-link-and-runs.md: `inductive cbmc runs`
+- see .claude/rules/inductive-link-and-runs.md: `inductive cbmc runs`, `inductive remedies`
 - see .claude/rules/toolchain.md: `cadical version probe`
 
 - cbmc output (execution.analysis_options, inductive runs._analysis_options): the indentation of the JSON is dropped before the output limit counts it; a trace over long arrays passes the limit otherwise.

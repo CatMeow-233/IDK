@@ -31,8 +31,9 @@ paths:
 ---
 # operand step: arrays, rows, member arrays, pointers into them
 - see .claude/rules/cbmc-operand-types.md: `operand types (backends/cbmc/operand_conversions`, `insertions of a unit together`, `operand types, checks CBMC 5.95.1 leaves out`
-- see .claude/rules/cbmc-library-models.md: `text functions`
+- see .claude/rules/cbmc-library-models.md: `text functions`, `text copies the member check does not see`
 - see .claude/rules/cbmc-gate.md: `MisreadCode`
+- see .claude/rules/cbmc-pointers.md: `unknown pointers, second run`
 
 - operand types, arrays that become pointers (rules/decayed_arrays, operand_conversions.with_decayed_arrays): CBMC 5.95.1 gives `c ? array : NULL` the type void * (a step moves one byte: false success), stops at `c ? array : 0`, takes one arm's type where C takes void *, sizeof(n, array) as the array and an array of __builtin_choose_expr as void *. written before every other rule reads the unit, with a tree run of its own: clang's own conversion as a cast `((T)(array))` beside a null pointer constant and behind a comma, and `((T)(arm))` where clang converts an arm to another pointer type; `(&*(array))` where T has no plain name and in __builtin_choose_expr (a static first value with a `*` in it is refused, so not everywhere). MUST stay in front (the inserted checks copy code: sizeof(*(c ? p->a : NULL)) was 1) and MUST NOT write the zero instead.
 - operand types, whole arrays (rules/decayed_arrays.whole_arrays, same tree run): CBMC 5.95.1 keeps an array variable under two names, `v` (made by &v) and `v[0]` (by v, &v[k]); a set with both and a constant step behind one reads and stores the element of the other (false success, both gates; member arrays, heap blocks, rows are right). so every evaluated &v is `((__typeof__(&v))v)`, a va_list excepted (a pointer in CBMC), and & of an array literal or a string a cast to clang's name of its type, where that is a plain one (`&"abc" + 1` makes the second name of a string). a set of the judged run that still holds two names (cbmc/unknown_pointers.pointers_with_two_names, inductive lost_accesses) -> INCONCLUSIVE.
