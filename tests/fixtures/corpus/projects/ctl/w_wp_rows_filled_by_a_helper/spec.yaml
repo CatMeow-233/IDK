@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: ctl-w-wp-rows-filled-by-a-helper
+version: 1
+title: "A loop hands each row of a table to a helper, which cvc5 proves and alt-ergo alone does not"
+requirement: |
+  Fill a table of two rows and three columns with x and return the sum of its cells.
+language: {name: c, standard: c17}
+target:
+  function: w_sum
+  signature: "int w_sum(int x)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo, cvc5]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
