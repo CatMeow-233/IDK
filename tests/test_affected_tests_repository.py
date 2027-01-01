@@ -41,6 +41,7 @@ REAL_ATTRIBUTIONS = {
     "README.md": Attribution.ALWAYS_RUN_ONLY,
     "docs/trust-model.md": Attribution.ALWAYS_RUN_ONLY,
     "CLAUDE.md": Attribution.ALWAYS_RUN_ONLY,
+    ".claude/rules/lean.md": Attribution.ALWAYS_RUN_ONLY,
     "constraints.toml": Attribution.ALWAYS_RUN_ONLY,
     "LICENSE": Attribution.ALWAYS_RUN_ONLY,
 }
@@ -50,6 +51,7 @@ EXEMPT_DOCUMENT_NAMES = {
     *affected_tests.DOCUMENTS_NO_TEST_READS,
     *affected_tests.FILES_ONLY_ALWAYS_RUN_TESTS_READ,
     affected_tests.DOCS_DIR,
+    affected_tests.AGENT_DIR,
 }
 DOCUMENT_NAMES_OF_A_CREATED_PROJECT = {"tests/test_cli.py": ["README.md"]}
 NAMES_ONLY_THE_REPOSITORY_HAS = EXEMPT_DOCUMENT_NAMES - {"README.md", affected_tests.DOCS_DIR}
@@ -92,9 +94,9 @@ def test_every_tracked_file_without_a_narrower_attribution_is_a_known_one(needs_
     assert unattributed == package_data | {"tests/conftest.py", "pyproject.toml", ".gitignore"}
 
 
-def test_the_tracked_files_that_select_no_test_are_the_named_documents_and_the_two_rule_files(needs_git):
+def test_the_tracked_files_that_select_no_test_are_the_documents_the_rule_files_and_the_constraints(needs_git):
     exempt = {path for path in _tracked_files() if attribution_of(path) is Attribution.ALWAYS_RUN_ONLY}
-    documents = {path.relative_to(REPO).as_posix() for path in (REPO / "docs").glob("*.md")}
+    documents = {path.relative_to(REPO).as_posix() for folder in ("docs", ".claude/rules") for path in (REPO / folder).glob("*.md")}
     assert exempt == documents | set(ALWAYS_RUN_ONLY_PATHS)
 
 
@@ -158,6 +160,10 @@ def test_a_script_the_merge_gate_starts_by_file_path_depends_on_it():
 
 def test_a_new_test_file_selects_the_tests_that_check_every_test_of_this_repository():
     assert "tests/test_affected_tests_repository.py" in select_tests(["tests/test_brand_new.py"])
+
+
+def test_a_changed_rule_file_selects_the_test_that_reads_the_rule_files():
+    assert "tests/test_rule_files.py" in select_tests([".claude/rules/lean.md"])
 
 
 def test_this_selection_script_selects_its_own_tests():

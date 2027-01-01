@@ -1,0 +1,47 @@
+---
+paths:
+  - "leanc/llm/**/*.py"
+  - "leanc/pipeline/attempt_feedback.py"
+  - "leanc/pipeline/commands/workflow.py"
+  - "leanc/pipeline/config.py"
+  - "leanc/pipeline/generation.py"
+  - "leanc/pipeline/inductive_code_guard.py"
+  - "leanc/pipeline/reason_codes.py"
+  - "leanc/pipeline/repair_loop.py"
+  - "leanc/pipeline/repair_outlook.py"
+  - "leanc/pipeline/repair_progress.py"
+  - "leanc/pipeline/write_back.py"
+  - "leanc/repair/**/*.py"
+  - "leanc/rules/optional_checks.py"
+  - "tests/fixtures/repairs/*/spec.yaml"
+  - "tests/inductive_repair_support.py"
+  - "tests/test_attempt_feedback.py"
+  - "tests/test_code_rules.py"
+  - "tests/test_generation.py"
+  - "tests/test_inductive_repair_e2e.py"
+  - "tests/test_llm_*.py"
+  - "tests/test_optional_checks.py"
+  - "tests/test_patch.py"
+  - "tests/test_reason_codes*.py"
+  - "tests/test_repair_*.py"
+  - "tests/test_soundness_repair.py"
+  - "tests/test_spec_draft.py"
+  - "tests/test_untrusted_input_robustness.py"
+  - "tests/test_wp_prompts.py"
+---
+# repair rounds, generation, prompts
+- see .claude/rules/approval-and-snapshot.md: `workspace drift`
+- see .claude/rules/inductive-link-and-runs.md: `inductive remedies`
+- see .claude/rules/cbmc-gate.md: `cbmc target never entered`, `cbmc repeated iterations`
+- see .claude/rules/cbmc-runs-and-solvers.md: `remedies at a limit`
+
+- leanc/repair/patch: fuzz 0; DEFAULT_MAX_OFFSET <= 50 (wider window mis-matches repetitive C lines).
+- repair inductive code guard (pipeline/inductive_code_guard): required inductive stage not PASS (or missing) at session start -> a candidate whose editable files other than inductive.contracts differ from the session-initial sources and whose inductive stage is PASS is rejected after verification (INDUCTIVE_CODE_EDIT), whatever its status: never accepted or written back, sources in repair/round-<n>/blocked-candidate. CONTRACTS_ONLY_ROUND (proof-only rounds, before verification) unchanged.
+- repair acceptance (pipeline/repair_progress.is_improvement): one definition of judged stages (judged_stages: PASS, FAIL that checked everything, or a PROOF_GATES stage INCONCLUSIVE with >= 1 failure listed) for the fixed list, acceptance and prompt: an earlier failure is fixed only if its stage is judged in the new result; introduced = against every earlier failure. MUST NOT credit ERROR, TIMEOUT, SKIPPED, cbmc INCONCLUSIVE, a proof gate INCONCLUSIVE without a failure (measured: same counterexample + broken ACSL was accepted) or a FAIL that left something unchecked (_is_incomplete_failure: failed test build, files timed out or with a tool error, integrity checks that could not run, cbmc properties undecided or discarded, test cases without a verdict; measured accepted with the bug still there: analyzer timeout, discarded cbmc property, test case without a verdict). a gate that can FAIL without having checked everything MUST be listed there. known gap: a lean vector run that ends early after a mismatch.
+- repair early stop (pipeline/repair_outlook, controller give_up; repair rounds only): after each gate that ran, the gates left are SKIPPED (RULED_OUT) iff is_improvement is False for every completion with PASS or FAIL-without-failures; relies on: a backend status override of a FAIL never ranks better than STATUS_OF_FAILED_STAGE. MUST NOT decide it by a second copy of the acceptance rule; tests/test_repair_outlook must hold after any change of is_improvement.
+- repair attempt feedback (pipeline/attempt_feedback, prompts/rendering.render_attempt): the last rejected or reverted candidate reaches the next prompt only; MUST NOT feed it into best_vr, best_sources, acceptance or policy. a finding is left out only if key, description, inputs, place and (test-oracle) explanation equal one of the best result (a moved finding is shown again, last; hiding it made the prompt claim that nothing changed). cleared on acceptance; an unusable patch, an unchanged answer, a duplicate or a provider error keeps the earlier one (the heading names its round).
+- rules in the generation and repair prompts (repair/code_rules.code_rules, C specs only; pipeline puts them into request.code_rules because llm cannot import rules): rendered from policy.RULES (integrity texts = rules/c_rules.RULES), the c_names groups and rules/optional_checks (also the source of the cbmc hints; every example in it runs through cbmc in tests/test_optional_checks). MUST NOT write a second list of rules or names; a new rule needs a refused answer in tests/test_code_rules.REFUSED_BY_RULE.
+- generation retry (pipeline/generation._accepted_answer): at most MAX_GENERATION_ATTEMPTS answers; every answer goes through the same _refusal check on its own files (MUST NOT merge files of two answers or write a refused one); MalformedAnswerError (raised only where a received answer does not parse) is retried once, any other ProviderError never (the provider has its own network retries); a later provider failure keeps the earlier refusal in its message. nothing is written when a target file differs (bytes, or its absence) from what it was before the first request (GenerationRejected, the edit is kept).
+- repair prompt (llm/prompts/repair): _session_parts = text that is equal in every round of a session, first (provider prompt caching); everything that depends on the round (number, contracts-only, sources, evidence, history) goes into _round_parts/_tool_evidence_parts after it. over max_prompt_chars the session part is cut, never sources or evidence first. repeated evidence (prompts/rendering): a diagnostic is left out only when a failure that IS printed (first max_failures) says all of it; trace steps, inputs and explanations are replaced by "the same as for <id> above in this list" only when equal and printed in full in the same failure list (an id can stand in the evidence and again in the last-candidate section with other values). MUST NOT drop text by similarity.
+- repair inductive proof rounds (pipeline/repair_loop, repair_progress): inductive in PROOF_GATES; contracts_only_round (proof-repairable: no detail of repair_progress.DETAILS_NO_CONTRACT_REPAIRS, no refused library call; and inductive open) -> check_candidate rejects any change outside inductive.contracts before verification (CONTRACTS_ONLY_ROUND); inductive stage reason codes (numbers -> #, location without line) count next to failures for progress (codes gone count unless the stage ended ERROR, TIMEOUT or SKIPPED); feedback = inductive reason codes by FEEDBACK_PRIORITY.
+- spec draft (pipeline/generation.draft_spec): files only below drafts/<id>/; a model-given header path must match _HEADER_PATH (relative, ends in .h, no dot in a directory name (else it can name a file of the draft: spec.yaml/x.h), bounded length), others are listed in NOTES.md, not written. one retry (YAML that cannot be read, or refused by the schema), with the error and the refused YAML only: MUST NOT run a tool on draft code or send tool output about it to the provider (an #include would put a local file's text into a diagnostic).

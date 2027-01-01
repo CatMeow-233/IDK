@@ -85,6 +85,7 @@ ALWAYS_RUN_ONLY_PATHS = (
     "CLAUDE.md",
     "constraints.toml",
     "docs/trust-model.md",
+    ".claude/rules/lean.md",
 )
 
 

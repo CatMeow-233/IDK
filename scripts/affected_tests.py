@@ -18,6 +18,8 @@ TESTS_DIR = "tests"
 FIXTURES_DIR = "fixtures"
 EXAMPLES_DIR = "examples"
 DOCS_DIR = "docs"
+AGENT_DIR = ".claude"
+DIRS_OF_DOCUMENTS = ((DOCS_DIR,), (AGENT_DIR, "rules"))
 PACKAGE_DATA_DIR = ("leanc", "data")
 CONFTEST = "tests/conftest.py"
 ALWAYS_RUN = (
@@ -25,6 +27,7 @@ ALWAYS_RUN = (
     "tests/test_constraints.py",
     "tests/test_merge_gate.py",
     "tests/test_affected_tests_repository.py",
+    "tests/test_rule_files.py",
 )
 FILES_PYTEST_LOADS_FOR_EVERY_TEST = (CONFTEST, "tests/__init__.py")
 DOCUMENTS_NO_TEST_READS = ("README.md", "README.zh-Hans.md", "README.zh-Hant.md", "LICENSE")
@@ -120,7 +123,7 @@ def _python_attribution(parts: tuple[str, ...]) -> Attribution:
 def _only_always_run_tests_read(parts: tuple[str, ...]) -> bool:
     if len(parts) == 1:
         return parts[0] in DOCUMENTS_NO_TEST_READS + FILES_ONLY_ALWAYS_RUN_TESTS_READ
-    return len(parts) == 2 and parts[0] == DOCS_DIR and parts[1].endswith(DOCUMENT_SUFFIX)
+    return parts[:-1] in DIRS_OF_DOCUMENTS and parts[-1].endswith(DOCUMENT_SUFFIX)
 
 
 def _walked(nodes: list[ast.AST]) -> list[ast.AST]:
