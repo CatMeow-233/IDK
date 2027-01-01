@@ -31,6 +31,8 @@ Frama-C/WP, Lean 4, `clang++` and the two extra CBMC tools of the `inductive` ga
 
 ## Terms
 
+"V2" in this table means the optional tools: C++20, Frama-C/WP and Lean 4.
+
 | Term | Meaning |
 |---|---|
 | project root | nearest ancestor directory that contains `leanc.yaml`, otherwise the spec's directory; `--project-root` overrides it. `spec draft` has no spec and uses the current directory unless `--project-root` is given |

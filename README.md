@@ -2,14 +2,14 @@
 
 **English** · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md)
 
-Spec-first, verifier-checked AI code generation for C17 (plus C++20, Frama-C/WP and Lean 4 in V2). Research prototype.
+Spec-first, verifier-checked AI code generation for C17, with optional parts for C++20, Frama-C/WP and Lean 4. Research prototype.
 
 An AI writes the code. Independent tools decide whether it is correct, and they check it against a spec that a human has approved and hash-locked. Those tools are Clang, the Clang Static Analyzer, ASan/UBSan/LSan, CBMC and, optionally, CBMC loop contracts (the opt-in inductive profile), Frama-C/WP and Lean 4.
 
 ```
 requirement -> spec draft (untrusted) -> human approval (hash-locked, HMAC-signed)
   -> code generation -> compile -> integrity gate -> static analysis -> sanitizer tests
-  -> CBMC -> (opt-in) inductive CBMC loop contracts -> (V2) Frama-C/WP -> (V2, optional) Lean 4
+  -> CBMC -> (opt-in) inductive CBMC loop contracts -> (optional) Frama-C/WP -> (optional) Lean 4
   -> counterexample -> AI repair (policy-checked, max N rounds) -> re-verify -> JSON / Markdown report
 ```
 
@@ -24,8 +24,8 @@ There are three kinds of success. From the strongest to the weakest:
 | Result | What it says | What it does not say |
 |---|---|---|
 | `PROVED` | Frama-C/WP has proved the contract that you approved, for every input that the contract allows | that the contract asks for the right thing. The proof relies on Frama-C's model of C |
-| `VERIFIED_INDUCTIVE` | everything that `VERIFIED_BOUNDED` says. In addition, CBMC has checked the functions that you name with loops of any length, against the assertions of a second check program (the inductive harness) | anything that the second program does not ask |
-| `VERIFIED_BOUNDED` | CBMC has searched every execution of your check program (the harness), in which every loop ends within a fixed number of rounds, and has found no error | anything about larger inputs or longer loops |
+| `VERIFIED_INDUCTIVE` | everything that `VERIFIED_BOUNDED` says. In addition, CBMC has checked the functions that you name with loops of any length, against the assertions of a second check program (the inductive harness) | anything about inputs that the second program leaves out, or about properties that it does not assert |
+| `VERIFIED_BOUNDED` | CBMC has searched every execution of your check program (the harness), in which every loop ends within a fixed number of rounds, and has found no error | anything about inputs that the harness leaves out, about properties that it does not assert, or about larger inputs and longer loops |
 
 Lean C never reports a weaker result as a stronger one. Everything else is no success: if a tool runs out of time, crashes or is skipped, or if a check proves nothing because no input reaches it, the result is `UNKNOWN`, `TIMEOUT` or `TOOL_ERROR`. "No error found" alone is never reported as a success.
 
@@ -126,10 +126,10 @@ CBMC takes every value of the `nondet_*` inputs that the assumption allows, all 
 To write your own spec:
 
 1. Start from `leanc init`, or let a model write a draft with `leanc spec draft`. A draft is never trusted.
-2. Describe the function and its files in `spec.yaml` ([all fields](docs/spec-format.md), in Traditional Chinese).
+2. Describe the function and its files in `spec.yaml`. `demo/spec.yaml` from the quick start is a complete example in English; [all fields](docs/spec-format.md) are described in Traditional Chinese.
 3. Write the harness and a test driver with a few cases.
 4. Read everything again, also with `leanc spec review`, and approve it.
-5. When the code passes, `leanc spec strength` makes small mistakes in it and shows you those that your checks do not notice.
+5. When the code passes, `leanc spec strength` tries small changes to a copy of it and shows you those that your checks do not notice. Such a change can still be harmless; you have to look at it.
 
 Rule for any agent: never edit protected files, and never run `spec approve` on a human's behalf. Approval is the trust boundary.
 
@@ -143,7 +143,7 @@ Rule for any agent: never edit protected files, and never run `spec approve` on 
 | `leanc spec review SPEC` | show what you would approve, and what changed since the last approval |
 | `leanc spec approve SPEC --by NAME` | approve the spec and the protected files |
 | `leanc spec status SPEC` | say whether the approval is still valid |
-| `leanc spec strength SPEC` | show small wrong changes that your checks let pass |
+| `leanc spec strength SPEC` | show small changes to the code that your checks let pass |
 | `leanc generate SPEC` | let the model write the code; nothing is verified yet |
 | `leanc verify SPEC` | run every gate on the code as it is |
 | `leanc repair SPEC` | verify, and let the model repair the code while a gate fails |
@@ -152,11 +152,11 @@ Rule for any agent: never edit protected files, and never run `spec approve` on 
 
 Options that you will need soon:
 
-- `--json` prints one JSON object instead of text.
+- `--json` prints one JSON object instead of text (for `report`: `--format json`).
 - `--provider openai` uses a real model ([LLM providers](#llm-providers)).
 - `--gates compile,cbmc` runs only some of the gates; the result is then at most `UNKNOWN`.
 - `--timeout-scale 3` gives the tools three times as long.
-- `--no-write` keeps the repaired code out of your files.
+- `--no-write` keeps the repaired code out of your files. After a repair, exit 0 then speaks of the repaired copy in `.leanc/runs/`, not of your files.
 
 `leanc COMMAND --help` shows the options of a command. The complete list is in [Commands, statuses and settings](docs/commands.md).
 
@@ -175,7 +175,7 @@ Options that you will need soon:
 | 21 | `TIMEOUT` | a tool ran out of time |
 | 30 | `TOOL_ERROR` | a tool failed, or its answer cannot be used |
 | 40 | `SPEC_UNAPPROVED` | the spec is not approved, or a protected file changed since |
-| 50 | `REPAIR_EXHAUSTED` | the repair loop ended without a success; your files are unchanged |
+| 50 | `REPAIR_EXHAUSTED` | the repair loop ended without a success and changed none of your files; code that `run` generated before it stays |
 | 2 | — | wrong usage or wrong input |
 | 70, 130 | — | internal error; interrupted with Ctrl-C |
 
@@ -187,12 +187,12 @@ The gates run in this order. `integrity` follows every `compile` that passes, al
 
 | Gate | What it checks | What it cannot tell | Details |
 |---|---|---|---|
-| `compile` | clang compiles the code with the options of the spec | what the code does | [spec format](docs/spec-format.md) |
+| `compile` | clang compiles the code with the options of the spec | what the code does | [spec format](docs/spec-format.md) (Traditional Chinese) |
 | `integrity` | the code follows rules that keep the later checks honest: for example, it does not replace library functions, it calls only allowed ones, and it uses no C that the tools read in different ways | whether the code is right | [`integrity`](docs/gate-integrity.md) |
-| `static_analysis` | the Clang Static Analyzer reports nothing | whether there are errors left; it misses many | [spec format](docs/spec-format.md) |
+| `static_analysis` | the Clang Static Analyzer reports nothing | whether there are errors left; it misses many | [spec format](docs/spec-format.md) (Traditional Chinese) |
 | `sanitizer` | your tests pass, and AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer report nothing | anything about paths that no test takes | [`sanitizer`](docs/gate-sanitizer.md) |
-| `cbmc` | every execution of the harness, up to the loop bound: the assertions hold, and there is no access outside an array, no bad pointer, no division by zero and no signed overflow. If the spec also has the `sanitizer` gate, many inputs are then tried out on the compiled program | anything about inputs that the harness leaves out, or about longer loops | [`cbmc`](docs/gate-cbmc.md), [C that CBMC reads differently](docs/gate-cbmc-c-code.md) |
-| `inductive` (opt-in) | the same for loops of any length, with a contract for each loop that you write, or the model in a repair | anything that its harness does not assert; fewer kinds of errors than `cbmc` | [`inductive`](docs/gate-inductive.md) |
+| `cbmc` | every execution of the harness, up to the loop bound: the assertions hold, and there is no access outside an array, no bad pointer, no division by zero and no signed overflow. If the spec also has the `sanitizer` gate, many inputs are then tried out on the compiled program | anything about inputs that the harness leaves out, about properties that it does not assert, or about longer loops | [`cbmc`](docs/gate-cbmc.md), [C that CBMC reads differently](docs/gate-cbmc-c-code.md) |
+| `inductive` (opt-in) | the same for loops of any length. Every loop needs a contract; you write it, or the model does in a repair | anything about inputs that its harness leaves out, or about properties that it does not assert. It looks for fewer kinds of errors than `cbmc` | [`inductive`](docs/gate-inductive.md) |
 | `wp` (optional) | Frama-C/WP proves the ACSL contract for every allowed input | whether the contract is what you want | [`wp`](docs/gate-wp.md) |
 | `lean` (optional) | Lean 4 proves theorems about a model of the function, and test vectors compare the code with the model | whether the code and the model agree on all other inputs | [`lean`](docs/gate-lean.md) |
 
@@ -270,7 +270,7 @@ Every `examples/<name>/` contains `spec.yaml`, protected `include/`, shipped (us
 | `cpp_bounds_bug` | C++ off-by-one | `RUNTIME_TEST_FAILED` (asan) | 1 round → `UNKNOWN` |
 | `inductive_sponge` | correct; the opt-in `inductive` gate claims `sponge_absorb` for every length up to 2^48 | `VERIFIED_INDUCTIVE` | `VERIFIED_INDUCTIVE` (no repair round) |
 
-To run them all and compare the results with the table:
+To run them all and compare the results with the table (the three `wp_` examples need Frama-C, and `lean_clamp` needs Lean 4):
 
 ```bash
 python -m scripts.run_experiments                       # every example; expect N/N matches
@@ -297,13 +297,13 @@ Packages, the regression corpus, the merge gate and the tools for the full suite
 
 These matter most. The [full list](docs/limitations.md) has the others, and the page of a gate names the gaps of its own rules.
 
-1. **The harness decides what is checked.** Inputs that it leaves out and properties that it does not assert are not covered. `leanc spec strength` gives you examples of wrong code that your checks let pass, but no proof that there are no others.
+1. **The harness decides what is checked.** Inputs that it leaves out and properties that it does not assert are not covered. `leanc spec strength` shows you small changes to the code that your checks let pass, but that is no proof that nothing else gets through.
 2. **`VERIFIED_BOUNDED` ends at the bound.** It says nothing about longer arrays or more loop rounds than the harness and `unwind` allow.
 3. **A check can compare the code with itself.** When a harness or a test compares the result with a function that only the AI-written code defines, wrong code can pass. `leanc spec review` lists such names; look at them before you approve. It does not read the inductive harness, so read that one yourself.
 4. **Tests cover only the paths they take, and the compiler is trusted.** The formal results are about the C source. A wrong translation by the compiler can stay unseen.
 5. **Some undefined behaviour is not reported.** Misaligned accesses are seen only by UndefinedBehaviorSanitizer, on the inputs of your tests. Of the reads of uninitialised memory only the static analyzer finds some.
 6. **`PROVED` relies on Frama-C's model of C.** Its own library headers define some constants and types differently from glibc. Code that depends on one of them can be `PROVED` and still be wrong.
-7. **`VERIFIED_INDUCTIVE` says only what its harness asserts**, and some accesses that leave an array but stay inside the same struct are not reported.
+7. **`VERIFIED_INDUCTIVE` speaks only of the inputs that its harness lets through and of what it asserts.** The report lists the harness's assumptions, but other code in the harness can leave inputs out too, so review all of it. Some accesses that leave an array but stay inside the same struct are not reported.
 8. **Correct code is refused sometimes.** Examples are functions of your own with the name of a library function, `long double`, SIMD instructions, inline assembly, some compiler options, and headers that give two compilers different code. You then get `UNKNOWN`, `STATIC_ANALYSIS_WARNING` or `TOOL_ERROR`.
 9. **The rules were measured with CBMC 5.95.1 and Frama-C 33.0.** Another version can read C in another way.
 10. **C++ has no formal gate.** The best result for C++ code is `UNKNOWN`.

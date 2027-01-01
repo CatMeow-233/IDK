@@ -2,14 +2,14 @@
 
 [English](README.md) · **简体中文** · [繁體中文](README.zh-Hant.md)
 
-规格优先、由独立验证器裁决的 AI C17 代码生成（V2 另支持 C++20、Frama-C/WP、Lean 4）。研究原型。
+规格优先、由独立验证器裁决的 AI C17 代码生成；C++20、Frama-C/WP 与 Lean 4 为可选部分。研究原型。
 
 代码由 AI 编写，但是否正确由独立工具判断：Clang、Clang Static Analyzer、ASan/UBSan/LSan、CBMC，以及可选的 CBMC 循环契约（opt-in 的 inductive profile）、Frama-C/WP 与 Lean 4。它们依据的是经人工批准并哈希锁定的规格。
 
 ```
 需求 -> 规格草案（不受信任）-> 人工批准（哈希锁定、HMAC 签名）
   -> 代码生成 -> 编译 -> 完整性关卡 -> 静态分析 -> sanitizer 测试
-  -> CBMC ->（opt-in）inductive CBMC 循环契约 ->（V2）Frama-C/WP ->（V2，可选）Lean 4
+  -> CBMC ->（opt-in）inductive CBMC 循环契约 ->（可选）Frama-C/WP ->（可选）Lean 4
   -> 反例 -> AI 修复（策略检查，最多 N 轮）-> 重新验证 -> JSON / Markdown 报告
 ```
 
@@ -24,8 +24,8 @@
 | 结果 | 它说明什么 | 它不说明什么 |
 |---|---|---|
 | `PROVED` | 对契约允许的每一个输入，Frama-C/WP 都证明了您批准的契约 | 契约要求的是否正是您要的。证明依据的是 Frama-C 的 C 模型 |
-| `VERIFIED_INDUCTIVE` | 包括 `VERIFIED_BOUNDED` 说明的一切；此外，CBMC 依据第二个检查程序（inductive harness）的断言检查了您指定的函数，循环长度不限 | 第二个程序没有问到的任何事 |
-| `VERIFIED_BOUNDED` | CBMC 搜索了检查程序（harness）的每一次执行，其中每个循环都在固定轮数内结束，没有发现错误 | 更大的输入、更长的循环 |
+| `VERIFIED_INDUCTIVE` | 包括 `VERIFIED_BOUNDED` 说明的一切；此外，CBMC 依据第二个检查程序（inductive harness）的断言检查了您指定的函数，循环长度不限 | 第二个程序排除的输入，以及它没有断言的性质 |
+| `VERIFIED_BOUNDED` | CBMC 搜索了检查程序（harness）的每一次执行，其中每个循环都在固定轮数内结束，没有发现错误 | harness 排除的输入、它没有断言的性质，以及更大的输入与更长的循环 |
 
 Lean C 永远不会把较弱的结果报告成较强的结果。其余都不是成功：工具超时、崩溃或被跳过，或者没有任何输入能到达某项检查、检查因此毫无意义时，结果是 `UNKNOWN`、`TIMEOUT` 或 `TOOL_ERROR`。仅仅“没有发现错误”永远不会被报告为成功。
 
@@ -126,10 +126,10 @@ CBMC 一次考虑假设允许的全部 `nondet_*` 输入值，寻找会违反某
 编写自己的规格：
 
 1. 从 `leanc init` 开始，或用 `leanc spec draft` 让模型写一份草案。草案永远不受信任。
-2. 在 `spec.yaml` 中描述函数与各个文件（[全部字段](docs/spec-format.md)，繁体中文）。
+2. 在 `spec.yaml` 中描述函数与各个文件。快速开始中的 `demo/spec.yaml` 是一份完整的例子；[全部字段](docs/spec-format.md)的说明是繁体中文。
 3. 编写 harness，以及带几个用例的测试驱动程序。
 4. 把全部内容重读一遍（也用 `leanc spec review` 看一次），然后批准。
-5. 代码通过之后，`leanc spec strength` 会在代码里制造小错误，并列出您的检查没有发现的那些。
+5. 代码通过之后，`leanc spec strength` 会在代码的副本上尝试一些小改动，并列出您的检查没有发现的那些。这样的改动也可能是无害的，需要您自己看过才知道。
 
 给所有 agent 的规则：不得修改受保护文件，也不得代替人执行 `spec approve`。批准就是信任边界。
 
@@ -143,7 +143,7 @@ CBMC 一次考虑假设允许的全部 `nondet_*` 输入值，寻找会违反某
 | `leanc spec review SPEC` | 显示您将要批准的内容，以及上次批准之后的变更 |
 | `leanc spec approve SPEC --by NAME` | 批准规格与受保护文件 |
 | `leanc spec status SPEC` | 说明批准是否仍然有效 |
-| `leanc spec strength SPEC` | 列出您的检查放行的小错误 |
+| `leanc spec strength SPEC` | 列出您的检查放行的小改动 |
 | `leanc generate SPEC` | 让模型编写代码；此时尚未验证 |
 | `leanc verify SPEC` | 对当前代码运行全部关卡 |
 | `leanc repair SPEC` | 先验证；有关卡不通过时让模型修复代码 |
@@ -152,11 +152,11 @@ CBMC 一次考虑假设允许的全部 `nondet_*` 输入值，寻找会违反某
 
 很快会用到的选项：
 
-- `--json`：输出一个 JSON 对象，而不是文字。
+- `--json`：输出一个 JSON 对象，而不是文字（`report` 请用 `--format json`）。
 - `--provider openai`：使用真正的模型（见 [LLM provider](#llm-provider)）。
 - `--gates compile,cbmc`：只运行部分关卡；结果最多是 `UNKNOWN`。
 - `--timeout-scale 3`：给各工具三倍的时间。
-- `--no-write`：不把修复后的代码写回您的文件。
+- `--no-write`：不把修复后的代码写回您的文件。如果做过修复，exit 0 说的是 `.leanc/runs/` 中修复后的副本，不是您的文件。
 
 `leanc COMMAND --help` 显示某个命令的选项。完整列表见[命令、状态与设置](docs/commands.zh-Hans.md)。
 
@@ -175,7 +175,7 @@ CBMC 一次考虑假设允许的全部 `nondet_*` 输入值，寻找会违反某
 | 21 | `TIMEOUT` | 某个工具超时 |
 | 30 | `TOOL_ERROR` | 某个工具出错，或它的回答不能使用 |
 | 40 | `SPEC_UNAPPROVED` | 规格未批准，或之后有受保护文件被修改 |
-| 50 | `REPAIR_EXHAUSTED` | 修复循环结束但没有成功；您的文件保持不变 |
+| 50 | `REPAIR_EXHAUSTED` | 修复循环结束但没有成功，也没有改动您的文件；`run` 在此之前生成的代码会留下 |
 | 2 | — | 用法或输入错误 |
 | 70、130 | — | 内部错误；被 Ctrl-C 中断 |
 
@@ -187,12 +187,12 @@ CBMC 一次考虑假设允许的全部 `nondet_*` 输入值，寻找会违反某
 
 | 关卡 | 检查什么 | 无法得知什么 | 详细说明 |
 |---|---|---|---|
-| `compile` | clang 能以规格的选项编译代码 | 代码做什么 | [规格格式](docs/spec-format.md) |
+| `compile` | clang 能以规格的选项编译代码 | 代码做什么 | [规格格式](docs/spec-format.md)（繁体中文） |
 | `integrity` | 代码遵守让后续检查保持可信的规则：例如不取代库函数、只调用允许的函数、不使用各工具读法不同的 C 写法 | 代码是否正确 | [`integrity`](docs/gate-integrity.zh-Hans.md) |
-| `static_analysis` | Clang Static Analyzer 没有报告任何问题 | 是否还有错误；它会漏掉很多 | [规格格式](docs/spec-format.md) |
+| `static_analysis` | Clang Static Analyzer 没有报告任何问题 | 是否还有错误；它会漏掉很多 | [规格格式](docs/spec-format.md)（繁体中文） |
 | `sanitizer` | 您的测试通过，且 AddressSanitizer、UndefinedBehaviorSanitizer 与 LeakSanitizer 没有报告 | 没有测试经过的路径 | [`sanitizer`](docs/gate-sanitizer.zh-Hans.md) |
-| `cbmc` | harness 在循环界限内的每一次执行：断言都成立，并且没有数组越界、错误的指针、除以零或有符号溢出。规格也有 `sanitizer` 关卡时，接着在编译后的程序上试用许多输入 | harness 排除的输入、更长的循环 | [`cbmc`](docs/gate-cbmc.zh-Hans.md)、[CBMC 读法不同的 C 代码](docs/gate-cbmc-c-code.zh-Hans.md) |
-| `inductive`（opt-in） | 同样的检查，但循环长度不限；每个循环需要一份契约，由您编写，或由模型在修复时编写 | 它的 harness 没有断言的事；检查的错误种类比 `cbmc` 少 | [`inductive`](docs/gate-inductive.zh-Hans.md) |
+| `cbmc` | harness 在循环界限内的每一次执行：断言都成立，并且没有数组越界、错误的指针、除以零或有符号溢出。规格也有 `sanitizer` 关卡时，接着在编译后的程序上试用许多输入 | harness 排除的输入、它没有断言的性质，以及更长的循环 | [`cbmc`](docs/gate-cbmc.zh-Hans.md)、[CBMC 读法不同的 C 代码](docs/gate-cbmc-c-code.zh-Hans.md) |
+| `inductive`（opt-in） | 同样的检查，但循环长度不限；每个循环需要一份契约，由您编写，或由模型在修复时编写 | 它的 harness 排除的输入，以及没有断言的性质；检查的错误种类比 `cbmc` 少 | [`inductive`](docs/gate-inductive.zh-Hans.md) |
 | `wp`（可选） | Frama-C/WP 对每个允许的输入证明 ACSL 契约 | 契约是不是您想要的 | [`wp`](docs/gate-wp.zh-Hans.md) |
 | `lean`（可选） | Lean 4 证明关于函数模型的定理，测试向量把代码与模型比较 | 代码与模型在其他输入上是否一致 | [`lean`](docs/gate-lean.zh-Hans.md) |
 
@@ -270,7 +270,7 @@ API key 不会出现在日志或报告中，也不会传给各工具。超时、
 | `cpp_bounds_bug` | C++ off-by-one | `RUNTIME_TEST_FAILED`（asan） | 1 轮 → `UNKNOWN` |
 | `inductive_sponge` | 正确；opt-in 的 `inductive` 关卡对所有不超过 2^48 的长度 claim `sponge_absorb` | `VERIFIED_INDUCTIVE` | `VERIFIED_INDUCTIVE`（没有修复轮次） |
 
-运行全部示例，并把结果与上表比较：
+运行全部示例，并把结果与上表比较（三个 `wp_` 示例需要 Frama-C，`lean_clamp` 需要 Lean 4）：
 
 ```bash
 python -m scripts.run_experiments                       # 全部示例；应报告 N/N 符合
@@ -297,13 +297,13 @@ python -m scripts.merge_gate              # 合并之前：完整测试与全部
 
 以下几点最重要。其余见[完整列表](docs/limitations.zh-Hans.md)；各关卡的页面写明它自己规则的缺口。
 
-1. **检查什么由 harness 决定。** 它排除的输入、没有断言的性质都不在结果之内。`leanc spec strength` 会举出您的检查放行的错误代码，但不能证明没有其他的。
+1. **检查什么由 harness 决定。** 它排除的输入、没有断言的性质都不在结果之内。`leanc spec strength` 会列出您的检查放行的小改动，但这不能证明没有别的错误会被放行。
 2. **`VERIFIED_BOUNDED` 止于界限。** 数组更长、循环轮数超过 harness 与 `unwind` 允许的范围时，它什么都没有说。
 3. **检查可能是拿代码与它自己比较。** 如果 harness 或测试用来对照的函数只有 AI 写的代码才定义，错误的代码也能通过。`leanc spec review` 会列出这类名称；批准之前请看一遍。它不读取 inductive harness，那一份请自己阅读。
 4. **测试只涵盖它经过的路径，而编译器是受信任的。** 形式化结果说的是 C 源代码；编译器翻译错误可能不会被发现。
 5. **有些未定义行为不会被报告。** 未对齐的访问只有 UndefinedBehaviorSanitizer 在您的测试输入上看得到；读取未初始化的内存，只有静态分析器能找到其中一部分。
 6. **`PROVED` 依据的是 Frama-C 的 C 模型。** 它自带的库头文件中，有些常量与类型和 glibc 不同；依赖这些差异的代码可能是 `PROVED`，实际上却是错的。
-7. **`VERIFIED_INDUCTIVE` 只说明它的 harness 所断言的事**，而且有些越出数组、但仍在同一个结构体内的访问不会被报告。
+7. **`VERIFIED_INDUCTIVE` 只涉及它的 harness 放行的输入与所断言的事。** 报告会列出 harness 的假设，但 harness 中的其他代码也可能排除输入，所以请审查整个 harness。有些越出数组、但仍在同一个结构体内的访问不会被报告。
 8. **正确的代码有时会被拒绝。** 例如您自己的函数与库函数同名、`long double`、SIMD 指令、内联汇编、某些编译器选项，以及让两个编译器读到不同代码的头文件。这时结果是 `UNKNOWN`、`STATIC_ANALYSIS_WARNING` 或 `TOOL_ERROR`。
 9. **各项规则是用 CBMC 5.95.1 与 Frama-C 33.0 测量的。** 其他版本对 C 的读法可能不同。
 10. **C++ 没有形式化关卡。** C++ 代码的最佳结果是 `UNKNOWN`。

@@ -31,6 +31,8 @@ Frama-C/WP、Lean 4、`clang++` 以及 `inductive` 關卡用到的另外兩個 C
 
 ## 名詞
 
+表中的「V2」指可選工具：C++20、Frama-C/WP 與 Lean 4。
+
 | 名詞 | 意義 |
 |---|---|
 | 專案根目錄 | 最近一個含 `leanc.yaml` 的上層目錄，否則為規格檔所在目錄；可用 `--project-root` 覆寫。`spec draft` 沒有規格檔，未指定 `--project-root` 時使用目前目錄 |
