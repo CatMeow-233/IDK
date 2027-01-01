@@ -413,3 +413,25 @@ def test_a_copy_reads_many_inputs_in_time(tmp_path, needs_clang):
 def test_a_copy_that_asks_for_an_input_with_a_number_too_large_has_no_result(tmp_path, needs_clang):
     code, endings, _ = run_program(tmp_path, "    char value;\n    leanc_replay_input(4096, &value, 1);", record(4096, b"a", b"s"))
     assert code == FINISHED and Counter(endings.codes) == {FINISHED: 1, NO_RESULT_CODE: COPIES}
+
+
+FREED_BLOCK, KEPT_BLOCK, UNSET_BLOCK = record(ALLOCATION_ID, b"\7", b"u"), record(ALLOCATION_ID, b"\5\6", b"uu"), record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
+NO_BLOCK = record(ALLOCATION_ID, kind=InputKind.NULL_POINTER)
+ONLY_THE_KEPT_BLOCK = """    char *kept = malloc(2), next;
+    leanc_replay_input(1, &next, 1);
+    assert(next == 1 && (kept == NULL ? {fails} : kept[0] == {content}));"""
+
+
+@pytest.mark.parametrize(
+    ("before", "content", "fails"),
+    [(FREED_BLOCK, 5, 0), (FREED_BLOCK * 2, 5, 0), (b"", 5, 0), (UNSET_BLOCK, 0, 0), (NO_BLOCK, 0, 1)],
+    ids=["one", "two", "none", "cleared", "failed"],
+)
+def test_a_build_without_a_block_still_gets_the_other_inputs(before, content, fails, tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    body = ONLY_THE_KEPT_BLOCK.format(content=content, fails=fails)
+    path = before + KEPT_BLOCK + FREED_BLOCK + ONE_BYTE + FREED_BLOCK
+    code, endings, report = run_program(tmp_path, body, path, options=ReplayOption.BLOCKS_MAY_BE_REMOVED)
+    assert (code, endings.codes, report) == (FINISHED, (FINISHED,), "")
+    code, endings, _ = run_program(tmp_path, body, path)
+    assert (code, endings.codes) == (FINISHED, (OTHER_INPUT_CODE,))

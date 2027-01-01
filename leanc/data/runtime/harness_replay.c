@@ -27,7 +27,7 @@ enum replay_exit {
 };
 enum input_kind { INPUT_BYTES = 0, INPUT_UNKNOWN = 1, INPUT_NULL_POINTER = 2 };
 enum leaf_kind { LEAF_SIGNED = 's', LEAF_BOOL = 'b', LEAF_FLOAT = 'f', LEAF_POINTER = 'p', LEAF_CONTINUED = '.' };
-enum { KEEPS_RUNS = 1, REPLAYS_EVERY_PATH = 2, NOT_ENDED_HERE = -1 };
+enum { KEEPS_RUNS = 1, REPLAYS_EVERY_PATH = 2, BLOCKS_MAY_BE_REMOVED = 4, NOT_ENDED_HERE = -1 };
 enum { ALLOCATION_ID = 0, MAX_PATHS = 1024, MAX_IDS = 4096, MAX_SEEN = 64, COPIES_AT_RANDOM = 256, MAX_RUNS_CUT_SHORT = 3 };
 enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 8192, MAX_CHANGED_BYTES = 1 << 16 };
 enum { MAX_NUMBERS = 128, MAX_KEPT_TEXT = 4 << 20, MOST_TEXT_OF_THE_NUMBERS = 128 * MAX_NUMBERS };
@@ -310,6 +310,19 @@ static struct input input_like_a_recorded_one(uint32_t id)
     return found;
 }
 
+static void pass_over_removed_blocks(int asks_for_a_block, size_t size)
+{
+    struct input block;
+    while (request.options & BLOCKS_MAY_BE_REMOVED && position != current->end) {
+        const unsigned char *next = read_input(position, &block);
+        int fits = asks_for_a_block && (block.header.kind != INPUT_BYTES || block.header.size == size);
+        if (block.header.id != ALLOCATION_ID || fits) {
+            return;
+        }
+        position = next;
+    }
+}
+
 static struct input next_input(uint32_t id)
 {
     struct input found;
@@ -488,6 +501,7 @@ double lean_c_looked_at_float(unsigned place, double value)
 
 void leanc_replay_input(unsigned id, void *target, unsigned long size)
 {
+    pass_over_removed_blocks(0, 0);
     take_bytes(next_input(id), target, size);
 }
 
@@ -510,8 +524,10 @@ static int fails(const struct input *input)
 
 void *__wrap_malloc(size_t size)
 {
-    struct input input = next_input(ALLOCATION_ID);
+    struct input input;
     void *result;
+    pass_over_removed_blocks(1, size);
+    input = next_input(ALLOCATION_ID);
     if (fails(&input)) {
         return NULL;
     }
@@ -674,6 +690,7 @@ static _Noreturn void run_the_program(const struct path *path)
     } else {
         run_at_another_place();
     }
+    pass_over_removed_blocks(0, 0);
     end_run(is_copy || position == path->end ? REPLAY_FINISHED : REPLAY_INPUT_LEFT);
 }
 

@@ -400,7 +400,8 @@ class _Replay:
             if isinstance(built, str):
                 return {NOT_RUN: built}
         paths = [ReplayInputs(taken, exact=True) for taken in is_copy]
-        endings = self.run_paths(PROGRAM_OF_THE_PROJECT, paths, sites, copies_among_the_paths=sum(is_copy.values()))
+        options, copies = ReplayOption.BLOCKS_MAY_BE_REMOVED, sum(is_copy.values())
+        endings = self.run_paths(PROGRAM_OF_THE_PROJECT, paths, sites, options, copies_among_the_paths=copies)
         return endings if isinstance(endings, Diagnostic) else _counts([_why_not_completed(code) for code in endings.codes])
 
     def runs_elsewhere(self, harness: ReplayHarness, runs: Sequence[NativeRun]) -> list[EndedElsewhere] | Diagnostic:

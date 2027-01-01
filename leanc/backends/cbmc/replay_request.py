@@ -51,6 +51,7 @@ class ReplayOption(IntFlag):
     NONE = 0
     KEEPS_RUNS = 1
     REPLAYS_EVERY_PATH = 2
+    BLOCKS_MAY_BE_REMOVED = 4
 
 
 @dataclass(frozen=True)

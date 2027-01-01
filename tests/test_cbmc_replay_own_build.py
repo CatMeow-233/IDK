@@ -49,6 +49,31 @@ def test_a_third_program_that_does_not_link_leaves_the_other_two_as_evidence(tmp
     assert wrong.outcome is Outcome.INCONCLUSIVE and "nondet_int()=7" in wrong.summary, wrong.summary
 
 
+WITH_A_SCRATCH_BLOCK = """#include <stdlib.h>
+#include "p.h"
+int twice(int value)
+{
+    int *copy = malloc(sizeof *copy);
+    if (copy == NULL)
+        return value * 2;
+    *copy = value;
+    value = *copy;
+    free(copy);
+    return value * 2;
+}
+"""
+TWO_CALLS = SIMPLE.replace("    LEANC_REACH", "    int other = nondet_int();\n    LEANC_ASSUME(other > 0 && other < 9);\n    assert(twice(other) == other + other);\n    LEANC_REACH")
+
+
+def test_a_block_that_the_optimiser_removes_does_not_stop_the_runs_behind_it(tmp_path, needs_toolchain):
+    right = run_cbmc(replay_project(tmp_path / "right", TWO_CALLS, WITH_A_SCRATCH_BLOCK, flags=OPTIMISED))
+    assert right.outcome is Outcome.PASS, right.summary
+    assert replayed(right)[OWN_BUILD]["inputs"] > 0 and not replayed(right)[OWN_BUILD]["not_completed"]
+    other = WITH_A_SCRATCH_BLOCK.replace("free(copy);\n    return value * 2;", "free(copy);\n    return value * 2 + (value == 7);")
+    wrong = run_cbmc(translated_as(replay_project(tmp_path / "wrong", TWO_CALLS, WITH_A_SCRATCH_BLOCK, flags=OPTIMISED), other))
+    assert wrong.outcome is Outcome.INCONCLUSIVE and BUILDS_DISAGREE in wrong.summary, wrong.summary
+
+
 UNSET_FLAG = """struct item { _Bool set; int number; };
 int main(void)
 {
