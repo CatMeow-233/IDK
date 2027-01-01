@@ -25,6 +25,7 @@ ALWAYS_RUN = (
     "tests/test_constraints.py",
     "tests/test_merge_gate.py",
     "tests/test_affected_tests_repository.py",
+    "tests/test_guide_documents.py",
 )
 FILES_PYTEST_LOADS_FOR_EVERY_TEST = (CONFTEST, "tests/__init__.py")
 DOCUMENTS_NO_TEST_READS = ("README.md", "README.zh-Hans.md", "README.zh-Hant.md", "LICENSE")
