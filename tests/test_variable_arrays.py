@@ -9,7 +9,7 @@ from record_layout_support import HARNESS, layout_project, tally_source
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import NO_LENGTH_OF_AN_ARRAY
-from leanc.rules.variable_arrays import LENGTH_OF_A_VARIABLE, QUOTIENT_IN_A_LENGTH, SHOWN_SIZE, STEP_IN_A_LENGTH, VARIABLE_ROWS
+from leanc.rules.variable_arrays import LENGTH_OF_A_VARIABLE, QUOTIENT_IN_A_LENGTH, SHARED_DECLARATION, SHOWN_SIZE, STEP_IN_A_LENGTH, VARIABLE_ROWS
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 
@@ -34,6 +34,11 @@ VARIABLES = {
     "rows of a constant length": ("", f"{KNOWN}char a[n][3]; for (long i = 0; i < n; i++) a[i][1] = i; int x = 2; if (n == 4) x = a[2][1];", "x == 2", "x != 2", UNKNOWN),
     "two arrays in one declaration": (SUM, f"{KNOWN}char b[n + 1], a[n]; {FILL}b[n] = 5; if (n == 4) a[2] = 9;", "sum(a, n) == n + (n == 4 ? 8 : 0) && b[n] == 5", "sum(a, n) == n", LOST),
     "a length that the program does not compare": (SUM, f"{SIZES}char a[n]; {FILL}a[at] = 3;", "sum(a, n) == (int)n + 2", "sum(a, n) == (int)n", RIGHT),
+    "numbers in the declaration of the array": (SUM, f"{SIZES}char none __attribute__((unused)), k = -1, a[n], j = 1 << 2; {FILL}a[at] = 3;", "sum(a, n) == (int)n + 2 && k + j == 3", "sum(a, n) == (int)n", RIGHT),
+    "lists, texts and addresses in the declaration of the array": (
+        SUM, f"{SIZES}char size = sizeof(int), *last = (void *)0, a[n], *first = a, k[2] = {{0, 3}}, text[] = \"ab\"; {FILL}first[at] = 3;",
+        "sum(a, n) == (int)n + 2 && k[1] + text[1] + size == 7 + 'b' && !last", "sum(a, n) == (int)n", RIGHT,
+    ),
     "a new array in each step of a loop": (
         SUM, "int s = 0; for (int k = 1; k <= 4; k++) { const long n = k; char a[n]; " + FILL + "if (n == 3) a[1] = v & 1; s += sum(a, n); }", "s == 9 + (v & 1)", "s == 10", RIGHT,
     ),
@@ -101,6 +106,69 @@ def test_a_quotient_of_sizes_is_accepted_as_a_length(tmp_path, length):
     assert converted(tmp_path, text) == text
 
 
+SHARED = {
+    "a step in front of the array": ("long n = 4; int last = (int)n--, a[n]; a[last - 1] = v;", "missed"),
+    "a call in front of the array": ("long n = 2; int seen = more(&n), a[n]; a[3] = seen;", "invented"),
+    "the length in front of the array": ("int n = 4, a[n]; a[3] = v;", "invented"),
+    "a name with accents": ("int größerefläche = 4, ää[1], a[2 + größerefläche]; a[5] = v;", "invented"),
+    "declarators of several kinds": ("int\n#pragma GCC diagnostic pop\nconst n = 4, less(int), *const volatile q = &n, a[n],\n#pragma GCC diagnostic push\n*(p[3]) = {&a[3]}; v = a[3] + *q + (p[0] == &a[3]);", "invented"),
+    "a step at an address": ("long n = 4; int last = (int)(*&n)--, a[n]; a[last - 1] = v;", "missed"),
+    "a statement expression behind the array": ("long n = 4; int a[n], b = ({ int z = v; z; }); a[3] = b;", "invented"),
+    "a statement expression in a type": ("long n = 4; int a[n], b = sizeof(__typeof__(({ int z = v; z; }))); a[3] = b;", "invented"),
+    "a statement expression in a length": ("long n = 4; int a[n], b[sizeof((\n#pragma GCC diagnostic push\n{ int z = v; z; }))]; a[3] = v;", "invented"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SHARED))
+def test_an_array_that_shares_its_declaration_gets_one_of_its_own(tmp_path, name):
+    body, violation = SHARED[name]
+    text = f"{START}static int more(long *n) {{ return (int)(*n += 2); }} int main(void) {{ int v = nondet_int(); {body} return 0; }}\n"
+    assert bool(bounds_that_fail(tmp_path, text)) is (violation == "invented")
+    separated = converted(tmp_path, text)
+    assert bool(bounds_that_fail(tmp_path, separated)) is (violation == "missed")
+    assert separated.splitlines()[text.count("\n") - 1].endswith("return 0; }")
+
+
+HANDED_OVER = f"""{START}enum color {{{{ RED }}}}; struct bits {{{{ _Bool is_set : 1; }}}}; static int table[3]; typedef {{kind}} element;
+static void put(element *a, long n, unsigned at) {{{{ static element none; if (at {{within}} n) a[at] = none; }}}}
+int main(void) {{{{ long n = nondet_uint() % 7 + 1; element a[n], {{beside}}; put(a, n, nondet_uint()); return 0; }}}}
+"""
+BEHIND_THE_ARRAY = [
+    ("int", "k = sizeof(int)"), ("int", "k = (int)3L"), ("int", "*k = (void *)0"), ("int", "k[2] = {0, sizeof 3}"), ("int", "k = a == table"), ("int", "k = &table[2] - table"),
+    ("enum color", "k = ~0"), ("struct bits", "k = {1}"),
+]
+
+
+@pytest.mark.parametrize("kind, beside", BEHIND_THE_ARRAY)
+def test_a_value_behind_the_array_does_not_take_its_length_away(tmp_path, kind, beside):
+    for within, fails in (("<", False), ("<=", True)):
+        text = HANDED_OVER.format(kind=kind, beside=beside, within=within)
+        assert (": FAILURE" in cbmc_output(tmp_path, converted(tmp_path, text))) is fails
+
+
+NOT_SEPARABLE = {
+    "a loop header": "for (int n = 4, a[n]; n > 0; n = 0) a[3] = v;",
+    "a type without a name": "long n = 4; struct { int x; } a[n], b = {v}; a[3] = b;",
+    "a type of an expression": "long n = 4; __typeof__(v) a[n], b = v; a[3] = b;",
+    "a type name with an accent": "typedef int ê; long n = 4; ê a[n], b = v; a[3] = b;",
+    "an attribute in front of the type": "long n = 4; __attribute__((unused)) int a[n], b = v; a[3] = b;",
+    "an attribute in front of a name": "long n = 4; int a[n], __attribute__((unused)) b = v; a[3] = b;",
+    "an attribute behind a star": "long n = 4; int *__attribute__((unused)) b = &v, a[n]; a[3] = *b;",
+}
+
+
+@pytest.mark.parametrize("name", sorted(NOT_SEPARABLE))
+def test_an_array_that_cannot_get_a_declaration_of_its_own_ends_the_gate(tmp_path, name):
+    text = f"{START}int main(void) {{ int v = nondet_int(); {NOT_SEPARABLE[name]} return 0; }}\n"
+    problem = checked_text(tmp_path, text, ()).text
+    assert is_misread_at(problem, 3, SHARED_DECLARATION.format(array="a")), problem
+
+
+def test_a_declaration_without_a_value_stays_as_it_is(tmp_path):
+    text = f"{START}int main(void) {{ long n = nondet_uint() % 7 + 1; __typeof__(n) a[n], b; a[0] = b = n; return 0; }}\n"
+    assert "], b; " in converted(tmp_path, text)
+
+
 def test_cbmc_reads_other_rows_wrong_and_stops_at_a_pointer_to_them(tmp_path):
     body = "for (int i = 0; i < 3; i++) for (int j = 0; j < v; j++) a[i][j] = i * v + j; int x = v == 4 ? a[2][1] : 9;"
     assert judged(tmp_path, program("", f"__CPROVER_assume(1 <= v && v < 5); char a[3][v]; {body}", "x == 9", "x != 9")) == UNKNOWN
@@ -156,6 +224,21 @@ def test_the_gate_judges_a_harness_with_a_variable_length(tmp_path, claim):
     assert (SHOWN_SIZE.format(code="sizeof text") in result.summary) is (outcome is Outcome.INCONCLUSIVE)
 
 
+IN_A_LOOP = "    for (int length = 3, text[length]; length > 0; length = 0) {\n        text[2] = 5;\n        assert(text[2] == 5);\n    }\n"
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+@pytest.mark.parametrize("declared, outcome", [
+    ("    int length = 3, text[length];\n    text[2] = 5;\n    assert(text[2] == 5);\n", Outcome.PASS),
+    ("    long length = 3;\n    int last = length--, text[length];\n    text[2] = 5;\n    assert(last == 3);\n", Outcome.FAIL),
+    (IN_A_LOOP, Outcome.INCONCLUSIVE),
+])
+def test_the_gate_judges_an_array_that_shares_its_declaration(tmp_path, declared, outcome):
+    result = run_cbmc(layout_project(tmp_path, source=tally_source(""), harness=HARNESS.replace(CALLED, f"{declared}{CALLED}")))
+    assert result.outcome is outcome and bool(result.failures) is (outcome is Outcome.FAIL), result.summary
+    assert (SHARED_DECLARATION.format(array="text") in result.summary) is (outcome is Outcome.INCONCLUSIVE)
+
+
 COUNTDOWN_SOURCE = """#include "tally.h"
 int tally_below(const int *a, int n, int x)
 {
@@ -166,6 +249,14 @@ int tally_below(const int *a, int n, int x)
 """
 COUNTDOWN = {"file": "src/tally.c", "line": 5, "invariant": ["left <= n", "0 <= left || left == n"], "assigns": ["left"], "decreases": "left"}
 TEXT_IN_THE_HARNESS = "const long length = nondet_int();\nLEANC_ASSUME(length > 1 && length < 9);\nchar text[length];\ntext[1] = nondet_int();\nchar was = text[1];\n"
+
+
+@pytest.mark.usefixtures("needs_toolchain")
+@pytest.mark.parametrize("kind, outcome", [("int", Outcome.PASS), ("__typeof__(0)", Outcome.INCONCLUSIVE)])
+def test_the_inductive_gate_judges_an_array_that_shares_its_declaration(tmp_path, kind, outcome):
+    result = inductive_outcome(tmp_path, COUNTDOWN_SOURCE, COUNTDOWN, in_the_harness=f"{kind} length = 3, text[length];\ntext[2] = 1;\n")
+    assert result.outcome is outcome, result.summary
+    assert (SHARED_DECLARATION.format(array="text") in result.summary) is (outcome is Outcome.INCONCLUSIVE)
 
 
 @pytest.mark.usefixtures("needs_toolchain")

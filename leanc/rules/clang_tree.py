@@ -270,7 +270,7 @@ def _definition_at(code: str, start: int) -> str:
     depth = 0
     for brace in _BRACE_RE.finditer(code, start):
         depth += 1 if brace.group() in OPENING_BRACES else -1
-        if depth == 0:
+        if depth == 0 and code.count("(", start, brace.end()) == code.count(")", start, brace.end()):
             return code[start : brace.end()]
     return code[start:]
 

@@ -12,6 +12,7 @@ from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.operand_conversions import MEANING_CHANGED, OPERAND_RULE_ID
 from leanc.foundation.status import Outcome
 from leanc.rules.bit_field_operands import COMPUTED_OTHERWISE, DEFINED_IN_AN_EXPRESSION, NOT_SHOWN
+from leanc.rules.clang_tree import shortened
 from leanc.toolchain.tools import find_clang
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc")
@@ -87,8 +88,11 @@ struct other *same(struct other *);
 unsigned f(struct other *p, struct other *q, int x) { struct fields r; """
 DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER = {
     "struct h { unsigned b : 3; }": "return (((struct h { unsigned b : 3; } *)p)->b = x) - 1 < 0;",
-    "union <% unsigned b : 3; %>": "return ((union <% unsigned b : 3; %>){0}.b = x) - 1 < 0;",
-    "struct __attribute__((packed)) h { unsigned b : 3; }": "(void)sizeof(struct __attribute__((packed)) h { unsigned b : 3; }); struct h t; return (t.b = x) - 1 < 0;",
+    "union <% unsigned b : 3; %>": "return ((union <% unsigned b : 3; %>){.b = x}.b) - 1 < 0;",
+    "struct __attribute__((packed)) h { unsigned b : 3; }": "return (((struct __attribute__((packed)) h { unsigned b : 3; } *)p)->b = x) - 1 < 0;",
+    "struct __attribute__((aligned(sizeof(struct { int a; })))) h { unsigned b : 3; }": (
+        "return (((struct __attribute__((aligned(sizeof(struct { int a; })))) h { unsigned b : 3; } *)p)->b = x) - 1 < 0;"
+    ),
     "struct { struct h { unsigned b : 3; } t; }": "int s[sizeof(struct { struct h { unsigned b : 3; } t; })]; (void)s;",
 }
 HIDDEN_BIT_FIELDS = [
@@ -218,7 +222,7 @@ def test_a_refusal_names_the_file_and_line_of_the_code(tmp_path):
 @pytest.mark.parametrize("definition", DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER)
 def test_a_bit_field_of_a_record_the_syntax_tree_does_not_show_is_refused(tmp_path, definition):
     text = _function(DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER[definition])
-    assert DEFINED_IN_AN_EXPRESSION.format(code=definition) in _problem(tmp_path, text)
+    assert DEFINED_IN_AN_EXPRESSION.format(code=shortened(definition)) in _problem(tmp_path, text)
 
 
 def test_a_record_without_a_bit_field_may_be_defined_in_an_expression(tmp_path, monkeypatch):

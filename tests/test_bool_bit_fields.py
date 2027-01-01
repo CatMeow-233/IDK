@@ -52,7 +52,7 @@ CUT_TO_ONE_BIT = [
     "(__extension__ s.a) |= x", "__builtin_choose_expr(1, s.a, 0) |= x", "_Generic(x, unsigned: s.a) |= x",
 ]
 NOT_SHOWN_BY_THE_TREE = {
-    "(void)sizeof(struct late { _Bool d : 1; }); struct late h; h.d = 1; h.d |= x;": "does not show the bit-fields of `struct late { _Bool d : 1; }`",
+    "((struct late { _Bool d : 1; } *)&x)->d |= x;": "does not show the bit-fields of `struct late { _Bool d : 1; }`",
 }
 NO_BIT_FIELD = "_Bool v = 0, w[2] = {0}, *p = &v; struct { _Bool m; union { _Bool n; }; } r = {0}; v |= x; (w[1]) |= x; *p += x; r.m |= x; r.n |= x;"
 

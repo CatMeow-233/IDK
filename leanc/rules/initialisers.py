@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 
+from leanc.rules.array_lengths import length_of
 from leanc.rules.c_text import LITERAL
 from leanc.rules.clang_tree import (
-    INITIALISER_LIST, RefusedCode, children, end_offset, has_source, nodes, shown_code, source_offset, spelled_type,
+    BIT_FIELD_MARK, ENUM_DECL, FIELD_DECL, INITIALISER_LIST, RECORD_DECL, MisreadCode, RefusedCode, children, end_offset, enumerators_of, has_source,
+    nodes, shown_code, source_offset, spelled_type, without_casts, without_parentheses,
 )
 
 __all__ = [
-    "DESIGNATOR_STARTS", "INITIALISED_MEMBER_OF_A_UNION", "MISPLACED", "MISREAD", "OPEN", "refuse_misread_initialisers",
-    "without_digraphs",
+    "BEHIND_AN_UNNAMED_BIT_FIELD", "DESIGNATOR_STARTS", "INITIALISED_MEMBER_OF_A_UNION", "MISPLACED", "MISREAD", "OPEN", "REPEATED", "REPLACED",
+    "refuse_misread_initialisers", "without_digraphs",
 ]
 
 REPLACED_IN_PART = "DesignatedInitUpdateExpr"
@@ -19,7 +21,9 @@ INITIALISED_MEMBER_OF_A_UNION = "field"
 NO_UNION = ""
 OPEN, SEPARATOR, QUOTE, ARRAY_END = "{", ",", '"', "]"
 DESIGNATOR_STARTS = (".", "[")
-ZERO = "0"
+STRING = "StringLiteral"
+ZERO, ZEROS = "0", ("0", 0)
+MOST_ELEMENTS_CBMC_LISTS = 1000
 CHARACTERS = frozenset({"char", "signed char", "unsigned char"})
 DIGRAPHS = {"<%": "{ ", "%>": " }", "<:": "[ ", ":>": " ]"}
 MISREAD = (
@@ -30,6 +34,18 @@ MISREAD = (
 MISPLACED = (
     "clang stores the string `{code}` in the character array in which the designator before it names an element, CBMC in the next member or "
     "element; write a designator before the string too"
+)
+REPEATED = (
+    f"CBMC gives the first value of an array with more than {MOST_ELEMENTS_CBMC_LISTS} elements to every element that `{{code}}` does not set, because the "
+    "array has no braces of its own; write them, for example `{{{{1, 2}}}}` for the only member of a structure"
+)
+REPLACED = (
+    "`{code}` is given as a whole and replaced in part by a later value of the list; CBMC stores that value elsewhere or stops, and gcc drops the "
+    "whole value; give each member once, or assign the member after the declaration"
+)
+BEHIND_AN_UNNAMED_BIT_FIELD = (
+    "CBMC gives the first value of `{code}` to the unnamed bit-field at the start of the union, clang to the first member with a name; name the "
+    "member, for example `{{.value = 1}}`"
 )
 _DESIGNATED_RE = re.compile(r"[.\[]|[^\W\d][\w$]*\s*:")
 _LAST_DESIGNATOR_RE = re.compile(r"(?:\.[^.\[\]=]+|\[[^\[\]]*\])=?$|^[^.\[\]=]+:$")
@@ -76,6 +92,22 @@ def _union_in(node: dict, around: str = NO_UNION) -> str:
     return around or (node["id"] if INITIALISED_MEMBER_OF_A_UNION in node else NO_UNION)
 
 
+def _is_a_long_array(node: dict) -> bool:
+    length = length_of(node) or ""
+    return length.isdecimal() and int(length) > MOST_ELEMENTS_CBMC_LISTS
+
+
+def _starts_with_zero(array: dict, zeros: Collection[str]) -> bool:
+    values = (node for node in nodes(array) if node["kind"] != INITIALISER_LIST and has_source(node))
+    first = without_casts(next(values, array))
+    return first.get("value") in ZEROS or (first.get("referencedDecl") or {}).get("id") in zeros
+
+
+def _members_behind_an_unnamed_bit_field(written: list[dict]) -> set[str]:
+    members = ([part for part in children(node) if part["kind"] == FIELD_DECL] for node in written if node["kind"] == RECORD_DECL)
+    return {member["id"] for first, *others in filter(None, members) if first.get(BIT_FIELD_MARK) and "name" not in first for member in others}
+
+
 def _places_a_string_by_position(written: list[_Written]) -> bool:
     first_designator = next((index for index, item in enumerate(written) if item.has_a_designator), len(written))
     return any(QUOTE in item.code and not item.has_a_designator for item in written[first_designator:])
@@ -84,6 +116,7 @@ def _places_a_string_by_position(written: list[_Written]) -> bool:
 @dataclass(frozen=True)
 class _Text:
     code: str
+    zeros: Collection[str]
 
     def is_braced(self, node: dict) -> bool:
         return self.code.startswith(OPEN, source_offset(node))
@@ -103,6 +136,37 @@ class _Text:
     def lists_characters(self, node: dict) -> bool:
         lists = [child for child in children(node) if child["kind"] == INITIALISER_LIST]
         return any(self.lists_characters(part) or (_holds_characters(part) and self.is_implied(part)) for part in lists)
+
+    def is_filled_in_place(self, node: dict) -> bool:
+        return node["kind"] == REPLACED_IN_PART or self.is_implied(node)
+
+    def places(self, node: dict) -> Iterator[int]:
+        for part in children(node):
+            if self.is_filled_in_place(part):
+                yield from self.places(part)
+            elif has_source(part):
+                yield source_offset(part)
+
+    def long_arrays_entered_by_position(self, node: dict) -> Iterator[dict]:
+        for part in filter(self.is_filled_in_place, children(node)):
+            if _is_a_long_array(part) and self.is_elided(part):
+                yield part
+            yield from self.long_arrays_entered_by_position(part)
+
+    def repeats_a_value(self, node: dict) -> bool:
+        inside, entered = range(source_offset(node), end_offset(node)), list(self.long_arrays_entered_by_position(node))
+        arrays = [*entered, node] if _is_a_long_array(node) else entered
+        if any(place not in inside for array in arrays for place in self.places(array)):
+            return True
+        if not all(_starts_with_zero(array, self.zeros) for array in entered):
+            return True
+        return bool(entered) and len(self.written_values(node)) != len(set(self.places(node)).intersection(inside))
+
+    def starts_by_position(self, node: dict) -> bool:
+        if self.is_implied(node):
+            return self.is_elided(node)
+        written = self.written_values(node)
+        return bool(written) and not written[0].has_a_designator
 
     def values(self, node: dict, around: str = NO_UNION) -> Iterator[_Value]:
         union = _union_in(node, around)
@@ -164,9 +228,25 @@ class _Text:
         return shares_its_braces or self.fills_a_union_in_steps(values, written)
 
 
+def _misread_by_cbmc(written: list[dict], source: _Text) -> Iterator[tuple[str, dict]]:
+    behind = _members_behind_an_unnamed_bit_field(written)
+    for node in written:
+        if node["kind"] == REPLACED_IN_PART and has_source(node) and without_parentheses(children(node)[0])["kind"] != STRING:
+            yield REPLACED, node
+        elif node["kind"] == INITIALISER_LIST:
+            if node.get(INITIALISED_MEMBER_OF_A_UNION, {}).get("id") in behind and source.starts_by_position(node):
+                yield BEHIND_AN_UNNAMED_BIT_FIELD, node
+            if not source.is_implied(node) and source.repeats_a_value(node):
+                yield REPEATED, node
+
+
 def refuse_misread_initialisers(root: dict, text: str) -> None:
-    source = _Text(without_digraphs(text.encode("utf-8").decode("latin-1")))
-    lists = [node for node in nodes(root) if node.get("kind") == INITIALISER_LIST]
+    written = list(nodes(root))
+    zeros = frozenset(constant["id"] for node in written if node["kind"] == ENUM_DECL for constant, value in enumerators_of(node) if value == 0)
+    source = _Text(without_digraphs(text.encode("utf-8").decode("latin-1")), zeros)
+    for why, node in _misread_by_cbmc(written, source):
+        raise MisreadCode(why.format(code=shown_code(text, node)), source_offset(node))
+    lists = [node for node in written if node["kind"] == INITIALISER_LIST]
     for misplaced in filter(None, map(_string_among_characters, lists)):
         raise RefusedCode(MISPLACED.format(code=shown_code(text, misplaced)), source_offset(misplaced))
     for node in lists:

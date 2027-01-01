@@ -13,20 +13,26 @@ from leanc.rules.clang_tree import (
     FIELD_DECL, PARENTHESES, TYPEDEF_DECL, MisreadCode, Wrap, children, end_of_the_name, end_offset, has_source, nodes, shortened, shown_code, source_offset,
     with_shown_code,
 )
+from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.initialisers import without_digraphs
-from leanc.rules.inserted_checks import NO_LENGTH_OF_AN_ARRAY, copied
+from leanc.rules.inserted_checks import NO_LENGTH_OF_AN_ARRAY, copied, instead_of
 
-__all__ = ["LENGTH_OF_A_VARIABLE", "QUOTIENT_IN_A_LENGTH", "SHOWN_SIZE", "STEP_IN_A_LENGTH", "VARIABLE_ROWS", "lengths_of_constants", "refuse_hidden_quotients", "variable_array_checks"]
+__all__ = ["LENGTH_OF_A_VARIABLE", "QUOTIENT_IN_A_LENGTH", "SHARED_DECLARATION", "SHOWN_SIZE", "STEP_IN_A_LENGTH", "VARIABLE_ROWS", "lengths_of_constants", "refuse_hidden_quotients", "variable_array_checks"]
 
 WITH_A_FIXED_TYPE, BRACKET, CONSTANT = frozenset({VAR_DECL, FIELD_DECL, TYPEDEF_DECL}), "[", "const "
 DIVISION, DIVISIONS = "/", frozenset({"/", "/="})
-MOST_ELEMENTS = 0x7FFFFFFF
+DECLARATIONS, MOST_ELEMENTS = "DeclStmt", 0x7FFFFFFF
 NO_EXPRESSIONS = ("Decl", "Type", "Attr")
+COMMA, IN_FRONT_OF_A_STATEMENT = ",", ";{}"
 VARIABLE_ROWS = (
     "CBMC stores and reads the wrong elements, or stops, where the type `{type}` has a variable size; it is right only for a variable that is "
     "declared with one variable length, the first one, as in `char text[length][8];`; take a constant length, or a block of malloc"
 )
 STEP_IN_A_LENGTH = "`{length}` is the length of an array and changes a variable; write the change in a statement of its own"
+SHARED_DECLARATION = (
+    "the array `{array}` has a variable length and shares its declaration with another variable, where CBMC can take the length too early or lose it; "
+    "declare the array in a statement of its own"
+)
 QUOTIENT_IN_A_LENGTH = (
     "`{length}` is a length or a place in an array type or an initialiser and divides floating-point numbers, which CBMC can round wrongly "
     "there; compute it in a variable first, or write the number"
@@ -40,7 +46,9 @@ LENGTH_OF_A_VARIABLE = (
     "make it an enumeration constant or a macro"
 )
 _OPENING_RE = re.compile(r"[\s)]*\[")
-_STEP_RE = re.compile(r"\+\+|--")
+_STATEMENT_EXPRESSION_RE = re.compile(r"\(\s*\{")
+_DECLARED_NAME_RE = re.compile(r"(?:[*(](?:[\s*(]|\b(?:const|volatile|restrict|__restrict(?:__)?)\b)*)?[^\s*(]+$")
+_STEP_RE, _WORDS_RE = re.compile(r"\+\+|--"), re.compile(r"[\w$\s]+", re.ASCII)
 _FLOATING_TYPE_RE, _FLOATING_NUMBER_RE = re.compile(r"\b(?:float|double)\b"), re.compile(r"(?<![\w$])(?:\d+\.\d*|\.\d+|\d+[eE][+-]?\d)|\b0[xX][\w.]*[pP]")
 _BRACKET_RE = re.compile(rf"{LITERAL}|(?P<open>\[)|(?P<close>\])")
 _BRACKET_OR_DIVISION_RE = re.compile(rf"{_BRACKET_RE.pattern}|(?P<division>/)")
@@ -83,8 +91,29 @@ def _positive_length(declaration: dict, code: str) -> Wrap:
     return Wrap(begin, end, f"({checked}, (unsigned long)(", "))")
 
 
-def _checks(root: dict, text: str, code: str) -> Iterator[Wrap]:
-    for node in nodes(root):
+def _separated(statement: dict, text: str) -> Iterator[Wrap]:
+    declared = [node for node in children(statement) if node["kind"] == VAR_DECL]
+    arrays = [node for node in declared if variable_size_in(node.get("type") or {})]
+    if not arrays:
+        return
+    code, begin = without_directives(text), source_offset(statement)
+    if not any(node.get("init") for node in declared) and _STATEMENT_EXPRESSION_RE.search(code, begin, end_offset(statement)) is None:
+        return
+    commas = [code.rindex(COMMA, begin, end_of_the_name(node)) for node in declared[1:]]
+    specifiers, *others = (
+        _DECLARED_NAME_RE.sub("", code[start : end_of_the_name(node)]) for start, node in zip((begin, *(comma + 1 for comma in commas)), declared)
+    )
+    is_a_statement = code[:begin].rstrip()[-1] in IN_FRONT_OF_A_STATEMENT
+    if not is_a_statement or _WORDS_RE.fullmatch(specifiers) is None or "".join(others).strip():
+        raise MisreadCode(SHARED_DECLARATION.format(array=arrays[0]["name"]), source_offset(arrays[0]))
+    yield from (instead_of(comma, comma + 1, f"; {' '.join(specifiers.split())} ") for comma in commas)
+
+
+def _checks(read: EvaluatedCode, code: str) -> Iterator[Wrap]:
+    text = read.text
+    for node in nodes(read.root):
+        if node["kind"] == DECLARATIONS:
+            yield from _separated(node, code)
         if node["kind"] == UNEVALUATED and any(variable_size_in(operand.get("type") or {}) for operand in children(node)):
             raise MisreadCode(SHOWN_SIZE.format(code=shown_code(text, node)), source_offset(node))
         if not variable_size_in(node.get("type") or {}):
@@ -164,9 +193,9 @@ def lengths_of_constants(root: dict, text: str) -> tuple[Wrap, ...]:
     return tuple(_numbers_for_constants(root, _code(text)))
 
 
-def variable_array_checks(root: dict, text: str) -> tuple[Wrap, ...]:
-    code = _code(text)
-    checks = tuple(_checks(root, text, code))
+def variable_array_checks(read: EvaluatedCode) -> tuple[Wrap, ...]:
+    code = _code(read.text)
+    checks = tuple(_checks(read, code))
     shown = _OBJECT_SIZE_RE.search(code) if checks else None
     if shown is not None:
         raise MisreadCode(SHOWN_SIZE.format(code=shown.group()), shown.start())

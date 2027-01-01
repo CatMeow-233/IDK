@@ -42,7 +42,7 @@ from leanc.rules.failing_ends import failing_ends
 from leanc.rules.float_conversions import float_to_integer_checks
 from leanc.rules.float_quotients import quotient_checks
 from leanc.rules.float_updates import float_updates
-from leanc.rules.folded_literals import refuse_folded_literals
+from leanc.rules.folded_literals import refuse_folded_literals, refuse_stores_in_literals
 from leanc.rules.initialisers import refuse_misread_initialisers
 from leanc.rules.inserted_checks import INSERTED_NAME_RE, INSERTED_PREFIX
 from leanc.rules.loop_callees import functions_main_may_run
@@ -65,6 +65,7 @@ from leanc.rules.pointer_stores import LostStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.recursive_calls import recursive_code
+from leanc.rules.reused_tags import refuse_reused_tags
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
 from leanc.rules.static_literals import static_literals
 from leanc.rules.static_values import static_values
@@ -303,6 +304,7 @@ class _Unit:
         refuse_added_names(view)
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
+        refuse_reused_tags(root, view)
         refuse_jumps_in_loop_headers(root)
         refuse_misread_initialisers(root, view)
         refuse_inexact_overflow_checks(root, view, elements.integers)
@@ -311,6 +313,7 @@ class _Unit:
         ends = failing_ends(root)
         refuse_unprototyped_calls(root, view)
         refuse_function_pointers_of_another_type(root, view)
+        refuse_stores_in_literals(root, view)
         refuse_outliving_temporaries(root, view)
         refuse_folded_literals(root, view)
         refuse_hidden_quotients(root, view)
@@ -346,7 +349,7 @@ class _Unit:
             *dropped_operands(code),
             *pointer_checks(root),
             *whole_pointer_checks(code, elements),
-            *variable_array_checks(root, view),
+            *variable_array_checks(code),
             *argument_lists(code),
         )
 
