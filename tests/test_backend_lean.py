@@ -232,8 +232,7 @@ def clamp_project(tmp_path, needs_lean, needs_clang):
 
 
 def test_example_with_full_proofs_passes_with_vectors(clamp_project):
-    spec = load_spec(clamp_project / "spec.yaml")
-    res, _ = gate(clamp_project, spec)
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
     assert res.outcome is Outcome.PASS, res.summary
     assert res.details["vectors"]["status"] == "pass" and res.details["vectors"]["count"] == 1331
     assert res.details["vectors"]["driver_bindings"]["replaced"] == {}
@@ -262,8 +261,7 @@ def _let_the_vector_driver_read_the_source(project: Path) -> None:
 
 def test_vector_mismatch_is_fail(clamp_project):
     _change_a_result(clamp_project)
-    spec = load_spec(clamp_project / "spec.yaml")
-    res, _ = gate(clamp_project, spec)
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
     assert res.outcome is Outcome.FAIL and res.status is Status.RUNTIME_TEST_FAILED
     mism = [f for f in res.failures if f.tool == "lean-vectors"]
     assert mism and all(f.kind == "test-oracle" and f.property_id == "vector-mismatch" for f in mism)
@@ -282,11 +280,17 @@ def test_the_vectors_also_run_in_the_own_build_of_the_project(change, rule, clam
     assert res.details["vectors"]["run"]["exit_code"] == 0 != res.details["vectors"]["own_build"]["run"]["exit_code"]
 
 
+def test_each_run_of_the_vectors_has_a_directory_of_its_own(clamp_project):
+    drv = clamp_project / "tests" / "clamp_vectors.c"
+    drv.write_text(drv.read_text().replace("    long bad = 0;\n", '    long bad = fopen("notes.txt", "wx") == NULL;\n'))
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
+    assert res.outcome is Outcome.PASS and "notes.txt" in drv.read_text(), res.summary
+
+
 def test_driver_must_report_vector_count(clamp_project):
     drv = clamp_project / "tests" / "clamp_vectors.c"
     drv.write_text(drv.read_text().replace('printf("LEANC-VECTORS-CHECKED %ld\\n", checked);', ""))
-    spec = load_spec(clamp_project / "spec.yaml")
-    res, _ = gate(clamp_project, spec)
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
     assert res.outcome is Outcome.ERROR and "LEANC-VECTORS-CHECKED" in res.summary
 
 

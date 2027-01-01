@@ -279,7 +279,7 @@ class VectorCheck:
         if left <= 0:
             return self._done("timeout", "Lean budget exhausted before running the vector driver")
         self.run_budget = left
-        run_dir = self.vector_dir / "run"
+        run_dir = self.vector_dir / f"{self.log_stem}-run"
         run_dir.mkdir(exist_ok=True)
         symbolizer = find_llvm_symbolizer(self.cc, self.cc_version, sandbox_active=ctx.sandbox.active)
         env = sanitizer_env(self.plan, spec.tests.memory_mb, symbolizer)
