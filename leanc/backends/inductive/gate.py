@@ -14,6 +14,7 @@ from leanc.backends.cbmc.flag_effects import static_flag_refusal
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
 from leanc.backends.cbmc.properties import tally_properties
+from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
 from leanc.backends.cbmc.symbol_names import misread_names
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, pointers_made_from_integers, unknown_pointer_diagnostic
 from leanc.backends.counterexample.trace import steps_of
@@ -108,6 +109,7 @@ class _Gate:
                 "check_classes": list(INDUCTIVE_CHECKS),
                 "raw": {},
                 "cost": {},
+                "solver": {},
                 "notes": self.details.get("notes", []),
             }
         )
@@ -130,6 +132,10 @@ class _Gate:
     def record(self, mode: BuildMode, checked: CheckedRun) -> None:
         self.details["raw"][mode.value] = checked.run.raw_ref
         self.details["cost"][mode.value] = cost_figures(checked.run.output)
+        if not checked.run.proc.timed_out:
+            self.details["solver"][mode.value] = solver_name(self.ctx, checked.run.proc)
+        if checked.run.proc.earlier:
+            self.details["notes"].append(f"CBMC ({checked.run.mode} run): {how_it_ran(self.ctx, checked.run.proc)}")
         self.diagnostics.extend(checked.diagnostics)
         self.runs.version = self.runs.version or checked.version
         self.runs.platform = self.runs.platform or checked.run.output.platform
@@ -143,7 +149,8 @@ class _Gate:
             self.details["scope"] = scope_details(self.ctx, self.build, inputs, self.runs.property_classes)
         if outcome is Outcome.PASS:
             statements = scope_statements(self.ctx, self.build, inputs)
-            self.details["assumptions"] = [*statements, native_replay_statement(self.details[DETAIL_KEY])]
+            replayed = native_replay_statement(self.details[DETAIL_KEY])
+            self.details["assumptions"] = [*statements, replayed, *solver_statements(self.details["solver"])]
         else:
             self.details["assumptions"] = no_claim_statements(outcome)
         return StageResult(

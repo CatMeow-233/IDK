@@ -13,6 +13,7 @@ from leanc.backends.cbmc.property_selection import (
     selection_args,
     unanswered_properties,
 )
+from leanc.backends.cbmc.second_solver import how_it_ran, second_solver
 from leanc.backends.inductive.probes import is_probe
 from leanc.backends.inductive.problems import BuildProblem, timed_out, tool_error
 from leanc.backends.inductive.program import BuildMode
@@ -100,7 +101,8 @@ def start_vacuity(steps: ToolSteps, program: Path, unwind: int) -> None:
     def run_over_the_probes(listing: ProcResult) -> None:
         listed = property_list(listing.stdout)
         if not isinstance(listed, str):
-            steps.ctx.ahead(cbmc_argv(steps, BuildMode.VACUITY, program, unwind, probe_names(listed)), **steps.options)
+            argv = cbmc_argv(steps, BuildMode.VACUITY, program, unwind, probe_names(listed))
+            steps.ctx.ahead(argv, second_try=second_solver(steps.ctx), **steps.options)
 
     steps.ctx.ahead(_property_list_argv(steps, program, unwind), run_over_the_probes, **steps.options)
 
@@ -120,15 +122,15 @@ def run_label(mode: BuildMode) -> str:
 
 def execute(steps: ToolSteps, mode: BuildMode, argv: list[str]) -> CbmcRun:
     ctx = steps.ctx
-    proc = ctx.run(argv, **steps.options)
+    proc = ctx.run(argv, second_try=second_solver(ctx), **steps.options)
     ctx.raw_dir.mkdir(parents=True, exist_ok=True)
     raw_path = new_raw_file(ctx, RAW_NAME_FORMAT.format(mode=mode.value))
     raw_path.write_text(proc.stdout, encoding="utf-8")
     raw_ref = ctx.relrun(raw_path)
-    steps.recorded(CproverTool.CBMC.value, run_label(mode), argv, proc, stdout_path=raw_ref)
+    steps.recorded(CproverTool.CBMC.value, run_label(mode), proc.display_argv, proc, stdout_path=raw_ref, note=how_it_ran(ctx, proc))
     return CbmcRun(
         mode=RUN_MODE_FORMAT.format(mode=mode.value),
-        argv=list(argv),
+        argv=list(proc.display_argv),
         proc=proc,
         raw_path=raw_path,
         raw_ref=raw_ref,

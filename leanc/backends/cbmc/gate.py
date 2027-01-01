@@ -147,6 +147,8 @@ def _target_without_body(gate: CbmcGate, tally: PropertyTally) -> StageResult:
 
 
 def _extra_run_limits(gate: CbmcGate, verify_run: CbmcRun) -> Limits:
+    if verify_run.proc.earlier:
+        return gate.limits
     cap_s = max(UNREACHED_CODE_MIN_TIMEOUT_S, verify_run.proc.cpu_s)
     return replace(gate.limits, timeout_s=min(gate.limits.timeout_s, cap_s))
 

@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Any, Protocol
 
 from leanc.backends.cbmc.argv import Mode, build_cbmc_argv
-from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, auxiliary_run_problem, snapshot_cwd
+from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, analysis_options, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.backends.cbmc.property_selection import SHOW_PROPERTIES_FLAG, property_list, unanswered_properties
@@ -77,14 +77,14 @@ def _probe_names(listing: ProcResult) -> list[str] | str:
 
 
 def start_vacuity(gate: VacuityGate) -> None:
-    options = {"limits": gate.limits, "cwd": snapshot_cwd(gate.ctx)}
 
     def run_over_the_probes(listing: ProcResult) -> None:
         probes = _probe_names(listing)
         if not isinstance(probes, str):
-            gate.ctx.ahead(_vacuity_argv(gate, probes), **options)
+            gate.ctx.ahead(_vacuity_argv(gate, probes), **analysis_options(gate.ctx, "vacuity", gate.limits))
 
-    gate.ctx.ahead([*_vacuity_argv(gate), SHOW_PROPERTIES_FLAG], run_over_the_probes, **options)
+    listing = [*_vacuity_argv(gate), SHOW_PROPERTIES_FLAG]
+    gate.ctx.ahead(listing, run_over_the_probes, limits=gate.limits, cwd=snapshot_cwd(gate.ctx))
 
 
 def _listed_probes(gate: VacuityGate) -> list[str] | ToolProblem:

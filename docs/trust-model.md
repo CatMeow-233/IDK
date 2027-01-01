@@ -8,10 +8,17 @@ Lean C 把所有產物分成三類：
 |---|---|---|---|
 | **可信任**（trusted） | 已批准的 `spec.yaml`、CBMC harness、inductive harness、可信測試 driver、介面標頭 | 只有人類（審查後 `leanc spec approve`） | 語意雜湊 + 檔案 SHA-256 + HMAC 簽章；每次驗證前在快照上重新檢查 |
 | **不受信任的候選**（untrusted） | AI 規格草案、AI harness 草案、AI 生成/修復的 C 原始碼、迴圈契約檔 | LLM provider（經政策檢查後） | 只能寫入 `sources.editable`（修復時也包含 `lean.proofs` 與 `inductive.contracts`）；內容政策；沙箱執行 |
-| **獨立裁判**（judges） | Clang、Clang Static Analyzer、ASan/UBSan/LSan、CBMC（opt-in 的 inductive profile 另用其 goto-cc 與 goto-instrument）；`llvm-dwarfdump`（讀出 clang 編譯出的記錄佈局，供 `cbmc` 關卡與 CBMC 的佈局比對） | — | Lean C 只解析其輸出，不採信 LLM 的任何「已正確」說法 |
+| **獨立裁判**（judges） | Clang、Clang Static Analyzer、ASan/UBSan/LSan、CBMC（opt-in 的 inductive profile 另用其 goto-cc 與 goto-instrument）；`llvm-dwarfdump`（讀出 clang 編譯出的記錄佈局，供 `cbmc` 關卡與 CBMC 的佈局比對）；`cadical`（CBMC 的 SAT 求解器卡住時代它回答） | — | Lean C 只解析其輸出，不採信 LLM 的任何「已正確」說法 |
 
 各關卡針對工具差異的規則只在量測過的版本上成立。`inductive` 關卡拒絕 CBMC 5.95.1 以外的版本；`cbmc` 與 `wp` 關卡在其他版本上仍可通過，但報告的假設
 （`cbmc` 另有 `unmeasured-cbmc-release` 警告診斷）與 `leanc doctor` 會寫明該關卡只在 CBMC 5.95.1（`TESTED_BOUNDED_CBMC`）、Frama-C 33.0（`TESTED_FRAMAC`）上量測過。
+
+`cbmc` 與 `inductive` 關卡的每個「成立」都依賴一個 SAT 求解器回答「無解」，沒有證明核對這個回答：平常是 CBMC 內建的 MiniSat，它卡住時是
+CaDiCaL（`MEASURED_CADICAL`：2.1.2 或 1.7.3）。vacuity 檢查則依賴相反的回答「有解」：探針有執行到達。CaDiCaL 以自己的選項把找到的每個解代回公式核對
+（`EACH_SOLUTION_IS_CHECKED`），MiniSat 沒有這樣的核對；CBMC 也不檢查外部求解器的解是否列出每個變數的值，所以一個印出 `s SATISFIABLE`、以 10 結束卻不列出值的求解器會讓空洞的 harness 通過。
+CBMC 只看外部求解器印出的 `s UNSATISFIABLE` 一行，不檢查它的結束碼，所以 Lean C 另外要求：CBMC 正常結束、
+有完整的結果，而且每個 `UNSATISFIABLE` 都伴隨結束碼 20、每個 `SATISFIABLE` 都伴隨 10，並且「全部成立」不與被停下的執行已經找到的解矛盾；否則這次執行不算，CBMC 以自己的求解器重跑。CBMC 經由
+shell 啟動求解器而沒有把 `;` 等字元加上引號，所以路徑只能含字母、數字與 `_./+@,-`，暫存檔只放在沙箱的 `/tmp`，沒有沙箱時放在 `/tmp` 下的新目錄 `leanc-second-run-*`（`leanc` 被 SIGTERM 或 SIGKILL 終止時可能留下）。
 
 ## 批准紀錄
 

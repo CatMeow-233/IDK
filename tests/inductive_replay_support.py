@@ -196,6 +196,7 @@ class Replayer:
             stdout=from_placeholders(self.ctx, entry["stdout"]),
             stderr=from_placeholders(self.ctx, entry["stderr"]),
             error=entry.get(START_ERROR),
+            display_argv=list(argv),
         )
 
 
