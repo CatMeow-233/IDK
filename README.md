@@ -399,7 +399,7 @@ The script copies each example to a temporary project and approves it with a tem
 
 ## Developing Lean C
 
-The rules are declared in [`constraints.toml`](constraints.toml). It plays the role a yarn constraints file plays in a yarn project, and it is the single source of truth. `python -m scripts.constraints` checks those rules, and `tests/test_architecture.py` runs the same engine. Agent directives are in [`CLAUDE.md`](CLAUDE.md); its layer block is generated from `constraints.toml`.
+The rules are declared in [`constraints.toml`](constraints.toml). It plays the role a yarn constraints file plays in a yarn project, and it is the single source of truth. `python -m scripts.constraints` checks those rules, and `tests/test_architecture.py` runs the same engine. Agent directives are in [`CLAUDE.md`](CLAUDE.md) (what holds everywhere) and [`.claude/rules/`](.claude/rules) (the rules of each group of modules); the layer block of `CLAUDE.md` is generated from `constraints.toml`.
 
 - Strict one-way layering, an acyclic module graph, and top-level imports only:
   ```

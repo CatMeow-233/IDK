@@ -399,7 +399,7 @@ python -m scripts.run_experiments --only array_oob div_by_zero
 
 ## 開發 Lean C
 
-規則宣告在 [`constraints.toml`](constraints.toml) 中。它的作用相當於 yarn 專案裡的 constraints 檔，是唯一的規則來源。`python -m scripts.constraints` 檢查這些規則，`tests/test_architecture.py` 執行的是同一個引擎。agent 指令寫在 [`CLAUDE.md`](CLAUDE.md) 中，其中的分層區塊由 `constraints.toml` 自動產生。
+規則宣告在 [`constraints.toml`](constraints.toml) 中。它的作用相當於 yarn 專案裡的 constraints 檔，是唯一的規則來源。`python -m scripts.constraints` 檢查這些規則，`tests/test_architecture.py` 執行的是同一個引擎。agent 指令寫在 [`CLAUDE.md`](CLAUDE.md)（處處適用的規則）和 [`.claude/rules/`](.claude/rules)（各組模組的規則）中；`CLAUDE.md` 的分層區塊由 `constraints.toml` 自動產生。
 
 - 嚴格的單向分層、無循環的模組圖，且只允許頂層 import：
   ```
