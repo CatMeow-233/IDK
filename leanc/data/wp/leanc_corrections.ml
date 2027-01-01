@@ -252,10 +252,29 @@ let warn_about_dropped_behaviors _ =
         before)
     !contracts
 
+let rec parts p =
+  let under quantifier body = List.map (fun part -> { p with pred_content = quantifier part }) (parts body) in
+  match p.pred_content with
+  | Pand (left, right) -> parts left @ parts right
+  | Pimplies (guard, body) -> under (fun part -> Pimplies (guard, part)) body
+  | Pforall (variables, body) -> under (fun part -> Pforall (variables, part)) body
+  | _ -> [ p ]
+
+let one_statement_per_quantifier = object
+  inherit Visitor.frama_c_inplace
+  method! vannotation _ = Cil.SkipChildren
+  method! vpredicate _ =
+    Cil.DoChildrenPost (fun p ->
+        match p.pred_content, parts p with
+        | Pforall _, (_ :: _ :: _ as several) -> { p with pred_content = (Logic_const.pands several).pred_content }
+        | _ -> p)
+end
+
 let correct_program file =
   Visitor.visitFramacFileSameGlobals (addressed_objects :> Visitor.frama_c_visitor) file ;
   Visitor.visitFramacFileSameGlobals (whole_values :> Visitor.frama_c_visitor) file ;
   Visitor.visitFramacFileSameGlobals (misread_annotations :> Visitor.frama_c_visitor) file ;
+  Visitor.visitFramacFileSameGlobals (one_statement_per_quantifier :> Visitor.frama_c_visitor) file ;
   Kernel_function.clear_sid_info ()
 
 let () =

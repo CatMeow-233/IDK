@@ -126,6 +126,19 @@ static int early(int n)
     }
     return last;
 }
+/*@ requires \\valid_read(x + (0 .. 3)) && \\valid_read(y + (0 .. 3)) && -100 <= x[3] <= 100 && -100 <= y[3] <= 100;
+    assigns \\nothing; ensures \\result == x[3] - y[3]; */
+static int difference(const int *x, const int *y) { return x[3] - y[3]; }
+/*@ requires \\valid_read(a + (0 .. 3)) && \\valid_read(b + (0 .. 3)); requires \\forall integer k; 0 <= k < 4 ==> -100 <= a[k] <= 100 && -100 <= b[k] <= 100;
+    assigns \\nothing; ensures \\result == a[3] - b[3]; */
+static int two_copies(const int *a, const int *b)
+{
+    int p[4], q[4], i;
+    /*@ loop invariant 0 <= i <= 4 && \\forall integer k; 0 <= k < i ==> p[k] == a[k] && q[k] == b[k];
+        loop assigns i, p[0 .. 3], q[0 .. 3]; loop variant 4 - i; */
+    for (i = 0; i < 4; i++) { p[i] = a[i]; q[i] = b[i]; }
+    return difference(p, q);
+}
 /*@ requires \\is_finite(x); assigns \\nothing;
     behavior below: assumes x < 0.0; ensures \\is_finite(\\result) && !(\\result < 0.0);
     behavior above: assumes x >= 0.0; ensures \\result == x;

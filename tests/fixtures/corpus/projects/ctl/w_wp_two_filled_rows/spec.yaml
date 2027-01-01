@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: ctl-w-wp-two-filled-rows
+version: 1
+title: "One loop fills two rows of a table, a helper sums the second"
+requirement: |
+  Put the six samples of a into two rows and return the sum of the second row.
+language: {name: c, standard: c17}
+target:
+  function: w_second
+  signature: "int w_second(const int *a)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
