@@ -35,7 +35,7 @@ DISAGREE = (
     "the proof and the compiled program disagree: {0}, which satisfies every requires clause of {1}(), {2}; write the code or the "
     "clause in another way, or correct the one that is wrong"
 )
-DOUBTFUL = "a call {}, which does not count: the contract holds a term that E-ACSL is known to evaluate wrongly"
+DOUBTFUL = "a call {}, which does not count: the contract holds a term that E-ACSL does not always evaluate correctly"
 NO_RESULT = "the generated calls gave no result"
 
 

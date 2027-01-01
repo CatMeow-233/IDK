@@ -74,6 +74,10 @@ WITNESSED = {
               {"one": "return f(5) != 120;"}, 1),
     "complete-behaviors": ("", f"/*@ requires 0 < n < 9;\n assigns \\nothing;\n {BY_FIRST_ELEMENT} complete behaviors; */", INDEX_OF_MAX,
                            INDEX_OF_MAX_BODY, {"many": MANY_CALLS}, 1),
+    "wrapped-counters": ("#include <stdint.h>", "/*@ requires (uint32_t)(head - tail) <= 16;\n assigns \\nothing;\n ensures \\result == (uint32_t)(head - tail); */",
+                         "uint32_t f(uint32_t head, uint32_t tail)", "{ return head - tail; }", {"one": "return f(3, 4294967295u) != 4;"}, 1),
+    "constant-pointers": ("", "/*@ requires \\valid_read(names);\n assigns \\nothing;\n ensures names[0] == \\old(names[0]); */",
+                          "int f(const char *const *names)", "{ return names[0] == 0; }", {"one": 'const char *t[1] = {"a"}; return f(t);'}, 1),
     "behaviors": ("", APPLY_CONTRACT, APPLY, APPLY_BODY,
                   {"add": "int r; return f(0, 1, 2, &r);", "divide": "int r; return f(1, 6, 3, &r);"}, 4),
 }

@@ -3,6 +3,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+unsigned long leanc_get_ui(const __e_acsl_mpz_struct *number)
+{
+    unsigned long size = __gmpz_get_ui(number);
+    return number->_mp_size < 0 ? 0 - size : size;
+}
+
+long leanc_get_si(const __e_acsl_mpz_struct *number) { return (long)leanc_get_ui(number); }
+
 static int swaps_two_indices(const char *clause)
 {
     const char *all = strstr(clause, "\\forall "), *some = strstr(clause, "\\exists "), *bound = all ? all : some;
