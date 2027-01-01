@@ -49,6 +49,9 @@ FALSE_CONTRACTS = {
                   "static int *dead_array(int i) { int k[2] = {0, i}; int *p = k; return p; }",
     "dead_block": "/*@ requires 0 <= i <= 9 && \\valid(q); assigns \\nothing; ensures \\result == q || *\\result == i; */\n"
                   "static int *dead_block(int i, int *q) { int *p = q; if (i > 3) { int k = i; p = &k; } return p; }",
+    "last_part": "/*@ requires \\valid(p + (0 .. 1)); assigns p[0 .. 1];\n"
+                 "    ensures \\forall integer k; 0 <= k < 2 ==> p[k] >= 1 && (k == 1 ==> p[1] == 2 && p[0] == 2); */\n"
+                 "static void last_part(int *p) { p[0] = 1; p[1] = 2; }",
     "jumped": "/*@ requires 0 <= i <= 9; assigns \\nothing; ensures *\\result == i + 1; */\n"
               "static int *jumped(int i) { switch (i) { int k; default: k = i; int *p = &k; return p; } }",
 }
