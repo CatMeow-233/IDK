@@ -22,6 +22,7 @@ E_ACSL_TEST = "e-acsl-test"
 CHECKED, SANITIZED = "checked", "sanitized"
 EXPIRED = "the time for this check was used up"
 KEEPS_ARRAY_READS = "--no-constfold"
+STOPS_AT_AN_OVERFLOW = "-fsanitize=signed-integer-overflow -fsanitize-undefined-trap-on-error"
 WARNS_ABOUT_SIGNS = "-Wsign-compare -Wsign-conversion"
 WARNING_RE = re.compile(rf"/{CHECKED}\.c:(\d+):\d+: warning: .*\[-W(?:sign-|int-conversion)")
 KEEPS_BEHAVIORS_ABOUT_NAN = "-warn-special-float none"
@@ -109,7 +110,7 @@ def build_with_e_acsl(
         return _problem(E_ACSL_COMPILER, proc)
     generated.write_text(with_exact_arithmetic(generated.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
     build = [
-        "--compile-only", f"--cpp-flags={language} {WARNS_ABOUT_SIGNS} {flags}",
+        "--compile-only", f"--cpp-flags={language} {STOPS_AT_AN_OVERFLOW} {WARNS_ABOUT_SIGNS} {flags}",
         f"--external-assert={' '.join(map(str, checks))}", f"--oexec-e-acsl={work / CHECKED}", str(generated),
     ]
     return _problem(E_ACSL_COMPILER, gate.invoke(f"{work.name}-build", E_ACSL_COMPILER, [E_ACSL_COMPILER, "--quiet", *build], limits, cwd=project))

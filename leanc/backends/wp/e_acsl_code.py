@@ -23,9 +23,11 @@ WORDS_BEFORE_AN_OPERAND = {"\\old", "\\at", "unsigned", "signed", "char", "short
 GENERATED_PART_OF_A_NAME_RE = re.compile(rf"^{GENERATED_PREFIX}|_\d+$")
 OLD_VARIABLE_RE = re.compile(r"\\old\((\w+)\)")
 SAVED_VALUE_RE = re.compile(rf"({GENERATED_PREFIX}at(?:_\d+)?) = ([^;]*);")
+CALL_RE = re.compile(rf"{GENERATED_PREFIX}\w+\([^;]*;")
 SAVED_NAME_RE = re.compile(rf"{GENERATED_PREFIX}at(?:_\d+)?\b")
 CLAUSE_RE = re.compile(r'\.pred_txt = "((?:[^"\\]|\\.)*)"')
 EVALUATED_TWICE = "<==>"
+TYPES_OF_LARGE_NUMBERS = {"__gmpz_init_set_si": "long", "__gmpz_init_set_ui": "unsigned long"}
 ESCAPE_RE = re.compile(r"\\(.)")
 EVALUATES_A_CLAUSE_RE = re.compile(r'\.kind = "(?!RTE")')
 EVALUATION_RE = re.compile(rf".*?{EVALUATES_A_CLAUSE_RE.pattern}.*?__e_acsl_assert\([^;]*;|.+", re.DOTALL)
@@ -35,15 +37,18 @@ NEGATIVE_NUMBER_RE = re.compile(r"(?<!\))(?<!\)\()[-~]\(?\d")
 LARGE_UNSIGNED_NUMBER_RE = re.compile(r"\b\d{10,}(?=U)")
 STORED_RE = re.compile(r"__e_acsl_store_block(?=\(\(void \*\)\(& (\w+)\),)")
 RESULT = "__retres"
+CONDITIONAL = rf"{GENERATED_PREFIX}if(?:_\d+)?"
+NARROWED_RE = re.compile(rf"(({CONDITIONAL}|{'|'.join(TYPES_OF_LARGE_NUMBERS)})(?: = |\(\w+,\s*))(.*)", re.DOTALL)
 NAMES_IN_A_CLAUSE = {RESULT: "\\result"}
 DEFINITION_RE = re.compile(r"\s*(?:axiomatic|inductive|logic|predicate)\b")
 ASSUMES_RE = re.compile(r"\bassumes\b[^;]*")
 ROUNDED_RE = re.compile(r"\((?:float|double)\)\s*[(\d.]|[\d.]f\b")
 LEAVES_OUT_A_CONDITION_RE = re.compile(r"\\exists\b[^;]*;(?:[^;]*&&[^;]*&&|(?:[^&;]*(?<!-)[<>]){3})")
-MAY_WRAP_RE = re.compile(r"__gmpz_init_set_ui\([^;]*[\w)] [-+]\s")
-WORDS_OF_EXACT_CODE = """\
+WORDS_OF_EXACT_CODE = r"""
 #define leanc_zero ((__int128)0)
 #define leanc_one ((__int128)1)
+#define leanc_fits(type, value) \
+    ({ __int128 leanc_value = (value); if ((type)leanc_value != leanc_value) __e_acsl_sound_verdict = 0; (type)leanc_value; })
 void __e_acsl_full_init(void *);
 #define leanc_store_value(start, size) (__e_acsl_store_block(start, size), __e_acsl_full_init(start))
 #define __gmpz_tdiv_q_2exp __gmpz_fdiv_q_2exp
@@ -70,6 +75,7 @@ class _GeneratedCode:
         cast = rf"(?<![\w)])\((?P<type>{names})\)"
         argument = rf",\s*\((?:{names})\){GENERATED_PREFIX}\w+(?=[,)])"
         self.cast_re = re.compile(cast)
+        self.conditional_re = re.compile(rf"\b({names}) ({CONDITIONAL});")
         self.narrow_type_re = re.compile(rf"\b(?:{names}) (?={GENERATED_PREFIX}at(?:_\d+)?;)")
         self.inexact_re = re.compile(rf"(?P<text>{TEXT}|{argument})|{cast}|{INEXACT_OPERATOR}", re.DOTALL)
 
@@ -110,14 +116,17 @@ class _Function:
         texts = [*([] if self.evaluates_a_clause else self.code.definitions), *conditions, *(OLD_VARIABLE_RE.sub(r"\1", clause) for clause in clauses)]
         written = self.casts(*texts)
         again = self.casts(*(text for text in texts if EVALUATED_TWICE in text))
-        statements = SAVED_VALUE_RE.sub("", self.statements(text))
-        statements += ";".join(self.saved.get(name, "") for name in sorted(set(SAVED_NAME_RE.findall(statements))))
-        found = self.casts(statements)
+        statements = self.with_saved_values(SAVED_VALUE_RE.sub("", self.statements(text)))
+        found, passed = self.casts(statements), self.casts(self.with_saved_values(" ".join(CALL_RE.findall(statements))))
         unmatched = {cast[0] for cast, times in written.items() if found[cast] not in (times, times + again[cast])}
         unsure = unmatched & {cast[0] for cast in found}
         spelled = " ".join(texts)
         numbers_nobody_wrote = [number for number in LARGE_UNSIGNED_NUMBER_RE.findall(statements) if number not in spelled]
-        return _Evaluation(text, clauses, written, unsure, bool(unsure or numbers_nobody_wrote and NEGATIVE_NUMBER_RE.search(spelled)))
+        is_doubtful = unsure or passed.keys() & written.keys() or numbers_nobody_wrote and NEGATIVE_NUMBER_RE.search(spelled)
+        return _Evaluation(text, clauses, written, unsure, bool(is_doubtful))
+
+    def with_saved_values(self, statements: str) -> str:
+        return statements + ";".join(self.saved.get(name, "") for name in sorted(set(SAVED_NAME_RE.findall(statements))))
 
     def operand(self, code: str, start: int = 0) -> str:
         path = next((word[0] for word in NAME_RE.finditer(code, start) if word[0] not in self.code.words), "")
@@ -133,6 +142,7 @@ class _Function:
 
     def exact(self) -> str:
         values = f"{self.declared} {RESULT}" if self.is_generated else self.declared
+        narrow_types = {name: spelled for evaluation in self.evaluations for spelled, name in self.code.conditional_re.findall(evaluation.text)}
 
         def exact_statement(part: re.Match, evaluation: _Evaluation) -> str:
             readers = self.evaluations if SAVED_VALUE_RE.search(part[0] + ";") else [evaluation]
@@ -142,7 +152,11 @@ class _Function:
                     return found["text"] or (" + leanc_zero " if found["sum"] else " * leanc_one ")
                 return found[0] if any(reader.keeps(self.cast(found)) for reader in readers) else "(__int128)"
 
-            return self.code.inexact_re.sub(exact_part, part[0]) if self.is_of_e_acsl(part) else part[0]
+            return NARROWED_RE.sub(checked, self.code.inexact_re.sub(exact_part, part[0])) if self.is_of_e_acsl(part) else part[0]
+
+        def checked(found: re.Match) -> str:
+            narrow_type = TYPES_OF_LARGE_NUMBERS.get(found[2]) or narrow_types.get(found[2])
+            return f"{found[1]}leanc_fits({narrow_type}, {found[3]})" if narrow_type else found[0]
 
         def stored(found: re.Match) -> str:
             return "leanc_store_value" if re.search(rf"\b{found[1]}\b", values) else found[0]
@@ -172,7 +186,6 @@ def may_be_misread(text: str, lines_with_warnings: set[int], clauses: list[str],
             decides_what_counts = CHECKS_AN_INPUT in evaluation.text or CHOOSES_A_BEHAVIOR in evaluation.text or not read.evaluates_a_clause
             if evaluation.is_doubtful and (decides_what_counts or not {*clauses}.isdisjoint(evaluation.clauses)):
                 return True
-        may_wrap = not read.evaluates_a_clause and MAY_WRAP_RE.search(function)
-        if may_wrap or any(first <= warned <= last for warned in lines_with_warnings):
+        if any(first <= warned <= last for warned in lines_with_warnings):
             return True
     return False

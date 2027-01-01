@@ -139,6 +139,12 @@ RIGHT = {
                                  "    for (i = (int)n - 1; i >= 0; i--) a[i] = 0;", "", "", 1),
     "pointers-to-constants": ("int f(const char *const names[], int n)", "requires \\valid_read(names + (0 .. 1)) && 0 <= n <= 1; assigns \\nothing; "
                               "ensures \\result == 1 <==> names[n] == \\null;", "return names[n] == 0;", "", "", 1),
+    "cast-in-a-conditional": ("int f(int a, int b)", "assigns \\nothing; ensures \\result == a; ensures (b > 0 ? (size_t)a : a - b) >= 0 || b <= 0;",
+                              "return a;", INTEGERS, "", 2),
+    "cast-with-a-minus": ("int f(size_t v, int n)", "assigns \\nothing; ensures \\result == n; ensures v != 9223372036854775808 || -(int64_t)v >= n;",
+                          "return n;", INTEGERS, "", 2),
+    "sum-of-two-types": ("int f(unsigned char c, unsigned long v, long n)", "requires n <= 1000 && v >= 1000; assigns \\nothing; ensures sum(0, v) >= n; "
+                         "ensures sum(c, v) >= n;", "return 0;", SUM, "", 2),
     "sum-of-two-ranges": ("int f(unsigned char c, int a, long l)", "requires l <= 0; assigns \\nothing; ensures sum(c, 5) > l; ensures a > 0 ==> sum(a, 5) > l;",
                           "return 0;", SUM, "", 2),
     "difference-of-two-signs": ("int f(unsigned char c, const unsigned *t)", "requires \\valid_read(t); assigns \\nothing; "
@@ -200,15 +206,13 @@ MISREAD = {
                                "behavior high: assumes x > LIMIT; ensures \\result == 1;", "return x > LIMIT;", "#define LIMIT 0.1f"),
     "written-cast": ("int f(int a, unsigned u)", "assigns \\nothing; ensures \\result == 1 <==> a < u && (unsigned)a < 4294967296;",
                      "return a < 0 || (unsigned)a < u;", ""),
-    "cast-in-a-conditional": ("int f(int a, int b)", "assigns \\nothing; ensures \\result == a; ensures (b > 0 ? (size_t)a : a - b) >= 0 || b <= 0;",
-                              "return a;", INTEGERS),
+    "cast-given-to-a-logic-function": ("int f(int a, long l)", "assigns \\nothing; ensures \\result == a; ensures a < 0 ==> sum(l + a, (size_t)a) > l + 4294967296;",
+                                       "return a;", f"{INTEGERS}\n{SUM}"),
     "cast-beside-a-comparison": ("int f(int n, unsigned cap)", "assigns \\nothing; ensures \\result == 1 <==> n < cap && (unsigned)n >= 0;",
                                  "return n < 0 || (unsigned)n < cap;", ""),
     "cast-to-its-own-type": ("int f(unsigned a, int n)", "assigns \\nothing; ensures \\result == 1 <==> (unsigned)a > n;", "return n < 0 || a > (unsigned)n;", ""),
     "logic-function-of-two-types": ("int f(int a, unsigned u, unsigned long v)", "requires a <= u && v > 0; assigns \\nothing; ensures middle(a, u) < v; "
                                     "ensures middle(a, u) < 1;", "return 0;", MIDDLE),
-    "sum-of-two-types": ("int f(unsigned char c, unsigned long v, long n)", "requires n <= 1000 && v >= 1000; assigns \\nothing; ensures sum(0, v) >= n; "
-                         "ensures sum(c, v) >= n;", "return 0;", SUM),
 }
 E_ACSL_STATEMENT = "__gen_e_acsl_and = (unsigned int)n < 3U * m + n / 2 + sizeof(unsigned int) + ((int (*)(int))g == 0);"
 EXACT_STATEMENT = (
