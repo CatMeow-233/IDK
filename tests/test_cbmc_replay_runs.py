@@ -9,8 +9,7 @@ import pytest
 from native_replay_support import BIASED_HEADER, BIASED_SOURCE, OWN_END, SIMPLE, replay_project, replayed
 
 from leanc.backends.cbmc import gate as cbmc_gate
-from leanc.backends.cbmc import native_replay, replay_request, run_cbmc
-from leanc.backends.cbmc.argv import COVER_MODES, PATH_MODES
+from leanc.backends.cbmc import native_replay, run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.native_replay import NO_RESULT, NOT_STARTED, NOT_TAKEN_OVER, STOPPED_BECAUSE
@@ -85,7 +84,7 @@ UNREACHED = {"files": {"src/p.c": {"functions": ["unused"], "lines": []}}}
 
 @pytest.mark.parametrize(
     ("cut_at_bytes", "covering_runs", "inputs"),
-    [(16 << 20, {"paths"}, 5), (1 << 19, {*PATH_MODES}, 2), (1024, {*COVER_MODES}, 1)],
+    [(16 << 20, {"paths", "conditions"}, 5), (1 << 19, {"paths"}, 2), (1024, {"paths", "coverage"}, 1)],
     ids=["whole", "cut in the paths", "cut before the goals"],
 )
 def test_the_printed_paths_do_not_cost_the_list_of_unreached_code(
@@ -97,7 +96,7 @@ def test_the_printed_paths_do_not_cost_the_list_of_unreached_code(
     assert result.details["unreached_code"] == UNREACHED
     assert set(result.details["argv"]) == {"verify", "vacuity", *covering_runs}
     assert finished(result) >= inputs
-    assert all((ctx.raw_dir / f"cbmc-{mode}.json").stat().st_size <= cut_at_bytes for mode in covering_runs & {*PATH_MODES})
+    assert (ctx.raw_dir / "cbmc-paths.json").stat().st_size <= cut_at_bytes
 
 
 def test_the_run_that_prints_the_paths_never_gets_the_full_time_limit(tmp_path, monkeypatch):
@@ -105,15 +104,14 @@ def test_the_run_that_prints_the_paths_never_gets_the_full_time_limit(tmp_path, 
 
     def without_an_answer(self, mode, selected=(), limits=None):
         asked[mode] = limits.timeout_s
-        run = SimpleNamespace(output=SimpleNamespace(goals=None, errors=[]), proc=SimpleNamespace(timed_out=True, output_truncated=False))
-        return run, ToolProblem(Outcome.TIMEOUT, "stopped")
+        return SimpleNamespace(output=SimpleNamespace(goals=None, errors=[])), ToolProblem(Outcome.TIMEOUT, "stopped")
 
     monkeypatch.setattr(CbmcGate, "execute_checked", without_an_answer)
     monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
     gate = CbmcGate.start(replay_project(tmp_path, SIMPLE, coverage=True, timeout_s=40))
     verify_run = SimpleNamespace(proc=SimpleNamespace(cpu_s=1.0, earlier=()))
     _, problem = cbmc_gate._covering_run(gate, verify_run, gate.limits)
-    assert asked == {**dict.fromkeys(PATH_MODES, cbmc_gate.UNREACHED_CODE_MIN_TIMEOUT_S), "coverage": 40.0} and problem is not None
+    assert asked == {"paths": cbmc_gate.UNREACHED_CODE_MIN_TIMEOUT_S, "coverage": 40.0} and problem is not None
 
 
 def test_a_path_that_only_the_probe_run_gives_is_replayed(tmp_path, monkeypatch, needs_toolchain):
@@ -165,9 +163,10 @@ def test_a_run_ends_at_the_memory_limit(tmp_path, monkeypatch, needs_toolchain):
 
 
 def test_more_inputs_than_the_limit_are_not_started(tmp_path, monkeypatch, needs_toolchain):
-    monkeypatch.setattr(replay_request, "MAX_PATHS", 1)
+    monkeypatch.setattr(native_replay, "MAX_PATHS", 1)
+    monkeypatch.setattr(native_replay, "MAX_FURTHER_PATHS", 1)
     result = passed(run_cbmc(replay_project(tmp_path, SIMPLE)))
-    assert replayed(result)["not_completed"][NOT_STARTED] == replayed(result)["inputs"] - 1 > 0
+    assert replayed(result)["not_completed"][NOT_STARTED] == replayed(result)["inputs"] - 2 > 0
 
 
 def test_no_input_is_started_when_the_time_is_up(tmp_path, monkeypatch, needs_toolchain):

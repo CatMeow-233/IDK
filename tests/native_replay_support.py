@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc import native_paths
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_LABEL
 from leanc.backends.cbmc.native_replay import DETAIL_KEY
@@ -72,6 +73,10 @@ def replay_project(
         }
     )
     return make_context(spec, root, tmp_path / "run", VerifyOptions())
+
+
+def ask_for_blocks_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cbmc_gate, "_ask_for_both_values_of_every_condition", lambda *_: None)
 
 
 def change_the_text_of_cbmc(monkeypatch: pytest.MonkeyPatch, old: str, new: str) -> None:

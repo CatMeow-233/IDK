@@ -3,14 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from functools import partial
 
-from leanc.backends.cbmc.argv import PATH_MODES
+from leanc.backends.cbmc.argv import Mode
 from leanc.backends.cbmc.block_size_search import cpu_s_of_the_first_try, limits_of_the_first_try
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
 from leanc.backends.cbmc.bounded_runs import shown_bounds
 from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platform_architecture
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.cost import stopped_in_the_solver
-from leanc.backends.cbmc.coverage import coverage_by_file, entered_functions, goals_of_blocks, unreached_code
+from leanc.backends.cbmc.coverage import coverage_by_file, entered_functions, unreached_code
 from leanc.backends.cbmc.exact_stores import run_with_exact_stores, use_blocks_that_hold_every_store
 from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
@@ -186,21 +186,26 @@ def _paths_limits(limits: Limits) -> Limits:
     return replace(limits, max_output_bytes=MAX_PATHS_BYTES)
 
 
+def _run_that_prints_paths(gate: CbmcGate, mode: Mode, verify_run: CbmcRun) -> tuple[CbmcRun, ToolProblem | None]:
+    run, problem = gate.execute_checked(mode, limits=_paths_limits(_extra_run_limits(gate, verify_run)))
+    failure = problem.summary if problem is not None else messages_excerpt(run.output, run.proc.stderr) if run.output.errors else ""
+    if failure:
+        gate.note(f"covering {mode} for the native replay (non-blocking): {failure}")
+    return run, problem
+
+
+def _ask_for_both_values_of_every_condition(gate: CbmcGate, verify_run: CbmcRun) -> None:
+    if "paths" in gate.runs and gate.runs["paths"].proc.ok:
+        _run_that_prints_paths(gate, "conditions", verify_run)
+
+
 def _covering_run(gate: CbmcGate, verify_run: CbmcRun, limits: Limits) -> tuple[CbmcRun, ToolProblem | None]:
-    replays, listed = reason_not_to_replay(gate.ctx) is None, None
-    for mode in PATH_MODES if replays else ():
-        run, problem = gate.execute_checked(mode, limits=_paths_limits(_extra_run_limits(gate, verify_run)))
-        failure = problem.summary if problem is not None else messages_excerpt(run.output, run.proc.stderr) if run.output.errors else ""
-        if failure:
-            gate.note(f"covering paths for the native replay (non-blocking): {failure}")
+    if reason_not_to_replay(gate.ctx) is None:
+        run, problem = _run_that_prints_paths(gate, "paths", verify_run)
         if run.output.goals is not None and not run.output.errors:
-            listed = run
-            if not run.proc.timed_out and not run.proc.output_truncated:
-                break
-    if listed is not None:
-        return listed, None
-    if replays and not gate.ctx.spec.verification.coverage and run.proc.timed_out and stopped_in_the_solver(run.output):
-        return run, problem
+            return run, None
+        if not gate.ctx.spec.verification.coverage and run.proc.timed_out and stopped_in_the_solver(run.output):
+            return run, problem
     return gate.execute_checked("coverage", limits=limits)
 
 
@@ -216,7 +221,7 @@ def _record_unreached_code(gate: CbmcGate, verify_run: CbmcRun) -> None:
     editable = list(gate.ctx.spec.sources.editable)
     limits = _coverage_limits(gate, verify_run)
     run, problem = _covering_run(gate, verify_run, limits)
-    goals = goals_of_blocks(run.output.goals or [])
+    goals = run.output.goals or []
     coverage = coverage_by_file(goals, editable)
     undetermined = _undetermined_coverage(run, problem, coverage)
     if problem is not None and run.proc.timed_out and limits != gate.limits:
@@ -308,6 +313,7 @@ def _start_solver_runs(gate: CbmcGate, harness_text: str, verify_limits: Limits)
         start_replay_build(
             gate.ctx, STAGE, gate.ctx.spec.verification.harness, gate.inputs.clang_views[-1], gate.inputs.sites, gate.limits
         )
+        gate.start_ahead("conditions", _paths_limits(gate.limits))
     else:
         gate.start_ahead("coverage")
 
@@ -458,6 +464,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     _record_unreached_code(gate, first_run)
     if gate.gap_reasons:
         return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(gate.gap_reasons))
+    _ask_for_both_values_of_every_condition(gate, first_run)
     disagreement = replay_natively(gate)
     if not isinstance(disagreement, Diagnostic):
         disagreement = missing_native_run(gate, judged, disagreement)

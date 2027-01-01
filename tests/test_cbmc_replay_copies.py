@@ -4,9 +4,9 @@ import struct
 from pathlib import Path
 
 import pytest
-from native_replay_support import BIASED_HEADER, BIASED_SOURCE, HEADER, OWN_END, SIMPLE, SOURCE, replay_project, replayed, statement
+from native_replay_support import BIASED_HEADER, BIASED_SOURCE, HEADER, OWN_END, SIMPLE, SOURCE, ask_for_blocks_only, replay_project, replayed, statement
 
-from leanc.backends.cbmc import argv, native_replay, run_cbmc
+from leanc.backends.cbmc import native_replay, run_cbmc
 from leanc.backends.cbmc.native_replay import (
     CHANGED_COPIES, CONTRADICTION, FINISHED, MAX_RUNS_CUT_SHORT, NO_RESULT, NOT_STARTED, STOPPED_BECAUSE,
 )
@@ -52,16 +52,10 @@ def copies(result: StageResult) -> dict:
 
 
 def endings_printed(ctx: BackendContext) -> str:
-    (printed,) = (ctx.run_dir / "logs").glob("*cbmc-native_replay.stdout.txt")
-    return printed.read_text(encoding="utf-8")
+    return min((ctx.run_dir / "logs").glob("*cbmc-native_replay.stdout.txt")).read_text(encoding="utf-8")
 
 
-@pytest.fixture
-def without_a_path_for_each_condition(monkeypatch):
-    monkeypatch.setattr(argv, "EVERY_CONDITION", ())
-
-
-def test_a_changed_copy_finds_a_value_that_has_no_path_of_its_own(tmp_path, needs_toolchain, without_a_path_for_each_condition):
+def test_a_changed_copy_finds_a_value_that_has_no_path_of_its_own(tmp_path, needs_toolchain):
     ctx = replay_project(tmp_path, WIDE, WRONG_FOR_ONE_VALUE, BIASED_HEADER)
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.INCONCLUSIVE, result.summary
@@ -83,9 +77,7 @@ COMPUTED = SOURCE_START + f"""int twice(int value)
 """
 
 
-def test_a_copy_finds_the_one_value_for_which_a_comparison_of_a_computed_value_holds(
-    tmp_path, needs_toolchain, without_a_path_for_each_condition
-):
+def test_a_copy_finds_the_one_value_for_which_a_comparison_of_a_computed_value_holds(tmp_path, needs_toolchain):
     ctx = replay_project(tmp_path, WIDE, COMPUTED, BIASED_HEADER)
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.INCONCLUSIVE and f"nondet_int()={SPECIAL}" in result.summary, result.summary
@@ -98,10 +90,9 @@ IN_THE_HARNESS_ONLY = f"""unsigned mixed = (unsigned)value;
 
 
 @pytest.mark.parametrize("option, outcome", [((), Outcome.INCONCLUSIVE), ((native_replay.NO_INLINING,), Outcome.PASS)])
-def test_a_comparison_that_inlining_makes_from_two_functions_is_followed(
-    option, outcome, tmp_path, monkeypatch, needs_toolchain, without_a_path_for_each_condition
-):
+def test_a_comparison_that_inlining_makes_from_two_functions_is_followed(option, outcome, tmp_path, monkeypatch, needs_toolchain):
     monkeypatch.setattr(native_replay, "REPORTS_COMPARISONS", (*native_replay.REPORTS_COMPARISONS, *option))
+    ask_for_blocks_only(monkeypatch)
     result = run_cbmc(replay_project(tmp_path, WIDE.replace("100000", "1000000000"), SPREAD_OVER_TWO_FUNCTIONS, BIASED_HEADER))
     assert result.outcome is outcome, result.summary
 
@@ -371,6 +362,6 @@ def test_the_list_of_endings():
 
 def test_paths_beyond_the_limits_are_left_out():
     many = [ReplayInputs(bytes([number]), exact=True) for number in range(MAX_PATHS + 1)]
-    assert paths_that_fit(many) == many[:MAX_PATHS]
+    assert paths_that_fit(many, MAX_PATHS) == many[:MAX_PATHS]
     large = ReplayInputs(bytes(MAX_REQUEST_BYTES // 2), exact=True)
-    assert paths_that_fit([ONE_PATH, large, ONE_PATH]) == [ONE_PATH]
+    assert paths_that_fit([ONE_PATH, large, ONE_PATH], MAX_PATHS) == [ONE_PATH]

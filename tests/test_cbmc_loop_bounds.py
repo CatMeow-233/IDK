@@ -117,7 +117,7 @@ def test_every_run_uses_the_smaller_bounds_and_the_verdict_stays(tmp_path, monke
     result = checked(tmp_path / "searched", shape.source, **options)
     assert result.outcome is Outcome.PASS, result.summary
     assert search_of(result)["end"] == SearchEnd.FOUND.value
-    assert used_bounds(result) == {mode: used_bounds(result)["verify"] for mode in ("verify", "vacuity", "paths")}
+    assert used_bounds(result) == {mode: used_bounds(result)["verify"] for mode in ("verify", "vacuity", "paths", "conditions")}
     bounds = used_bounds(result)["verify"]
     assert bounds == shape.found == search_of(result)["tried"]
     assert "at smaller bounds that CBMC checked" in result.summary
@@ -157,7 +157,7 @@ def claims_too_soon(monkeypatch: pytest.MonkeyPatch, bounds: dict[str, int]) -> 
 def test_bounds_that_do_not_hold_lead_back_to_the_approved_bounds(tmp_path, monkeypatch):
     claims_too_soon(monkeypatch, {"twice.0": 2})
     result = checked(tmp_path, LOOP)
-    assert result.outcome is Outcome.PASS and set(used_bounds(result)) == {"verify", "vacuity", "paths"} and not any(used_bounds(result).values())
+    assert result.outcome is Outcome.PASS and set(used_bounds(result)) == {"verify", "vacuity", "paths", "conditions"} and not any(used_bounds(result).values())
     assert any("did not show in the verify run that twice.0 ends" in note for note in result.details["notes"])
     assert "smaller bounds" not in result.summary + " ".join(result.details["assumptions"])
 
@@ -314,7 +314,7 @@ def test_bounds_that_would_save_little_are_used_only_after_a_limit(tmp_path, mon
     ctx.pool.close()
     found = {"twice.3": 2}
     assert result.outcome is Outcome.PASS and (search_of(result)["end"], search_of(result)["tried"]) == (SearchEnd.FOUND.value, found), result.summary
-    assert used_bounds(result) == dict.fromkeys(("verify", "vacuity", "paths"), {} if limit is None else found)
+    assert used_bounds(result) == dict.fromkeys(("verify", "vacuity", "paths", "conditions"), {} if limit is None else found)
     assert sum(SHOW_POINTS_TO_SETS in item.argv for item in result.invocations) == (1 if limit is None else 2)
     assert any("looked for smaller loop bounds and found twice.3: 2" in note for note in result.details["notes"]) == (limit is not None)
 

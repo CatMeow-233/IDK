@@ -12,7 +12,6 @@ from cbmc_support import _fake_tools, make_cbmc_project, rewrite_protected
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.argv import COVER_MODES, PATH_MODES
 from leanc.backends.cbmc.assumptions import MAX_LISTED_PLACES, UNREACHED_CODE_LABEL, UNREACHED_HARNESS_CODE, scope_assumptions
 from leanc.backends.cbmc.coverage import SATISFIED_GOAL, unreached_code
 from leanc.backends.cbmc.gate_state import CbmcGate
@@ -253,7 +252,7 @@ def test_a_run_that_stops_while_it_prints_the_paths_has_given_the_list(tmp_path,
     result = _with_coverage_action(tmp_path, f"echo '{goals_only}'; {SLOW_RUN}")
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": ["helper"], "lines": []}}}
-    assert set(result.details["argv"]) & {*COVER_MODES} == {*PATH_MODES}
+    assert "paths" in result.details["argv"] and "coverage" not in result.details["argv"]
 
 
 @pytest.mark.parametrize("coverage", [False, True])
@@ -265,7 +264,7 @@ def test_an_error_after_the_goals_costs_the_paths_and_not_the_list(tmp_path, sil
     result = _with_coverage_action(tmp_path, with_paths, coverage=coverage)
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["unreached_code"] == {"files": {SOURCE: {"functions": ["helper"], "lines": []}}}
-    assert {*COVER_MODES} <= set(result.details["argv"]) and (result.details["coverage"] is not None) == coverage
+    assert {"paths", "coverage"} <= set(result.details["argv"]) and (result.details["coverage"] is not None) == coverage
 
 
 STUCK_IN_THE_SOLVER = [{"messageText": "Solving with MiniSAT 2.2.1 with simplifier", "messageType": "STATUS-MESSAGE"}]
@@ -275,7 +274,7 @@ STUCK_ELSEWHERE = [{"messageText": "Building error trace", "messageType": "STATU
 @pytest.mark.parametrize(
     ("messages", "coverage", "modes"),
     [
-        (STUCK_IN_THE_SOLVER, False, {*PATH_MODES}), (STUCK_IN_THE_SOLVER, True, {*COVER_MODES}), (STUCK_ELSEWHERE, False, {*COVER_MODES}),
+        (STUCK_IN_THE_SOLVER, False, {"paths"}), (STUCK_IN_THE_SOLVER, True, {"paths", "coverage"}), (STUCK_ELSEWHERE, False, {"paths", "coverage"}),
     ],
     ids=["same formula", "the full limit was asked for", "the paths took the time"],
 )
@@ -283,7 +282,7 @@ def test_a_covering_run_that_the_solver_stopped_is_repeated_only_with_more_time(
     monkeypatch.setattr(cbmc_gate, "UNREACHED_CODE_MIN_TIMEOUT_S", 1.0)
     monkeypatch.setattr(cbmc_gate, "reason_not_to_replay", lambda ctx: None)
     result = _with_coverage_action(tmp_path, f"echo '{json.dumps(messages)[:-1]}'; {SLOW_RUN}", coverage=coverage, timeout_s=2)
-    assert modes == set(result.details["argv"]) & {*COVER_MODES}
+    assert modes == set(result.details["argv"]) & {"paths", "coverage"}
     assert " after " in result.details["unreached_code"]["not_determined"]
 
 

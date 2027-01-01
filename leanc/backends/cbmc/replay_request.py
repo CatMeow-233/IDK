@@ -4,12 +4,13 @@ import hashlib
 import re
 import struct
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntFlag
 
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputSites, ReplayInputs, ValueKind
 
 __all__ = [
+    "MAX_FURTHER_PATHS",
     "MAX_PATHS",
     "MAX_REQUEST_BYTES",
     "NativeRun",
@@ -24,7 +25,8 @@ __all__ = [
     "run_endings",
 ]
 
-MAX_PATHS = 64
+MAX_PATHS = 32
+MAX_FURTHER_PATHS = 256
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
 MAX_CONSTANTS = 4096
 MOST_NUMBERS_OF_A_RUN = 128
@@ -78,6 +80,10 @@ class RunEndings:
     finished: tuple[NativeRun, ...] = ()
     reached: int = 0
 
+    def with_those_of(self, others: RunEndings, paths: int) -> RunEndings:
+        codes, finished = (*self.codes[:paths], *others.codes), (*self.finished, *others.finished)
+        return replace(self, codes=codes, finished=finished, reached=self.reached | others.reached)
+
 
 def _constant(found: re.Match) -> int:
     if found["letter"]:
@@ -92,10 +98,10 @@ def constants_spelled_in(texts: Iterable[str]) -> list[int]:
     return sorted(value for value in values if value < 1 << WORD_BITS)[:MAX_CONSTANTS]
 
 
-def paths_that_fit(paths: Sequence[ReplayInputs]) -> list[ReplayInputs]:
+def paths_that_fit(paths: Sequence[ReplayInputs], most: int) -> list[ReplayInputs]:
     kept: list[ReplayInputs] = []
     room = MAX_REQUEST_BYTES // 2
-    for inputs in paths[:MAX_PATHS]:
+    for inputs in paths[:most]:
         room -= len(inputs.data)
         if room < 0:
             break

@@ -13,12 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.cbmc.address_reads import paths_to_address_reads
-from leanc.backends.cbmc.argv import PATH_MODES
 from leanc.backends.cbmc.execution import STAGE, TOOL, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.replay_harness import ReplayHarness, declared_for_replay, probes_marked_in, read_harness
 from leanc.backends.cbmc.replay_inputs import InputSites, ReplayInputs, replay_inputs
 from leanc.backends.cbmc.replay_request import (
+    MAX_FURTHER_PATHS,
     MAX_PATHS,
     NativeRun,
     ReplayLimits,
@@ -124,7 +124,7 @@ ENDS_WITHOUT_A_FAILURE = frozenset({FINISHED, INPUT_MISSING})
 SAYS_NOTHING = frozenset({NO_RESULT_CODE, NOT_STARTED_CODE})
 NO_RESULT = "no result (time limit, memory limit, or exit(0) before the end of main)"
 NOT_STARTED = (
-    f"not started (time limit of the whole step, more than {MAX_PATHS} inputs, or a changed copy after {MAX_RUNS_CUT_SHORT} runs that "
+    f"not started (time limit of the whole step, more than {MAX_PATHS + MAX_FURTHER_PATHS} inputs, or a changed copy after {MAX_RUNS_CUT_SHORT} runs that "
     "reached the time or memory limit)"
 )
 IMPOSSIBLE_BOOL = "a changed copy put a byte other than 0 and 1 where the program reads a bool from memory of malloc"
@@ -188,6 +188,7 @@ class CheckedHarness:
     traces: Sequence[Sequence[dict]]
     probes: Sequence[ReachSite] = ()
     static_objects_are_open: bool = False
+    further_traces: Sequence[Sequence[dict]] = ()
 
 
 EndedElsewhere = Mapping[bytes, NativeRun | None]
@@ -433,7 +434,7 @@ class _Replay:
 
     def what_each_path_does(self, harness: ReplayHarness) -> list[bool | None]:
         chosen = [replay_inputs(trace, harness.sites) for trace in self.harness.traces]
-        paths = paths_that_fit(list(dict.fromkeys(chosen)))
+        paths = paths_that_fit(list(dict.fromkeys(chosen)), MAX_PATHS)
         request = self.request(paths, ReplayOption.REPLAYS_EVERY_PATH, copies=0)
         endings = [run_endings(self.run(program, request).stdout).codes for program in (PROGRAM_NAME, PROGRAM_WITH_EVERY_CALL)]
         found = {inputs: _fails(codes, inputs.exact) for inputs, codes in zip(paths, zip_longest(*endings, fillvalue=NO_RESULT_CODE))}
@@ -441,11 +442,20 @@ class _Replay:
 
     def replay(self, harness: ReplayHarness) -> Replayed | Diagnostic:
         sites = harness.sites
-        chosen = list(dict.fromkeys(replay_inputs(trace, sites) for trace in self.harness.traces))
-        paths = paths_that_fit(chosen)
+        chosen, for_conditions = ([replay_inputs(trace, sites) for trace in found] for found in (self.harness.traces, self.harness.further_traces))
+        paths = paths_that_fit(list(dict.fromkeys(chosen)), MAX_PATHS)
         endings = self.run_paths(PROGRAM_NAME, paths, sites, ReplayOption.KEEPS_RUNS, CHANGED_COPIES)
         if isinstance(endings, Diagnostic):
             return endings
+        copies = [_why_not_completed(code) for code in endings.codes[len(paths) :]]
+        with_numbers = tuple(run for run in endings.finished if run.looks)
+        all_chosen = dict.fromkeys((*chosen, *for_conditions))
+        further = paths_that_fit([inputs for inputs in all_chosen if inputs not in paths], MAX_FURTHER_PATHS)
+        if further:
+            others = self.run_paths(PROGRAM_NAME, further, sites, ReplayOption.KEEPS_RUNS)
+            if isinstance(others, Diagnostic):
+                return others
+            endings, paths = endings.with_those_of(others, len(paths)), [*paths, *further]
         codes = endings.codes
         completed = [inputs for code, inputs in zip(codes, paths, strict=False) if code == FINISHED]
         repeated = self.run_paths(PROGRAM_WITH_EVERY_CALL, completed, sites) if completed else endings
@@ -455,8 +465,7 @@ class _Replay:
         if isinstance(own_build, Diagnostic):
             return own_build
         chosen_by_cbmc = [_why_not_completed(code, inputs.exact) for code, inputs in zip(codes, paths, strict=False)]
-        chosen_by_cbmc += [NOT_STARTED] * (len(chosen) - len(paths))
-        copies = [_why_not_completed(code) for code in codes[len(paths) :]]
+        chosen_by_cbmc += [NOT_STARTED] * (len(all_chosen) - len(paths))
         changed_copies = {**_counts(copies), "from_comparisons": endings.from_comparisons if copies else 0}
         judged = [] if harness.assumes_an_address else paths
         stopped = [inputs for code, inputs in zip(codes, judged, strict=False) if code == ASSUMPTION_FAILED and inputs.exact]
@@ -466,7 +475,6 @@ class _Replay:
             return invented
         details = {**_counts(chosen_by_cbmc), "changed_copies": changed_copies, "probes_not_reached": [f"{place.file}:{place.line}" for place in not_reached]}
         details[OWN_BUILD_DETAIL] = own_build
-        with_numbers = tuple(run for run in endings.finished if run.looks)
         return Replayed(details, harness, with_numbers, partial(self.runs_elsewhere, harness))
 
 
@@ -517,7 +525,7 @@ def start_replay_build(
     ctx: BackendContext, stage: str, source: str, view: ClangView, probes: Sequence[ReachSite], build_limits: Limits
 ) -> None:
     if ctx.pool.starts_ahead and reason_not_to_replay(ctx) is None:
-        _new_replay(ctx, stage, CheckedHarness(source, view, (), (), probes), [], build_limits).start_build()
+        _new_replay(ctx, stage, CheckedHarness(source, view, checks=(), traces=(), probes=probes), [], build_limits).start_build()
 
 
 def replay_harness(
@@ -566,7 +574,7 @@ def fails_natively(gate: CbmcGate, violated: Sequence[dict]) -> list[bool | None
 
 
 def _paths_through_the_harness(gate: CbmcGate) -> list[list[dict]]:
-    covering = [test.get("trace") for mode in PATH_MODES if mode in gate.runs for test in gate.runs[mode].output.tests]
+    covering = [test.get("trace") for test in gate.runs["paths"].output.tests] if "paths" in gate.runs else []
     probes = gate.runs["vacuity"].output.results or [] if "vacuity" in gate.runs else []
     addresses = paths_to_address_reads(gate) if reason_not_to_replay(gate.ctx) is None else []
     traces = (*addresses, *covering, *(result.get("trace") for result in probes if is_reach_probe(result)))
@@ -579,6 +587,7 @@ def replay_natively(gate: CbmcGate) -> Replayed | Diagnostic:
         view=gate.inputs.clang_views[-1],
         checks=gate.runs["verify"].output.results or [],
         traces=_paths_through_the_harness(gate),
+        further_traces=[steps_of(test.get("trace")) for test in gate.runs["conditions"].output.tests] if "conditions" in gate.runs else (),
         probes=gate.inputs.sites,
     )
     replayed = replay_harness(gate.ctx, STAGE, harness, gate.invocations, gate.limits)

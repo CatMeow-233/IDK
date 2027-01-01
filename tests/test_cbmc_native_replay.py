@@ -13,6 +13,7 @@ from native_replay_support import (
     HARNESS_START,
     OWN_END,
     SIMPLE,
+    ask_for_blocks_only,
     replay_project,
     replayed,
     statement,
@@ -33,7 +34,7 @@ from leanc.backends.cbmc.native_replay import (
 )
 from leanc.backends.cbmc.replay_harness import declared_for_replay, read_harness
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, InputKind, Place, ValueKind, replay_inputs
-from leanc.backends.cbmc.replay_request import MAX_PATHS, MAX_REQUEST_BYTES, MOST_NUMBERS_OF_A_RUN
+from leanc.backends.cbmc.replay_request import MAX_FURTHER_PATHS, MAX_PATHS, MAX_REQUEST_BYTES, MOST_NUMBERS_OF_A_RUN
 from leanc.backends.cbmc.vacuity_divergence import ReachSite
 from leanc.foundation.models import StageResult
 from leanc.foundation.runner import WALL_SECONDS_PER_CPU_SECOND
@@ -137,6 +138,7 @@ def test_one_changed_byte_of_an_input_is_noticed_where_no_other_input_reaches_th
         return replace(read, data=read.data.replace(*OTHER_LETTER))
 
     monkeypatch.setattr(native_replay, "replay_inputs", changed)
+    ask_for_blocks_only(monkeypatch)
     found = contradiction(run_cbmc(replay_project(tmp_path, EVERY_SOURCE)), "CBMC reaches the LEANC_REACH at harness/h.c:")
     assert "only with values that the compiled program does not have" in found and "stops at an assumption before it" in found
 
@@ -357,8 +359,8 @@ def test_a_copy_of_any_size_is_replayed_to_the_end(tmp_path, needs_toolchain):
 def test_a_program_that_never_ends_natively_is_not_completed(tmp_path, monkeypatch, needs_toolchain):
     monkeypatch.setattr(native_replay, "RUN_LIMIT_S", 1.0)
     source = '#include "p.h"\nint twice(int value)\n{\n    while (BIAS != 0) { }\n    return value * 2;\n}\n'
-    result = run_cbmc(replay_project(tmp_path, OWN_END + SIMPLE, source, BIASED_HEADER))
-    assert result.outcome is Outcome.PASS, result.summary
+    result = run_cbmc(replay_project(tmp_path, OWN_END + SIMPLE, source, BIASED_HEADER, flags=("-O1",)))
+    assert result.outcome is Outcome.PASS and replayed(result)["own_build"] == {"not_run": native_replay.NO_FINISHED_RUN}, result.summary
     assert NO_RESULT in replayed(result)["not_completed"] and NOTHING_REPLAYED in statement(result)
 
 
@@ -474,7 +476,7 @@ def test_the_runtime_and_the_gate_name_the_same_codes():
     assert set(codes.values()) == set(STOPPED_BECAUSE)
     assert f"MAX_RUNS_CUT_SHORT = {native_replay.MAX_RUNS_CUT_SHORT} }};" in runtime
     assert f"WALL_TIME_PER_CPU_TIME = {WALL_SECONDS_PER_CPU_SECOND}, " in runtime
-    assert int(re.search(r"\bMAX_PATHS = (\d+),", runtime)[1]) >= MAX_PATHS + CHANGED_COPIES
+    assert int(re.search(r"\bMAX_PATHS = (\d+),", runtime)[1]) >= MAX_PATHS + CHANGED_COPIES + MAX_FURTHER_PATHS
     assert MAX_REQUEST_BYTES == 32 << 20 and "MAX_REQUEST_BYTES = 32 << 20" in runtime
     assert f"MAX_NUMBERS = {MOST_NUMBERS_OF_A_RUN}, " in runtime
     leaves = {name: value for name, value in re.findall(r"LEAF_(\w+) = '(.)'", runtime)}
