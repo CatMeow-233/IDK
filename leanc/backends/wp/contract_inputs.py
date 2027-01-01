@@ -19,7 +19,7 @@ ARRAY_RE = re.compile(rf"(?P<element>[^()\[\]]+?) *{LENGTHS}")
 POINTER_RE = re.compile(rf"(?P<pointed>.*?) *(?:\*|\(\*\){LENGTHS})")
 SCALAR_RE = re.compile(r"(?:signed |unsigned )?(?:char|short|int|long|long long|__int128)|_Bool|float|double|long double|enum \w+")
 REAL_RE = re.compile(r"(?<![\w.])(?:\d+\.\d*|\.\d+|\d+(?=[eE]))(?:[eE][+-]?\d+)?(?![\w.])")
-BITS_TEXT = '{{ uint64_t value; leanc_fill_integers("{shown}", &value, sizeof value, 1, 1, {bits}); {place} = value; }}'
+BITS_TEXT = '{{ uint64_t value; leanc_fill_integers("{shown}", &value, sizeof value, 1, ({place} = -1) > 0, {bits}); {place} = value; }}'
 CALL_TEXT = """\
 #include <stddef.h>
 #include "{header}"

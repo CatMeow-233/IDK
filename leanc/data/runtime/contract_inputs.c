@@ -96,7 +96,7 @@ void leanc_fill_reals(const char *name, void *to, size_t size, size_t count, int
 void leanc_fill_integers(const char *name, void *to, size_t size, size_t count, int is_unsigned, int bits)
 {
     int ascends = below(4) == 0, ends_with_zero = count > 1 && below(2);
-    unsigned unused = size < 8 ? 64 - 8 * (unsigned)size : 0;
+    unsigned unused = 64 - (unsigned)(bits < 64 ? bits : size < 8 ? 8 * (int)size : 64);
     note_name(name);
     for (size_t i = 0; i < count; i++) {
         last_value = ascends && i ? last_value + below(3) : some_integer(size);

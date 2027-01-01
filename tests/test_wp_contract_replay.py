@@ -220,6 +220,12 @@ def test_a_clause_that_e_acsl_reads_wrongly_refutes_nothing(tmp_path, needs_fram
     assert "the contract holds a term that E-ACSL is known to evaluate wrongly" in found.doubt
 
 
+def test_the_input_names_a_negative_member_of_some_bits(tmp_path, needs_framac, needs_bwrap):
+    before = "struct reg { int s : 3; enum { ONE, TWO } e : 2; };"
+    found = replayed(project(tmp_path, "int f(const struct reg *r)", "requires \\valid_read(r) && r->s == -1; assigns \\nothing; ensures \\result < 0;", "return r->s / 2;", before))
+    assert found.disagreement is not None and "r[].s = -1" in found.input
+
+
 def test_constants_of_an_enum_have_the_type_that_wp_read(tmp_path, needs_framac, needs_bwrap):
     ctx = project(tmp_path, "int f(int a)", "assigns \\nothing; ensures \\result == 1 <==> a < CELLS;", "return a < CELLS;", "enum { CELLS = 8 };")
     found = replayed(ctx, INT_ENUM_TYPES)
