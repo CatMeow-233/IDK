@@ -5,7 +5,9 @@ from native_replay_support import BIASED_HEADER, HEADER, OWN_END, SIMPLE, SOURCE
 from own_build_support import translated_as
 
 from leanc.backends.cbmc import native_replay, run_cbmc
+from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.native_replay import BUILDS_DISAGREE, CHANGED_COPIES, NOT_OPTIMISED, SAME_INPUT_PASSES
+from leanc.backends.cbmc.replay_request import STOPPED_BECAUSE
 from leanc.backends.sanitizer.own_build import LACKS_AN_INSTRUCTION
 from leanc.foundation.status import Outcome
 
@@ -75,6 +77,27 @@ def test_a_block_that_the_optimiser_removes_does_not_stop_the_runs_behind_it(tmp
     assert wrong.outcome is Outcome.INCONCLUSIVE and BUILDS_DISAGREE in wrong.summary, wrong.summary
 
 
+REQUEST_BEHIND_A_CALL = """int main(void)
+{
+    assert(twice(3) == 6);
+    int *cleared = calloc(1, sizeof *cleared), *request = malloc(sizeof *request);
+    LEANC_ASSUME(cleared != NULL && request != NULL && *request > 0 && *request < 9);
+    int doubled = twice(*request);
+    LEANC_REACH("called");
+    assert(doubled + *cleared == *request + *request);
+    return 0;
+}
+"""
+
+
+@pytest.mark.parametrize("allocated", ["malloc(sizeof *copy)", "calloc(1, sizeof *copy)", "malloc(3 * sizeof *copy)"])
+def test_a_request_of_the_harness_keeps_its_value_behind_a_removed_block(allocated, tmp_path, needs_toolchain):
+    source = WITH_A_SCRATCH_BLOCK.replace("malloc(sizeof *copy)", allocated)
+    wrong = source.replace("free(copy);\n    return value * 2;", "free(copy);\n    return value * 2 + (value == 7);")
+    result = run_cbmc(translated_as(replay_project(tmp_path, REQUEST_BEHIND_A_CALL, source, flags=OPTIMISED), wrong))
+    assert result.outcome is Outcome.INCONCLUSIVE and BUILDS_DISAGREE in result.summary, result.summary
+
+
 def test_an_instruction_that_the_processor_lacks_is_named_as_a_cause(tmp_path, needs_toolchain):
     unknown_instruction = SOURCE.replace("return value * 2;", '__asm__("ud2");\n    return value * 2;')
     result = run_cbmc(translated_as(replay_project(tmp_path, SIMPLE, flags=OPTIMISED), unknown_instruction))
@@ -107,3 +130,10 @@ def test_a_byte_that_is_no_bool_is_not_given_to_a_build_that_cannot_report_it(tm
     result = run_cbmc(replay_project(tmp_path, harness, READS_THE_FLAG, header, flags=OPTIMISED))
     assert result.outcome is Outcome.PASS, result.summary
     assert replayed(result)[OWN_BUILD]["inputs"] > 0 and not replayed(result)[OWN_BUILD]["not_completed"]
+
+
+def test_the_statement_says_why_an_input_did_not_end_there_too():
+    own_build = {"inputs": 5, "not_completed": {STOPPED_BECAUSE[70]: 2}}
+    copies = {"inputs": 0, "not_completed": {}, "from_comparisons": 0}
+    text = native_replay_statement({"inputs": 5, "not_completed": {}, "changed_copies": copies, OWN_BUILD: own_build})
+    assert "3 of the 5 different inputs" in text and text.endswith(f"not completed there: 2: {STOPPED_BECAUSE[70]}")

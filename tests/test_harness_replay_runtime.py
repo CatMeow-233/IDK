@@ -14,13 +14,13 @@ import pytest
 from harness_replay_support import COPIES, compiled_program, compiled_runtime, finished, record, run_compiled, run_program
 
 from leanc.backends.cbmc.native_replay import (
-    CONTRADICTION, FINISHED, MAX_RUNS_CUT_SHORT, NO_RESULT_CODE, NOT_STARTED_CODE, PLAN, RUNTIME_SOURCE,
+    CONTRADICTION, FINISHED, NO_RESULT_CODE, NOT_STARTED_CODE, PLAN, RUNTIME_SOURCE,
 )
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputKind
-from leanc.backends.cbmc.replay_request import NativeRun, ReplayOption, RunEndings
+from leanc.backends.cbmc.replay_request import MAX_RUNS_CUT_SHORT, STOPPED_BECAUSE, NativeRun, ReplayOption, RunEndings
 from leanc.toolchain.context import leanc_runtime_dir
 
-OTHER_INPUT_CODE, IMPOSSIBLE_BOOL_CODE = 65, 69
+OTHER_INPUT_CODE, IMPOSSIBLE_BOOL_CODE, OTHER_BLOCKS_CODE = 65, 69, 70
 MAX_CHANGED_BYTES = 1 << 16
 
 TYPED = record(1, b"\1" + bytes(7) + struct.pack("<Qi4x", 0x1234, 6), b"b" + b"u" * 7 + b"p.......s...pppp")
@@ -416,22 +416,76 @@ def test_a_copy_that_asks_for_an_input_with_a_number_too_large_has_no_result(tmp
 
 
 FREED_BLOCK, KEPT_BLOCK, UNSET_BLOCK = record(ALLOCATION_ID, b"\7", b"u"), record(ALLOCATION_ID, b"\5\6", b"uu"), record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
-NO_BLOCK = record(ALLOCATION_ID, kind=InputKind.NULL_POINTER)
+NO_BLOCK, OTHER_KEPT_BLOCK = record(ALLOCATION_ID, kind=InputKind.NULL_POINTER), record(ALLOCATION_ID, b"\10\6", b"uu")
 ONLY_THE_KEPT_BLOCK = """    char *kept = malloc(2), next;
     leanc_replay_input(1, &next, 1);
-    assert(next == 1 && (kept == NULL ? {fails} : kept[0] == {content}));"""
+    assert(next == 1 && ({expected}));"""
 
 
 @pytest.mark.parametrize(
-    ("before", "content", "fails"),
-    [(FREED_BLOCK, 5, 0), (FREED_BLOCK * 2, 5, 0), (b"", 5, 0), (UNSET_BLOCK, 0, 0), (NO_BLOCK, 0, 1)],
-    ids=["one", "two", "none", "cleared", "failed"],
+    ("before", "expected", "ended"),
+    [
+        (FREED_BLOCK, "kept[0] == 5", FINISHED),
+        (FREED_BLOCK * 2, "kept[0] == 5", FINISHED),
+        (b"", "kept[0] == 5", FINISHED),
+        (OTHER_KEPT_BLOCK, "kept[0] == 8 || kept[0] == 5", OTHER_BLOCKS_CODE),
+        (UNSET_BLOCK, "kept[0] == 0 || kept[0] == 5", OTHER_BLOCKS_CODE),
+        (NO_BLOCK, "kept == NULL || kept[0] == 5", OTHER_BLOCKS_CODE),
+    ],
+    ids=["one", "two", "none", "same size", "cleared", "failed"],
 )
-def test_a_build_without_a_block_still_gets_the_other_inputs(before, content, fails, tmp_path, monkeypatch, needs_clang):
+def test_a_build_without_a_block_still_gets_the_other_inputs(before, expected, ended, tmp_path, monkeypatch, needs_clang):
     monkeypatch.setattr(harness_replay_support, "COPIES", 0)
-    body = ONLY_THE_KEPT_BLOCK.format(content=content, fails=fails)
+    body = ONLY_THE_KEPT_BLOCK.format(expected=expected)
     path = before + KEPT_BLOCK + FREED_BLOCK + ONE_BYTE + FREED_BLOCK
     code, endings, report = run_program(tmp_path, body, path, options=ReplayOption.BLOCKS_MAY_BE_REMOVED)
-    assert (code, endings.codes, report) == (FINISHED, (FINISHED,), "")
+    assert (code, endings.codes, report) == (FINISHED, (ended,), "")
     code, endings, _ = run_program(tmp_path, body, path)
     assert (code, endings.codes) == (FINISHED, (OTHER_INPUT_CODE,))
+
+
+@pytest.mark.parametrize("wrong_for", [5, 8])
+@pytest.mark.parametrize("assumed", ["1", "kept[0] == {wrong_for}"])
+def test_a_build_without_one_of_two_like_blocks_runs_with_both(wrong_for, assumed, tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    assumption = f"    __CPROVER_assume({assumed.format(wrong_for=wrong_for)});\n    assert"
+    body = ONLY_THE_KEPT_BLOCK.format(expected=f"kept[0] != {wrong_for}").replace("    assert", assumption)
+    code, _, report = run_program(tmp_path, body, OTHER_KEPT_BLOCK + KEPT_BLOCK + ONE_BYTE, options=ReplayOption.BLOCKS_MAY_BE_REMOVED)
+    assert code == CONTRADICTION and f"kept[0] != {wrong_for}" in report
+
+
+OF_THE_HARNESS = 4
+BLOCK_OF_THE_HARNESS = struct.pack(HEADER, ALLOCATION_ID, OF_THE_HARNESS, 2) + b"\5\6uu"
+CLEARED_BY_THE_HARNESS = struct.pack(HEADER, ALLOCATION_ID, InputKind.UNKNOWN | OF_THE_HARNESS, 0)
+TWO_BLOCKS_OF_THE_HARNESS = """    char *cleared = leanc_harness_calloc(3, 1), *kept = leanc_harness_malloc(2), next;
+    leanc_replay_input(1, &next, 1);
+    assert(next == 1 && cleared[2] == 0 && kept[0] == 5 && kept[1] == 6);"""
+ASKED_BY_THE_HARNESS = "void *leanc_harness_malloc(size_t); void *leanc_harness_calloc(size_t, size_t);\n"
+
+
+@pytest.mark.parametrize("same_size", [True, False])
+@pytest.mark.parametrize("removed", [KEPT_BLOCK, UNSET_BLOCK, NO_BLOCK], ids=["filled", "cleared", "failed"])
+def test_a_block_of_the_harness_is_not_given_the_record_of_a_removed_one(removed, same_size, tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    removed = removed if same_size else FREED_BLOCK + removed
+    path = removed + CLEARED_BY_THE_HARNESS + removed + BLOCK_OF_THE_HARNESS + removed + ONE_BYTE
+    options = ReplayOption.BLOCKS_MAY_BE_REMOVED
+    ended = run_program(tmp_path, TWO_BLOCKS_OF_THE_HARNESS, path, before_main=ASKED_BY_THE_HARNESS, options=options)
+    assert ended == (FINISHED, RunEndings((OTHER_BLOCKS_CODE if removed.endswith(NO_BLOCK) else FINISHED,)), "")
+
+
+def test_a_block_that_the_recorded_run_did_not_ask_for_is_not_taken_from_the_harness(tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    body, options = "    return malloc(2) == NULL;", ReplayOption.BLOCKS_MAY_BE_REMOVED
+    assert run_program(tmp_path, body, BLOCK_OF_THE_HARNESS, options=options)[1].codes == (OTHER_INPUT_CODE,)
+    assert "optimiser removed" in STOPPED_BECAUSE[OTHER_BLOCKS_CODE]
+
+
+def test_a_kept_run_tells_the_blocks_of_the_harness_from_the_others(tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 1)
+    body = f"    free(malloc(2));\n{TWO_BLOCKS_OF_THE_HARNESS.partition('assert')[0]}"
+    path = KEPT_BLOCK + UNSET_BLOCK + KEPT_BLOCK + ONE_BYTE
+    _, endings, _ = run_program(tmp_path, body, path, before_main=ASKED_BY_THE_HARNESS, options=ReplayOption.KEEPS_RUNS)
+    exact, copy = endings.finished
+    assert exact.taken == KEPT_BLOCK + CLEARED_BY_THE_HARNESS + BLOCK_OF_THE_HARNESS + ONE_BYTE
+    assert copy.is_copy and len(copy.taken) == len(exact.taken) and copy.taken[4] == 0 and copy.taken[20 + 4] == InputKind.UNKNOWN | OF_THE_HARNESS

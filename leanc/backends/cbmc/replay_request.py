@@ -10,14 +10,25 @@ from enum import IntFlag
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputSites, ReplayInputs, ValueKind
 
 __all__ = [
+    "ASSUMPTION_FAILED",
+    "CONTRADICTION",
+    "FINISHED",
+    "IMPOSSIBLE_BOOL",
+    "INPUT_MISSING",
     "MAX_FURTHER_PATHS",
     "MAX_PATHS",
     "MAX_REQUEST_BYTES",
-    "NativeRun",
+    "MAX_RUNS_CUT_SHORT",
+    "NO_RESULT",
+    "NO_RESULT_CODE",
     "NO_VALUE_SHOWN",
+    "NOT_STARTED",
+    "NOT_STARTED_CODE",
+    "NativeRun",
     "ReplayLimits",
     "ReplayOption",
     "RunEndings",
+    "STOPPED_BECAUSE",
     "constants_spelled_in",
     "listed_values",
     "paths_that_fit",
@@ -28,6 +39,7 @@ __all__ = [
 MAX_PATHS = 32
 MAX_FURTHER_PATHS = 256
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
+MAX_RUNS_CUT_SHORT = 3
 MAX_CONSTANTS = 4096
 MOST_NUMBERS_OF_A_RUN = 128
 REQUEST = "<QIIIIIIII"
@@ -44,6 +56,25 @@ BASE_BY_PREFIX = {"0x": 16, "0b": 2}
 _NUMBERS = r"(?: [0-9]+:[0-9]+)*"
 RUN_ENDINGS_RE = re.compile(rf"(?P<codes>(?:[0-9]+c? )*)(?:\n(?P<taken>(?:[0-9a-f]{{2}})*))?(?P<finished>(?:\nc?{_NUMBERS};{_NUMBERS};(?:[0-9a-f]{{2}})*+)*)(?:\n=(?P<reached>[0-9]+))?")
 FROM_A_COMPARISON = COPY = "c"
+FINISHED, CONTRADICTION, ASSUMPTION_FAILED, INPUT_MISSING = 60, 61, 62, 63
+NO_RESULT_CODE, NOT_STARTED_CODE = 67, 68
+NO_RESULT = "no result (time limit, memory limit, or exit(0) before the end of main)"
+NOT_STARTED = (
+    f"not started (time limit of the whole step, more than {MAX_PATHS + MAX_FURTHER_PATHS} inputs, or a changed copy after {MAX_RUNS_CUT_SHORT} runs that "
+    "reached the time or memory limit)"
+)
+IMPOSSIBLE_BOOL = "a changed copy put a byte other than 0 and 1 where the program reads a bool from memory of malloc"
+STOPPED_BECAUSE = {
+    ASSUMPTION_FAILED: "an assumption of the harness does not hold",
+    INPUT_MISSING: "the harness asks for more inputs than CBMC's path holds",
+    64: "the harness asks for fewer inputs than CBMC's path holds",
+    65: "the harness asks for another input than the one CBMC's path holds next",
+    66: "an allocation failed",
+    NO_RESULT_CODE: NO_RESULT,
+    NOT_STARTED_CODE: NOT_STARTED,
+    69: IMPOSSIBLE_BOOL,
+    70: "the optimiser removed an allocation that had failed, or one that Lean C cannot tell from another of the same size",
+}
 LEAF_RE = re.compile(rf"[^{re.escape(ValueKind.CONTINUED)}]{re.escape(ValueKind.CONTINUED)}*")
 
 
@@ -165,11 +196,11 @@ def run_endings(printed: str) -> RunEndings:
 def listed_values(taken: bytes, sites: InputSites, paths: Sequence[ReplayInputs]) -> str:
     names = {ALLOCATION_ID: ALLOCATED} | {number: f"{name}()" for name, number in sites.functions.items()}
     names |= {number: place.name for place, number in sites.variables.items() if number is not None}
-    shapes = {identifier: shape.decode("ascii") for inputs in paths for identifier, _, shape in _records(inputs.data)}
+    shapes = {(identifier, len(shape)): shape.decode("ascii") for inputs in paths for identifier, _, shape in _records(inputs.data)}
     shown = [
-        f"{names[identifier]}={_shown_value(content, shapes[identifier])}"
+        f"{names[identifier]}={_shown_value(content, shapes[identifier, len(content)])}"
         for identifier, content, _ in _records(taken)
-        if content and identifier in names and len(shapes.get(identifier, "")) == len(content)
+        if content and identifier in names and (identifier, len(content)) in shapes
     ]
     more = [f"and {len(shown) - MAX_LISTED_INPUTS} more"] if len(shown) > MAX_LISTED_INPUTS else []
     return ", ".join([*shown[:MAX_LISTED_INPUTS], *more]) or NO_VALUE_SHOWN

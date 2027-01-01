@@ -222,7 +222,8 @@ def _not_completed(label: str, runs: dict) -> str:
 def _builds_of_the_replay(own_build: dict) -> str:
     if "not_run" in own_build:
         return REPLAY_BUILD + NOT_REPEATED_IN_THE_OWN_BUILD.format(why=own_build["not_run"])
-    return REPLAY_BUILD + REPEATED_IN_THE_OWN_BUILD.format(finished=_finished(own_build), inputs=own_build["inputs"])
+    repeated = REPEATED_IN_THE_OWN_BUILD.format(finished=_finished(own_build), inputs=own_build["inputs"])
+    return f"{REPLAY_BUILD}{repeated}{_not_completed('not completed there', own_build)}"
 
 
 def native_replay_statement(replay: dict) -> str:

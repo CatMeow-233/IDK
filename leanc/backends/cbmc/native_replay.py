@@ -19,8 +19,17 @@ from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.replay_harness import ReplayHarness, declared_for_replay, probes_marked_in, read_harness
 from leanc.backends.cbmc.replay_inputs import InputSites, ReplayInputs, replay_inputs
 from leanc.backends.cbmc.replay_request import (
+    ASSUMPTION_FAILED,
+    CONTRADICTION,
+    FINISHED,
+    INPUT_MISSING,
     MAX_FURTHER_PATHS,
     MAX_PATHS,
+    NO_RESULT,
+    NO_RESULT_CODE,
+    NOT_STARTED,
+    NOT_STARTED_CODE,
+    STOPPED_BECAUSE,
     NativeRun,
     ReplayLimits,
     ReplayOption,
@@ -94,12 +103,10 @@ BUDGET_S = 10.0
 RUN_LIMIT_S = 2.0
 TIME_TO_REPORT_S = 1.0
 LIMITED_BY_THE_RUNTIME = 0
-NO_RESULT_CODE, NOT_STARTED_CODE = 67, 68
 OTHER_PLACES = 16
 REDZONES = (16, 32, 64)
 MAX_PRINTED_BYTES = 6 * MIB
 CHANGED_COPIES = 512
-MAX_RUNS_CUT_SHORT = 3
 MAX_TREE_BYTES = 64 * MIB
 PLAN = sanitizer_plan(("address", "undefined"))
 HARNESS_PLAN = sanitizer_plan(("address",))
@@ -122,25 +129,8 @@ FAILED_CHECK_RE = re.compile(r"LEANC-REPLAY-FAILED (?P<file>[^:]*):(?P<line>[0-9
 ENDED_RE = re.compile(r"LEANC-REPLAY-ENDED (?P<how>(?:signal|exit status) [0-9]+)")
 ENDED_BY_SIGILL = f"LEANC-REPLAY-ENDED signal {signal.SIGILL:d}\n"
 
-FINISHED, CONTRADICTION, ASSUMPTION_FAILED, INPUT_MISSING = 60, 61, 62, 63
 ENDS_WITHOUT_A_FAILURE = frozenset({FINISHED, INPUT_MISSING})
 SAYS_NOTHING = frozenset({NO_RESULT_CODE, NOT_STARTED_CODE})
-NO_RESULT = "no result (time limit, memory limit, or exit(0) before the end of main)"
-NOT_STARTED = (
-    f"not started (time limit of the whole step, more than {MAX_PATHS + MAX_FURTHER_PATHS} inputs, or a changed copy after {MAX_RUNS_CUT_SHORT} runs that "
-    "reached the time or memory limit)"
-)
-IMPOSSIBLE_BOOL = "a changed copy put a byte other than 0 and 1 where the program reads a bool from memory of malloc"
-STOPPED_BECAUSE = {
-    ASSUMPTION_FAILED: "an assumption of the harness does not hold",
-    INPUT_MISSING: "the harness asks for more inputs than CBMC's path holds",
-    64: "the harness asks for fewer inputs than CBMC's path holds",
-    65: "the harness asks for another input than the one CBMC's path holds next",
-    66: "an allocation failed",
-    NO_RESULT_CODE: NO_RESULT,
-    NOT_STARTED_CODE: NOT_STARTED,
-    69: IMPOSSIBLE_BOOL,
-}
 NOT_TAKEN_OVER = (
     "a value that the compiled program cannot take over as CBMC chose it (a pointer, a union, a long double, bytes that realloc "
     "adds, an input that a library model makes up, the start of a static object, which the inductive gate leaves open, or calls on both "

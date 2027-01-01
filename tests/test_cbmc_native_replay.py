@@ -34,7 +34,7 @@ from leanc.backends.cbmc.native_replay import (
 )
 from leanc.backends.cbmc.replay_harness import declared_for_replay, read_harness
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, InputKind, Place, ValueKind, replay_inputs
-from leanc.backends.cbmc.replay_request import MAX_FURTHER_PATHS, MAX_PATHS, MAX_REQUEST_BYTES, MOST_NUMBERS_OF_A_RUN
+from leanc.backends.cbmc.replay_request import MAX_FURTHER_PATHS, MAX_PATHS, MAX_REQUEST_BYTES, MAX_RUNS_CUT_SHORT, MOST_NUMBERS_OF_A_RUN
 from leanc.backends.cbmc.vacuity_divergence import ReachSite
 from leanc.foundation.models import StageResult
 from leanc.foundation.runner import WALL_SECONDS_PER_CPU_SECOND
@@ -474,7 +474,7 @@ def test_the_runtime_and_the_gate_name_the_same_codes():
     assert (codes.pop("FINISHED"), codes.pop("CONTRADICTION")) == (FINISHED, CONTRADICTION)
     assert (codes["NO_RESULT"], codes["NOT_STARTED"]) == (native_replay.NO_RESULT_CODE, native_replay.NOT_STARTED_CODE)
     assert set(codes.values()) == set(STOPPED_BECAUSE)
-    assert f"MAX_RUNS_CUT_SHORT = {native_replay.MAX_RUNS_CUT_SHORT} }};" in runtime
+    assert f"MAX_RUNS_CUT_SHORT = {MAX_RUNS_CUT_SHORT} }};" in runtime
     assert f"WALL_TIME_PER_CPU_TIME = {WALL_SECONDS_PER_CPU_SECOND}, " in runtime
     assert int(re.search(r"\bMAX_PATHS = (\d+),", runtime)[1]) >= MAX_PATHS + CHANGED_COPIES + MAX_FURTHER_PATHS
     assert MAX_REQUEST_BYTES == 32 << 20 and "MAX_REQUEST_BYTES = 32 << 20" in runtime
@@ -483,6 +483,8 @@ def test_the_runtime_and_the_gate_name_the_same_codes():
     assert leaves == {kind.name: kind.value for kind in ValueKind if kind is not ValueKind.UNSIGNED}
     kinds = ", ".join(f"INPUT_{kind.name} = {kind.value}" for kind in InputKind)
     assert f"enum input_kind {{ {kinds} }};" in runtime and f"ALLOCATION_ID = {ALLOCATION_ID}," in runtime
+    renamed = re.findall(r"^#pragma redefine_extname (\w+) leanc_harness_\1$", declared_for_replay(""), re.MULTILINE)
+    assert ("-Wl,--wrap=main", *(f"-Wl,--wrap={name}" for name in renamed)) == native_replay.WRAP_FLAGS
 
 
 HARNESS_SHAPES = """# 1 "harness/h.c"

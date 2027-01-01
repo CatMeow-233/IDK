@@ -22,7 +22,8 @@ from leanc.rules.writable_literals import constant_variables
 
 __all__ = ["ReplayHarness", "declared_for_replay", "probes_marked_in", "read_harness"]
 
-RUNTIME_DECLARATIONS = (
+BLOCKS_OF_THE_HARNESS = "".join(f"#pragma redefine_extname {name} leanc_harness_{name}\n" for name in ("malloc", "calloc", "realloc"))
+RUNTIME_DECLARATIONS = BLOCKS_OF_THE_HARNESS + (
     "void __CPROVER_assume(_Bool); void __CPROVER_assert(_Bool, const char *); "
     f"void leanc_replay_input(unsigned, void *, unsigned long); void {PROBE_REACHED}(unsigned); "
     f"{LOOK_DECLARATIONS}\n"
