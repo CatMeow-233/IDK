@@ -20,6 +20,10 @@ NOT_PROVED_CLAUSES = "\\from, allocates and frees clauses, global and type invar
 MACHINE_MODEL_FACTS = "32-bit int, 64-bit long and pointers, signed char, little-endian"
 DUMP_MACHINE_DESCRIPTION = "clang -dumpmachine"
 ASSUMED_WITHOUT_PROOF = "ASSUMED WITHOUT PROOF and visible to the proof"
+ADMITTED_BY_THE_CORRECTIONS = (
+    f"{ASSUMED_WITHOUT_PROOF}, by Lean C's corrections of WP: a local variable that is not static and whose address the code "
+    "takes is no object before the call of its function"
+)
 UNDEFINED_LOGIC_READS_NOTHING = (
     "a predicate or logic function declared there without a definition and without a reads clause is taken not to depend "
     "on the memory its pointer arguments point to"
@@ -110,8 +114,8 @@ def assumed_property_statements(listing: dict, generated_clauses: list[str], war
         )
     if not statements and not generated_clauses:
         return [
-            f"{ASSUMED_WITHOUT_PROOF} (axioms, imported modules, admitted clauses, inline assembly, contracts of functions "
-            "without a body): none"
+            f"{ASSUMED_WITHOUT_PROOF}, beside that clause (axioms, imported modules, other admitted clauses, inline assembly, "
+            "contracts of functions without a body): none"
         ]
     return statements
 
@@ -218,6 +222,7 @@ def wp_assumptions(
         f"{details.get('machdep')} ({MACHINE_MODEL_FACTS})",
         f"not proved although a protected header may state them: {NOT_PROVED_CLAUSES}",
         _assumed_contracts_scope(generated_clauses),
+        ADMITTED_BY_THE_CORRECTIONS,
         *assumed_property_statements(details["assumed_properties"], generated_clauses, details["other_warnings"]),
         "loop invariants, loop variants, assertions and helper-function contracts written in the editable sources "
         "are proof obligations (all proved), not assumptions",

@@ -22,7 +22,12 @@ from leanc.backends.wp.assumed_properties import (
     inline_assembly,
     parse_property_report,
 )
-from leanc.backends.wp.assumptions import ASSUMED_WITHOUT_PROOF, FRAMA_C_WARNING, UNDEFINED_LOGIC_READS_NOTHING
+from leanc.backends.wp.assumptions import (
+    ADMITTED_BY_THE_CORRECTIONS,
+    ASSUMED_WITHOUT_PROOF,
+    FRAMA_C_WARNING,
+    UNDEFINED_LOGIC_READS_NOTHING,
+)
 from leanc.backends.wp.console import SKIPPED_RTE_GUARDS
 from leanc.foundation.status import Outcome
 
@@ -147,7 +152,8 @@ int add(int a, int b)
 
 
 def _assumed_statements(res) -> list[str]:
-    return [text for text in res.details["assumptions"] if ASSUMED_WITHOUT_PROOF in text or "could not be listed" in text]
+    others = [text for text in res.details["assumptions"] if text != ADMITTED_BY_THE_CORRECTIONS]
+    return [text for text in others if ASSUMED_WITHOUT_PROOF in text or "could not be listed" in text]
 
 
 def _warning_statements(res) -> list[str]:
@@ -262,7 +268,9 @@ def test_a_proof_that_assumes_nothing_says_so(tmp_path, needs_framac):
     res = run_wp(make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=ADD_C))
     assert res.outcome is Outcome.PASS, res.summary
     (statement,) = _assumed_statements(res)
-    assert statement.endswith("inline assembly, contracts of functions without a body): none")
+    assert "beside that clause" in statement and statement.endswith("contracts of functions without a body): none")
+    assumptions = res.details["assumptions"]
+    assert assumptions[assumptions.index(statement) - 1] == ADMITTED_BY_THE_CORRECTIONS
     assert not _warning_statements(res)
 
 
