@@ -1,0 +1,47 @@
+leanc_spec: 1
+spec_id: inductive-one-value-of-a-pointer
+version: 1
+title: A pointer that a loop moves, read at one value in each iteration
+requirement: |
+  Compare n pairs of a; return 1 when a pair differs and the key is 4577.
+language: {name: c, standard: c17}
+target:
+  function: pairs_differ
+  signature: "int pairs_differ(const int *a, int n)"
+  params:
+    - {name: a, type: "const int *", description: "2 * n values"}
+    - {name: n, type: "int", description: "number of pairs"}
+  returns:
+    type: int
+    description: "1 when a pair differs, else 0"
+contract:
+  preconditions:
+    - {id: PRE1, text: "n is not negative"}
+  postconditions:
+    - {id: POST1, text: "the result is 0 or 1, and 0 when n is 0"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/pairs.c]
+  headers: [include/pairs.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_pairs.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 5
+  timeout_s: 120
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [pairs_differ]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

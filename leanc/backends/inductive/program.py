@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -21,6 +21,7 @@ from leanc.foundation.reasons import Reason
 
 TRUSTED_MODELS_STEM = "trusted_0_models"
 TRUSTED_HARNESS_STEM = "trusted_1_harness"
+TRUSTED_LIBRARY_STEM = "trusted_2_library"
 EDITABLE_STEM_FORMAT = "editable_{index:02d}"
 UNIT_SUFFIX = ".i"
 PROGRAM_SUFFIX = ".goto"
@@ -42,6 +43,7 @@ class BuildMode(str, Enum):
 class TrustedUnit:
     path: Path
     definitions: SymbolTable
+    table: SymbolTable
 
     @property
     def stem(self) -> str:
@@ -90,7 +92,9 @@ def _located_table(steps: ToolSteps, mode: BuildMode, unit: Path, what: str) -> 
     return table
 
 
-def compile_trusted(steps: ToolSteps, mode: BuildMode, unit: Path, compiles: list[StepRun]) -> TrustedUnit | BuildProblem:
+def compile_trusted(
+    steps: ToolSteps, mode: BuildMode, unit: Path, compiles: list[StepRun], library: Collection[str] = ()
+) -> TrustedUnit | BuildProblem:
     output = unit.with_suffix(PROGRAM_SUFFIX)
     run = compile_units(steps, f"{mode.value} compile {unit.stem}", output, [unit])
     compiles.append(run)
@@ -99,10 +103,14 @@ def compile_trusted(steps: ToolSteps, mode: BuildMode, unit: Path, compiles: lis
         return problem
     if run.proc.exit_code != 0:
         return tool_error(_compile_failure(run, f"the trusted unit {unit.stem} on its own"))
-    table = _located_table(steps, mode, unit, f"the trusted unit {unit.stem}")
+    if library:
+        table = read_symbol_table(steps, f"{mode.value} symbols {unit.stem}", output)
+    else:
+        table = _located_table(steps, mode, unit, f"the trusted unit {unit.stem}")
     if isinstance(table, BuildProblem):
         return table
-    return TrustedUnit(unit, trusted_definitions(table, unit.stem))
+    definitions = {name: table[name] for name in library} if library else trusted_definitions(table, unit.stem)
+    return TrustedUnit(unit, definitions, table)
 
 
 def compile_editable(
@@ -132,15 +140,21 @@ def _editable_unit_table(steps: ToolSteps, mode: BuildMode, unit: Path, compiles
     return _located_table(steps, mode, unit, f"the editable unit {unit.stem}")
 
 
-def redefinition_problem(
-    steps: ToolSteps, mode: BuildMode, trusted: Sequence[TrustedUnit], editable: Sequence[Path], compiles: list[StepRun]
-) -> BuildProblem | None:
-    redefined: list[str] = []
+def editable_tables(
+    steps: ToolSteps, mode: BuildMode, editable: Sequence[Path], compiles: list[StepRun]
+) -> list[SymbolTable] | BuildProblem:
+    tables: list[SymbolTable] = []
     for unit in editable:
         table = _editable_unit_table(steps, mode, unit, compiles)
         if isinstance(table, BuildProblem):
             return table
-        redefined += redefined_trusted(table, [item.definitions for item in trusted])
+        tables.append(table)
+    return tables
+
+
+def redefinition_problem(tables: Sequence[SymbolTable], mode: BuildMode, trusted: Sequence[TrustedUnit]) -> BuildProblem | None:
+    definitions = [unit.definitions for unit in trusted]
+    redefined = [problem for table in tables for problem in redefined_trusted(table, definitions)]
     if not redefined:
         return None
     return tool_error(f"{REDEFINITION_RULE} ({mode.value} build)", redefined)

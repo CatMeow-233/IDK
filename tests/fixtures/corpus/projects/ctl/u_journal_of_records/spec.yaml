@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: u-journal-of-records
+version: 1
+title: a journal of 32 records
+requirement: |
+  Write count records, one at a time, each with its number as the key.
+language: {name: c, standard: c17}
+target:
+  function: w_write_journal
+  signature: "void w_write_journal(struct entry *journal, size_t count)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "record k has the key k and twice the value"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 33
+  timeout_s: 300
+gates: [compile, cbmc]

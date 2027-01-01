@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: k5-many-messages
+version: 1
+title: name an error and reset a device
+requirement: |
+  w_start sets every register of the device to its number, register 0 to the code, and returns 1 because every code has a message.
+language: {name: c, standard: c17}
+target:
+  function: w_start
+  signature: "int w_start(struct w_device *device, int code)"
+  returns: {type: "int", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 8
+  timeout_s: 120
+gates: [compile, sanitizer, cbmc]

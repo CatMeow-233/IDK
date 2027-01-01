@@ -27,6 +27,10 @@ OBJDUMP_CANDIDATES = ("llvm-objdump-21", "llvm-objdump-20", "llvm-objdump-19", "
 DEMANGLER_CANDIDATES = ("llvm-cxxfilt-21", "llvm-cxxfilt-20", "llvm-cxxfilt-19", "llvm-cxxfilt-18", "llvm-cxxfilt", "c++filt")
 
 
+def symbol_listing_argv(nm: str, object_path: str, fmt: ObjectFormat) -> list[str]:
+    return [nm, "-m" if fmt == "macho" else "-P", object_path]
+
+
 @dataclass(frozen=True)
 class SectionTool:
     name: str

@@ -107,6 +107,8 @@ def test_example_statuses(name, tmp_path, capsys, needs_toolchain):
     for tool in exp.get("detected_by") or []:
         assert tool in _tools(data), (tool, _tools(data))
     _assert_codes_only_without_success(data)
+    recorded = json.loads((Path(data["run_dir"]) / "verify" / "verification.json").read_text(encoding="utf-8"))
+    assert not [run["argv"] for stage in recorded["stages"] for run in stage["invocations"] if run["output_truncated"]]
     assert {(c["code"], c["stage"]) for c in _reason_codes(data)} == EXPECTED_VERIFY_REASON_CODES[name]
     if not is_success(Status(exp["verify"])):
         assert rc != 0

@@ -32,7 +32,7 @@ class GotoLoop:
         return f"{self.where()} (CBMC loop {self.name})"
 
 
-def _goto_instrument(ctx: BackendContext) -> str:
+def goto_instrument_path(ctx: BackendContext) -> str:
     goto_instrument = ctx.tools.goto_instrument
     if not goto_instrument:
         raise ValueError("goto-instrument is not available (ctx.tools.goto_instrument is None)")
@@ -40,11 +40,11 @@ def _goto_instrument(ctx: BackendContext) -> str:
 
 
 def dfcc_argv(ctx: BackendContext, program: Path, output: Path) -> list[str]:
-    return [_goto_instrument(ctx), *DFCC_ARGS, str(program), str(output)]
+    return [goto_instrument_path(ctx), *DFCC_ARGS, str(program), str(output)]
 
 
 def show_loops_argv(ctx: BackendContext, program: Path) -> list[str]:
-    return [_goto_instrument(ctx), *SHOW_LOOPS, str(program)]
+    return [goto_instrument_path(ctx), *SHOW_LOOPS, str(program)]
 
 
 def _int(value: object) -> int | None:

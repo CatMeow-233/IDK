@@ -27,8 +27,9 @@ Lean C 分析並執行 AI 生成的程式碼，因此把它當成潛在惡意輸
 namespace），Lean C **不會假裝已啟用沙箱**：
 
 * sanitizer 與 lean 關卡 `SKIPPED`，原因寫入報告 → 整體 `UNKNOWN`；
-* 編譯、靜態分析、完整性、CBMC（包括 `inductive` 關卡）與 Frama-C/WP 仍會執行（它們不執行不受信任的程式），報告註明「no sandbox」；
-* 只有明確傳入 `--allow-unsandboxed` 旗標時才會在無沙箱下執行測試（`leanc.yaml` 的同名設定會被忽略並警告），
+* 編譯、靜態分析、完整性、CBMC（包括 `inductive` 關卡）與 Frama-C/WP 仍會執行（它們不執行不受信任的程式；唯一的例外是 wp 關卡 PASS 之後以 E-ACSL 執行測試案例，
+  那一步沒有沙箱就略過，assumptions 寫明原因），報告註明「no sandbox」；
+* 只有明確傳入 `--allow-unsandboxed` 旗標時才會在無沙箱下執行測試（包括上述的 E-ACSL 測試案例；`leanc.yaml` 的同名設定會被忽略並警告），
   stderr 與報告中都會加上警告。**無沙箱時，不可信程式以你的使用者身分執行，可以讀取你能讀的一切**——包括
   leanc 父行程的 `/proc/<pid>/environ`（其中可能有 API key）與 `$LEANC_HOME/approval.key`——並可能修改
   快照。批准在每個形式化關卡（cbmc、inductive、wp、lean）前與結束時會重新檢查，但金鑰外洩後的偽造無法偵測；只應在可拋棄的環境中使用。
@@ -52,7 +53,8 @@ namespace），Lean C **不會假裝已啟用沙箱**：
 * （V2）WP 的 smoke test 在沒有任何 prover 於時限內證出矛盾時視為通過（這是 Frama-C 的語意）。時限固定為每個 smoke test、每個 prover 2 秒
   （`-wp-smoke-timeout 2`，Frama-C 的預設值），與 `wp.prover_timeout_s`、`--timeout-scale` 無關：prover 需要更久才能找到的矛盾，
   以及 prover 推不出的矛盾（例如需要數論論證才知道不可滿足的前置條件），都不會被發現，此時 `PROVED` 只是空洞成立。
-  例如要求 9 個相異整數都落在 0..7 的契約，即使同時列出 Alt-Ergo、Z3 與 CVC5 也會得到 `PROVED`。
+  例如要求 9 個相異整數都落在 0..7 的契約，即使同時列出 Alt-Ergo、Z3 與 CVC5 也會得到 `PROVED`；此時沒有測試案例能滿足前置條件，
+  assumptions 會寫明 `precondition NOT witnessed`（只是證據，不阻擋 PASS；受測程式碼在同一行程中執行，理論上能偽造這項證據）。
   為了不讓忙碌的機器削弱這項檢查，PASS 之前每個 prover 會以 4 秒 CPU 時間重做每個 smoke test（見 [spec-format.md](spec-format.md)）。
   忙碌的機器上，同樣的計算會多用一些 CPU 時間（量測到的最慢與最快相差約 1.6 倍），所以給的是 2 秒的兩倍。
   功能性目標仍然必須被證明為 Valid，逾時永遠不會讓目標通過。

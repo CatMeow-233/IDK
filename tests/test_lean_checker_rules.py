@@ -15,6 +15,7 @@ from leanc.foundation.status import Outcome
 from leanc.toolchain.lean import find_lean
 
 from lean_support import (
+    FRESH_REPLAY_OFF,
     GOOD_PROOFS,
     SPEC_LEAN,
     THEOREMS,
@@ -26,6 +27,7 @@ from lean_support import (
     tamper,
     theorem,
     unproved,
+    without_second_kernel,
 )
 
 SORRY_PROOFS = GOOD_PROOFS.replace("intro n; unfold double; omega", "sorry")
@@ -44,9 +46,9 @@ INDUCTIVE_PROOF = GOOD_PROOFS.replace("end T.P", "inductive Foo : Prop\n  | mk\n
 LONG_PROOF_NAME = "p" + "x" * 140000
 LONG_PROOFS = GOOD_PROOFS.replace("end T.P", f"theorem {LONG_PROOF_NAME} : four := four_proof\nend T.P")
 STATEMENT_COLLECT = "  let saxs := union saxs (axiomsOf env stmt)\n"
-PROOF_COLLECT = "  let axs := union axs (axiomsOf checked proof)\n"
+PROOF_COLLECT = "  let axs := union axs (axiomsOf env proof)\n"
 STATEMENT_WALK = "let (saxs, smiss, sunsafes, _) := walk env dups stmt"
-PROOF_WALK = "let (axs, miss, unsafes, n) := walk checked dups proof"
+PROOF_WALK = "let (axs, miss, unsafes, n) := walk env dups proof"
 WALK_RESULT = "Array Name × Array Name × Array Name × Nat"
 NO_WALK = "(#[], #[], #[], 0)"
 LAST_IMPORT = "import Lean.Util.CollectAxioms\n"
@@ -282,7 +284,7 @@ def test_constant_stored_under_another_name_is_not_proved(tmp_path, needs_lean, 
 
 def test_stored_name_check_is_what_refuses_the_forged_module(tmp_path, needs_lean, monkeypatch):
     _forge_after_replay(monkeypatch, tmp_path)
-    monkeypatch.setattr(lean_gate, "CHECKER_SOURCE", patched_source([(MISFILED_CHECK, CHECK_OFF)]))
+    monkeypatch.setattr(lean_gate, "CHECKER_SOURCE", patched_source([(MISFILED_CHECK, CHECK_OFF), FRESH_REPLAY_OFF]))
     root, spec = project(tmp_path, SORRY_HELPER_PROOFS)
     res, _ = gate(root, spec)
     assert res.outcome is Outcome.PASS, res.summary
@@ -303,6 +305,7 @@ def test_constant_stored_twice_in_one_module_is_not_proved(tmp_path, needs_lean,
 def test_stored_once_check_is_what_refuses_the_forged_module(tmp_path, needs_lean, monkeypatch):
     _forge_before_replay(monkeypatch, tmp_path)
     monkeypatch.setattr(lean_gate, "CHECKER_SOURCE", patched_source([(REPEATED_CHECK, CHECK_OFF)]))
+    without_second_kernel(monkeypatch)
     root, spec = project(tmp_path, SORRY_PROOFS)
     res, _ = gate(root, spec)
     assert res.details["replay"]["modules"] == {"Proofs": "ok"}

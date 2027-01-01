@@ -32,18 +32,19 @@ from leanc.backends.inductive.harness_calls import return_probe_label
 from leanc.backends.inductive.link import GOTO_CC_VERBOSITY
 from leanc.backends.inductive.preprocess import CHECKED_TEXT_DIFFERS, CHECKED_TEXT_MISSING
 from leanc.backends.inductive.loops import DFCC_ARGS
-from leanc.backends.inductive.program import TRUSTED_HARNESS_STEM, TRUSTED_MODELS_STEM
+from leanc.backends.inductive.program import TRUSTED_HARNESS_STEM, TRUSTED_LIBRARY_STEM, TRUSTED_MODELS_STEM
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.loop_sites import function_probe_label, loop_probe_label
 from leanc.toolchain.context import BackendContext
 
-TOOL_RUNS = 30
+TOOL_RUNS = 36
 PREPROCESS_RUNS = 4
 HARNESS_IMPLICIT_INT_RUNS = 2
 HARNESS_TEXT_RUNS = 1
+OPERAND_RUNS = 2
 HARNESS_CONSTANT_RUNS = 3
-RUNS_BEFORE_SITE_MATCHING = PREPROCESS_RUNS + HARNESS_IMPLICIT_INT_RUNS + HARNESS_TEXT_RUNS + HARNESS_CONSTANT_RUNS
+RUNS_BEFORE_SITE_MATCHING = PREPROCESS_RUNS + HARNESS_IMPLICIT_INT_RUNS + HARNESS_TEXT_RUNS + OPERAND_RUNS + HARNESS_CONSTANT_RUNS
 CONTRACTED_LINES = (6, 18, 29)
 HARNESS_PREPROCESS = "preprocess harness harness/inductive.c"
 HARNESS_VACUITY_PREPROCESS = "preprocess harness vacuity harness/inductive.c"
@@ -128,7 +129,7 @@ def test_goto_cc_links_trusted_units_first_with_warnings_enabled(ctx, recording)
     link = build.argv["verify link"]
     assert link[1:3] == list(GOTO_CC_VERBOSITY)
     units = [Path(arg).stem for arg in link if arg.endswith(".i")]
-    assert units == [TRUSTED_MODELS_STEM, TRUSTED_HARNESS_STEM, "editable_00"]
+    assert units == [TRUSTED_MODELS_STEM, TRUSTED_HARNESS_STEM, TRUSTED_LIBRARY_STEM, "editable_00"]
 
 
 def test_dfcc_runs_with_main_and_loop_contracts(ctx, recording):
@@ -146,7 +147,7 @@ def test_vacuity_harness_is_preprocessed_with_the_vacuity_define(ctx, recording)
 
 
 MACRO_FLAGS = ["-funsigned-char", "-std=gnu99", "-DW=3"]
-GOTO_CC_RUNS = 9
+GOTO_CC_RUNS = 11
 
 
 def contains_slice(argv: list[str], part: list[str]) -> bool:

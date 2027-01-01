@@ -17,6 +17,7 @@ from leanc.rules.loop_sites import (
     function_entries,
     function_probe_insertion,
     function_probe_label,
+    jump_insertions,
     loop_probe_insertion,
     loop_probe_label,
     loop_sites,
@@ -177,3 +178,34 @@ def test_the_function_probe_goes_after_the_body_brace():
     insertion = function_probe_insertion(entry)
     assert insertion == Insertion(entry.body_open + 1, probe_statement("leanc_function:f"))
     assert annotate(pp, [insertion]).split("\n")[2] == "{" + probe_statement("leanc_function:f")
+
+
+LOOP_WITH_JUMPS = """int f(int n)
+{
+    if (n == 7) goto out;
+    while (n > 0) {
+        if (n == 5) goto out; else goto next;next: n--; /* goto out; */
+    }
+    goto out;
+out: return n;
+}
+"""
+
+
+def _with_jumps_apart(text: str) -> str:
+    pp = preprocessed(text)
+    (matched,) = loop_sites(REL, pp, text, [contract_at(4)]).matched
+    insertions = jump_insertions(pp, [matched])
+    assert jump_insertions(pp, [matched, matched]) == insertions and jump_insertions(pp, []) == []
+    return annotate(pp, insertions)
+
+
+def test_a_goto_in_the_body_of_a_contracted_loop_gets_a_block_of_its_own():
+    apart = "if (n == 5) { ; goto out; } else { ; goto next; }next: n--;"
+    expected = LOOP_WITH_JUMPS.replace("if (n == 5) goto out; else goto next;next: n--;", apart)
+    assert _with_jumps_apart(LOOP_WITH_JUMPS) == preprocessed(expected)
+
+
+def test_two_jumps_that_touch_get_one_insertion_between_them():
+    text = LOOP_WITH_JUMPS.replace("goto next;next:", "goto next; goto out;goto out;next:")
+    assert "else { ; goto next; } { ; goto out; }{ ; goto out; }next: n--;" in _with_jumps_apart(text)

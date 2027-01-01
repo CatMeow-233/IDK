@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: y3-typeof-logic-header
+version: 1
+title: slot of a level
+requirement: |
+  Return an entry of a table of four.
+language: {name: c, standard: c17}
+target:
+  function: w_slot
+  signature: "int w_slot(int level)"
+  returns: {type: "int", description: "an entry of the table"}
+contract:
+  postconditions:
+    - {id: POST1, text: "between 1 and 4"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+    - {name: second, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

@@ -1,0 +1,47 @@
+leanc_spec: 1
+spec_id: inductive-object-changed-between-reads
+version: 1
+title: Two reads through one pointer with a store to its object between them
+requirement: |
+  Mark the table of the last turn; return 1 when the mark changes what the last turn points to and the key is 3851174991.
+language: {name: c, standard: c17}
+target:
+  function: last_mark_changes
+  signature: "int last_mark_changes(int n, unsigned int key)"
+  params:
+    - {name: n, type: "int", description: "number of turns"}
+    - {name: key, type: "unsigned int", description: "a key that selects whether a change counts"}
+  returns:
+    type: int
+    description: "1 when the mark changes what the last turn points to, else 0"
+contract:
+  preconditions:
+    - {id: PRE1, text: "n is between 0 and 4"}
+  postconditions:
+    - {id: POST1, text: "the result is 0"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/marks.c]
+  headers: [include/marks.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_marks.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 5
+  timeout_s: 120
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [last_mark_changes]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

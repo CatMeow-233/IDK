@@ -134,17 +134,23 @@ class StackCheck:
     stage: str
     unbounded_reason: str
 
+    def unbounded_argv(self, rel: str) -> dict[str, list[str]]:
+        spec, include_args = self.ctx.spec, self.ctx.include_args()
+        assembly = stack_assembly_path(self.ctx.build_dir, rel)
+        return {
+            scope.name: unbounded_stack_argv(self.compiler, spec, include_args, rel, assembly, scope) for scope in UNBOUNDED_STACK_SCOPES
+        }
+
+    def start_ahead(self, rel: str) -> None:
+        for argv in dict.fromkeys(tuple(argv) for argv in self.unbounded_argv(rel).values()):
+            self.ctx.ahead(list(argv), limits=self.limits, cwd=self.ctx.snapshot_dir)
+
     def run(self, rel: str) -> tuple[StackCheckOutcome, bool]:
-        outcome = StackCheckOutcome()
-        include_args = self.ctx.include_args()
+        outcome = StackCheckOutcome(argv=self.unbounded_argv(rel))
         assembly = stack_assembly_path(self.ctx.build_dir, rel)
         assembly.parent.mkdir(parents=True, exist_ok=True)
         stack_usage_anchor_path(assembly).write_text(ANCHOR_SOURCE, encoding="utf-8")
-        for scope in UNBOUNDED_STACK_SCOPES:
-            outcome.argv[scope.name] = unbounded_stack_argv(
-                self.compiler, self.ctx.spec, include_args, rel, assembly, scope
-            )
-        outcome.argv["stack_frames"] = stack_frame_argv(self.compiler, self.ctx.spec, include_args, rel, assembly)
+        outcome.argv["stack_frames"] = stack_frame_argv(self.compiler, self.ctx.spec, self.ctx.include_args(), rel, assembly)
         checked = []
         finished: dict[tuple[str, ...], ProcResult] = {}
         for scope in UNBOUNDED_STACK_SCOPES:

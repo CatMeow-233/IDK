@@ -48,6 +48,11 @@ class FlagArityOutcome:
             )
 
 
+def start_flag_arity(ctx: BackendContext, compiler: str, limits: Limits) -> None:
+    for flag in ctx.spec.compile.flags:
+        ctx.ahead(flag_arity_argv(compiler, flag), limits=limits, cwd=ctx.snapshot_dir)
+
+
 def probe_flag_arity(
     ctx: BackendContext, compiler: str, compiler_name: str, limits: Limits, stage: str
 ) -> FlagArityOutcome:

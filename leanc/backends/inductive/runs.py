@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from leanc.backends.cbmc.argv import CHECK_FLAGS
-from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, tool_problem
+from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, new_raw_file, tool_problem
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output, program_version
 from leanc.backends.cbmc.property_selection import (
     SHOW_PROPERTIES_FLAG,
@@ -13,10 +13,13 @@ from leanc.backends.cbmc.property_selection import (
     selection_args,
     unanswered_properties,
 )
+from leanc.backends.cbmc.second_solver import how_it_ran, second_solver
+from leanc.backends.inductive.probes import is_probe
 from leanc.backends.inductive.problems import BuildProblem, timed_out, tool_error
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.models import Diagnostic
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.loop_sites import MatchedLoop
 from leanc.specs.model import MANDATORY_CHECKS, Spec
@@ -32,7 +35,7 @@ JSON_UI_FLAG = "--json-ui"
 PROPERTY_LIST_LABEL = "vacuity properties"
 ASSIGNS_UNWIND_MARGIN = 2
 RUN_LABEL_FORMAT = "{mode} cbmc"
-RAW_NAME_FORMAT = "inductive-{mode}.json"
+RAW_NAME_FORMAT = "inductive-{mode}"
 RUN_MODE_FORMAT = "inductive {mode}"
 EXPECTED_RESULTS = "result"
 EXIT_ALL_HOLD = 0
@@ -86,9 +89,26 @@ def cbmc_argv(
     ]
 
 
+def _property_list_argv(steps: ToolSteps, program: Path, unwind: int) -> list[str]:
+    return [*cbmc_argv(steps, BuildMode.VACUITY, program, unwind), SHOW_PROPERTIES_FLAG]
+
+
+def probe_names(listed: list[dict]) -> list[str]:
+    return [entry["name"] for entry in listed if is_probe(entry)]
+
+
+def start_vacuity(steps: ToolSteps, program: Path, unwind: int) -> None:
+    def run_over_the_probes(listing: ProcResult) -> None:
+        listed = property_list(listing.stdout)
+        if not isinstance(listed, str):
+            argv = cbmc_argv(steps, BuildMode.VACUITY, program, unwind, probe_names(listed))
+            steps.ctx.ahead(argv, second_try=second_solver(steps.ctx), **steps.options)
+
+    steps.ctx.ahead(_property_list_argv(steps, program, unwind), run_over_the_probes, **steps.options)
+
+
 def listed_properties(steps: ToolSteps, program: Path, unwind: int) -> list[dict] | BuildProblem:
-    argv = [*cbmc_argv(steps, BuildMode.VACUITY, program, unwind), SHOW_PROPERTIES_FLAG]
-    run = steps.run(CproverTool.CBMC.value, PROPERTY_LIST_LABEL, argv)
+    run = steps.run(CproverTool.CBMC.value, PROPERTY_LIST_LABEL, _property_list_argv(steps, program, unwind))
     problem = steps.exit_problem(run)
     if problem is not None:
         return problem
@@ -102,17 +122,19 @@ def run_label(mode: BuildMode) -> str:
 
 def execute(steps: ToolSteps, mode: BuildMode, argv: list[str]) -> CbmcRun:
     ctx = steps.ctx
-    step = steps.run(CproverTool.CBMC.value, run_label(mode), argv)
-    raw_path = ctx.raw_dir / RAW_NAME_FORMAT.format(mode=mode.value)
-    raw_path.parent.mkdir(parents=True, exist_ok=True)
-    raw_path.write_text(step.proc.stdout, encoding="utf-8")
+    proc = ctx.run(argv, second_try=second_solver(ctx), **steps.options)
+    ctx.raw_dir.mkdir(parents=True, exist_ok=True)
+    raw_path = new_raw_file(ctx, RAW_NAME_FORMAT.format(mode=mode.value))
+    raw_path.write_text(proc.stdout, encoding="utf-8")
+    raw_ref = ctx.relrun(raw_path)
+    steps.recorded(CproverTool.CBMC.value, run_label(mode), proc.display_argv, proc, stdout_path=raw_ref, note=how_it_ran(ctx, proc))
     return CbmcRun(
         mode=RUN_MODE_FORMAT.format(mode=mode.value),
-        argv=list(argv),
-        proc=step.proc,
+        argv=list(proc.display_argv),
+        proc=proc,
         raw_path=raw_path,
-        raw_ref=ctx.relrun(raw_path),
-        output=interpret_output(step.proc.stdout),
+        raw_ref=raw_ref,
+        output=interpret_output(proc.stdout),
         invocation=steps.invocations[-1],
     )
 

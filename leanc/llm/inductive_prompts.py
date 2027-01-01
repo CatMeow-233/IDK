@@ -40,6 +40,11 @@ built-ins are `__CPROVER_loop_entry(<lvalue>)` inside invariant entries and `__C
 `__CPROVER_object_upto(<pointer>, <bytes>)` inside assigns entries; nowhere else (never in the C sources).
 - assigns names exactly what the loop writes, including what called functions write; for memory prefer \
 `__CPROVER_object_upto(ptr, bytes)` over the whole object when an outer invariant depends on its other fields.
+- Never let assigns cover a pointer that code writes through: keep the pointer fixed and move an index (`p[i]`), and name \
+the changed fields instead of the whole object that also holds the pointer. When a loop moves a \
+pointer, each iteration must finish its reads (`p[0]`, `p[1]`) before the pointer moves or memory changes. For part of one row \
+of a matrix name the row (`m[row]`), not a range. A function that a contracted loop calls must not keep a static local \
+variable: use one at file scope and list it in assigns.
 - decreases is mandatory: an expression that strictly decreases on every iteration and stays bounded below, for \
 example `hi - lo`.
 - A failure of kind "unproved" is not a counterexample: its state is arbitrary within your invariant. If that \

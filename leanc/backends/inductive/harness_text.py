@@ -9,7 +9,7 @@ from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.text_agreement import (
     CLANG_TOOL, Agreement, ClangView, ComparedUnit, TextProblem, clang_text, project_text_agreement,
 )
-from leanc.backends.inductive.problems import BuildProblem, timed_out, tool_error
+from leanc.backends.inductive.problems import BuildProblem, of_the_tool, tool_error
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import ProcResult
@@ -42,7 +42,7 @@ def harness_text_agreement(steps: ToolSteps, root: Path, harness: str, text: str
     view = clang_text(ctx, steps.limits, unit, run)
     agreement = view if isinstance(view, ToolProblem) else project_text_agreement(ctx, steps.limits, unit, view, run)
     if isinstance(agreement, ToolProblem):
-        return _stopped(agreement)
+        return of_the_tool(agreement)
     if isinstance(agreement, TextProblem):
         return BuildProblem(Outcome.ERROR, Reason.PROJECT_TEXT_DIFFERS, agreement.reason, location=agreement.location)
     return ComparedHarness(ClangView(unit, view), agreement)
@@ -55,8 +55,4 @@ def harness_constant_problem(steps: ToolSteps, root: Path, harness: ComparedHarn
     directory = root / CONSTANTS_DIR
     unit = ConstantsOfAUnit(steps.ctx, steps.limits, harness.view, directory, Path(IR_INPUT_NAME), layouts_are_compared=False, invoke=run)
     found = unit.certified(harness.agreement, verified_text)
-    return _stopped(found) if isinstance(found, ToolProblem) else None
-
-
-def _stopped(problem: ToolProblem) -> BuildProblem:
-    return timed_out(problem.summary) if problem.outcome is Outcome.TIMEOUT else tool_error(problem.summary)
+    return of_the_tool(found) if isinstance(found, ToolProblem) else None

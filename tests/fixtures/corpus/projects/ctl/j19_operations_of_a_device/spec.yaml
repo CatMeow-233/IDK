@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: j19-operations-of-a-device
+version: 1
+title: read a device through its table of operations
+requirement: |
+  Call the read operation when the device has one, else return -1.
+language: {name: c, standard: c17}
+target:
+  function: dev_read
+  signature: "int dev_read(struct dev *d)"
+  returns: {type: "int", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 2
+  timeout_s: 180
+gates: [compile, static_analysis, sanitizer, cbmc]

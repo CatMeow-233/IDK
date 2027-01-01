@@ -3,7 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
-from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, without_the_operand_conversions, without_the_layout_step
+from record_layout_support import (
+    HARNESS,
+    PLAIN_HEADER,
+    layout_project,
+    without_the_layout_step,
+    without_the_operand_conversions,
+)
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.operand_conversions import OPERAND_RULE_ID, NO_OPERAND_AGREEMENT, SHORT_ENUMS_PROBLEM, SIGN_STILL_READ
@@ -174,8 +180,8 @@ def test_short_enums_in_a_function_never_pass(tmp_path, monkeypatch):
     _held(res, SHORT_ENUMS_PROBLEM)
 
 
-def test_enumeration_constants_alone_start_no_compiler(tmp_path):
+def test_enumeration_constants_alone_need_no_other_code(tmp_path):
     source = '#include "w.h"\nenum { W_LIMIT = 9 };\nunsigned w_tally(const unsigned char *table, size_t count)\n{\n    (void)table;\n    return count > W_LIMIT ? 2000u : 0u;\n}\n'
     res = run_cbmc(layout_project(tmp_path, source=source))
     assert res.outcome is Outcome.PASS, res.summary
-    assert not any("-emit-llvm" in invocation.argv or "-ast-dump=json" in invocation.argv for invocation in res.invocations)
+    assert not any("-emit-llvm" in invocation.argv and "/src/" in invocation.argv[-1] for invocation in res.invocations)

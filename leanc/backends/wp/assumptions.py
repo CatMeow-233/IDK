@@ -3,6 +3,7 @@ from __future__ import annotations
 from leanc.backends.wp.argv import MEMORY_MODEL, RTE_CLASSES, SMOKE_TEST_TIMEOUT_S
 from leanc.backends.wp.compile_flags import FRAMA_C_STANDARD, WpCompileFlags
 from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
+from leanc.backends.wp.verdict import excerpt
 from leanc.foundation.status import Outcome
 from leanc.specs.compile_options import requested_standard
 from leanc.specs.model import Spec
@@ -14,6 +15,7 @@ NOT_CHECKED_BY_RTE = (
     "reads of uninitialised memory, pointer alignment (\\aligned), function-pointer validity, subtraction and comparison "
     "of pointers into different objects"
 )
+CHECKS_WITHOUT_A_GUARD = ("memory-leak", "pointer-primitive", "enum-range")
 NOT_PROVED_CLAUSES = "\\from, allocates and frees clauses, global and type invariants"
 MACHINE_MODEL_FACTS = "32-bit int, 64-bit long and pointers, signed char, little-endian"
 DUMP_MACHINE_DESCRIPTION = "clang -dumpmachine"
@@ -43,6 +45,11 @@ def _model_only_proof(spec: Spec, compile_flags: WpCompileFlags, outcome: Outcom
         f"(outcome {outcome.value}): compile.flags not applied by Frama-C ({', '.join(unapplied)}) change the "
         "semantics of the built program, so no deductive guarantee is claimed for it"
     ]
+
+
+def _requested_but_not_checked(spec: Spec) -> str:
+    named = [check for check in spec.effective_cbmc_checks() if check in CHECKS_WITHOUT_A_GUARD]
+    return f", and these checks that the spec asks for: {', '.join(named)}" if named else ""
 
 
 def _termination_scope(require_termination: bool) -> str:
@@ -120,6 +127,24 @@ def _non_vacuity_evidence(smoke_tests: dict) -> str:
     )
 
 
+def precondition_statement(target: str, witness: dict) -> str:
+    requires = witness["requires_clauses"]
+    if requires == 0:
+        return f"precondition: the approved contract of {target}() has no requires clause, so every call satisfies it"
+    if witness["problem"] is not None:
+        return (
+            f"precondition NOT witnessed: no test case is known to call {target}() with every requires clause true "
+            f"({witness['problem']}); this does not show that the contract is contradictory and does not block the pass: "
+            "check that a legal call exists"
+        )
+    cases = excerpt([case["case"] for case in witness["cases"] if case["problem"] is None])
+    return (
+        f"precondition witnessed (evidence, not proof): the approved test cases {cases} call {target}(), every requires "
+        f"clause that applies to their calls is true, and together they evaluate all {requires} (Frama-C's E-ACSL, in a "
+        "separate gcc build of the test driver and the editable code)"
+    )
+
+
 def _build_standard(spec: Spec) -> str:
     return requested_standard(spec.compile.flags) or spec.language.standard
 
@@ -170,7 +195,7 @@ def wp_assumptions(
         "for ALL inputs satisfying its preconditions - unbounded, no input-size or loop bound",
         "absence of runtime errors for all such inputs, as encoded by Frama-C's RTE guards (-wp-rte): "
         + ", ".join(details.get("rte_checks") or RTE_CLASSES)
-        + f"; NOT checked: {NOT_CHECKED_BY_RTE}",
+        + f"; NOT checked: {NOT_CHECKED_BY_RTE}{_requested_but_not_checked(spec)}",
         _termination_scope(wp.require_termination),
         f"under WP's memory model {MEMORY_MODEL} (memory is accessed through its declared types: pointers to different "
         "scalar types, a char pointer included, are taken never to reach the same memory; no other separation of pointers is "
@@ -182,6 +207,7 @@ def wp_assumptions(
         "loop invariants, loop variants, assertions and helper-function contracts written in the editable sources "
         "are proof obligations (all proved), not assumptions",
         _non_vacuity_evidence(details.get("smoke_tests") or {}),
+        precondition_statement(target, details["precondition_witness"]),
         "the result concerns the C source as preprocessed and parsed by Frama-C with its own C library headers: the "
         "project text and the sizes it spells equal the build's, but the values of library macros (SOMAXCONN is 128 "
         "there and 4096 in glibc) and the width and signedness of library types (clock_t is an unsigned 32-bit type there "

@@ -1,0 +1,42 @@
+leanc_spec: 1
+spec_id: m10-truth-value-in-a-moved-block
+version: 1
+title: The byte of a truth value nobody stored, read after realloc
+requirement: |
+  Say whether the first byte of a flag in a longer table is 0 or 1.
+language: {name: c, standard: c17}
+target:
+  function: flags_stored
+  signature: "int flags_stored(size_t count, size_t i)"
+  params:
+    - {name: count, type: "size_t", description: "flags before realloc"}
+    - {name: i, type: "size_t", description: "one of them"}
+  returns:
+    type: int
+    description: "1 where the byte is 0 or 1, 0 where it is not, -1 without memory"
+contract:
+  preconditions:
+    - {id: PRE1, text: "i is less than count"}
+  postconditions:
+    - {id: POST1, text: "the result is not 0"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/flags.c]
+  headers: [include/flags.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: a}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

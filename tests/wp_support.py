@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from leanc.backends.c_interface import AST_DUMP_FLAGS
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp.argv import (
     ELEVEN_DAYS_S,

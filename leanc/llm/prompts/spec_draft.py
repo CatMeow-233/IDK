@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from leanc.llm.base import SpecDraftRequest
+from leanc.llm.prompts.codegen import MAX_REFUSAL_CHARS
 from leanc.llm.prompts.few_shot import (
     FEW_SHOT_HARNESS_C,
     FEW_SHOT_HEADER_H,
@@ -40,12 +41,23 @@ Guidelines:
 count they allow.
 - Do NOT implement the function: that is done later, from the approved spec.
 - Omit `provenance`: Lean C marks every draft as `origin: ai-draft` itself.
-- Put the proposed interface header (include/<name>.h content) and any open questions for the reviewer in "notes".
+- Put the proposed interface header in "headers" (path as in sources.headers) and any open questions for the \
+reviewer in "notes".
 
 Answer with ONLY a JSON object (no prose, no markdown fences):
-{{"spec_yaml": "<the spec as YAML text>", "harness_c": "<harness C source>", "tests_c": "<test driver C source>", \
-"notes": "<proposed header, assumptions, open questions>"}}
+{{"spec_yaml": "<the spec as YAML text>", "headers": {{"include/<name>.h": "<header C source>"}}, \
+"harness_c": "<harness C source>", "tests_c": "<test driver C source>", "notes": "<assumptions, open questions>"}}
 """
+REFUSED_DRAFT_HEADING = "## Your last answer was refused by the spec schema: correct spec_yaml, and do not send it again"
+KEPT_PARTS_NOTE = "headers, harness_c, tests_c and notes are kept from your last answer when you leave them out."
+
+
+def _refused_draft(req: SpecDraftRequest, limits: PromptLimits) -> str:
+    if not req.refusal:
+        return ""
+    refusal = truncate(req.refusal, MAX_REFUSAL_CHARS, label="refusal")
+    refused = fence(truncate(req.refused_yaml, limits.max_spec_chars, label="refused spec"), "yaml")
+    return f"\n{REFUSED_DRAFT_HEADING}\n{refusal}\n\nThe refused spec_yaml:\n{refused}\n{KEPT_PARTS_NOTE}\n"
 
 
 def build_spec_draft_prompt(req: SpecDraftRequest, limits: PromptLimits = DEFAULT_LIMITS) -> Prompt:
@@ -73,6 +85,6 @@ def build_spec_draft_prompt(req: SpecDraftRequest, limits: PromptLimits = DEFAUL
 ## Task
 Write the candidate spec, harness and test driver for the requirement above (spec_id `{req.spec_id}`).
 Remember: this draft is UNTRUSTED until a human approves it.
-Answer with ONLY the JSON object {{"spec_yaml", "harness_c", "tests_c", "notes"}}.
+{_refused_draft(req, limits)}Answer with ONLY the JSON object {{"spec_yaml", "headers", "harness_c", "tests_c", "notes"}}.
 """
     return finish_prompt(system, user, limits)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL
 from leanc.foundation.models import PolicyDecision, PolicyViolation, RepairRound, VerificationResult
 from leanc.foundation.status import Outcome
 from leanc.repair.patch import changed_paths
@@ -14,6 +15,7 @@ __all__ = [
     "InductiveCodeGuard",
     "blocked_rounds_note",
     "inductive_open",
+    "inductive_passed_only_by_cbmc",
 ]
 
 BLOCKED_CANDIDATE_DIR = "blocked-candidate"
@@ -29,6 +31,11 @@ def inductive_open(spec: Spec, vr: VerificationResult) -> bool:
 def _inductive_passes(vr: VerificationResult) -> bool:
     stage = vr.stage(INDUCTIVE_GATE)
     return stage is not None and stage.outcome is Outcome.PASS
+
+
+def inductive_passed_only_by_cbmc(vr: VerificationResult) -> bool:
+    stage = vr.stage(INDUCTIVE_GATE)
+    return stage is not None and CONTRADICTION_DETAIL in stage.details
 
 
 def _violation(path: str, status: str) -> PolicyViolation:

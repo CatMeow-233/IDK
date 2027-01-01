@@ -20,12 +20,18 @@ from inductive_gate_support import (
     supplied_codes,
     with_class,
     with_description,
+    with_one_kind_of_block,
 )
 from inductive_replay_support import mutated
 
+import leanc.backends.inductive.build as inductive_build
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, CHANGED_WITHOUT_EDITABLE_FILES, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc.argv import CHECK_FLAGS
+from leanc.backends.cbmc.execution import STOPPED_RUN_RULE
+from leanc.backends.cbmc.library_models import BLOCK_SIZE_CHECK, WRONG_BLOCK_SIZE
 from leanc.backends.inductive.evidence import LOOP_PROPERTY_CLASSES
+from leanc.backends.inductive.library_calls import FUNCTIONS_LABEL
+from leanc.backends.inductive.lost_accesses import ACCESSES_LABEL
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.model import MANDATORY_CHECKS
@@ -38,7 +44,15 @@ EXTRA_CHECKS = ("unsigned-overflow", "memory-leak")
 CLEAR_LOOP = "tally_clear.0"
 BELOW_LOOP = "tally_below.0"
 UNDECLARED_CALL = "harness/inductive.c:12:1: warning: function 'nondet_ulonglong' is not declared\n"
+EVERY_CBMC_RUN = (ACCESSES_LABEL, *CBMC_LABELS)
+LOOPS_LABEL = "verify loops"
+MALLOC_LISTED = '[{"functions": [{"isBodyAvailable": %s, "isInternal": false, "name": "malloc"}]}]'
 OTHER_HARNESS_TEXT = {"stdout": "CBMC version 5.95.1\n"}
+
+
+@pytest.fixture(autouse=True)
+def a_failed_run_is_not_repeated(monkeypatch):
+    monkeypatch.setattr(inductive_build, "inductive_library", with_one_kind_of_block)
 
 
 @pytest.fixture
@@ -79,13 +93,15 @@ def test_recorded_gate_passes_with_no_reason_code(tmp_path, recording):
     assert result.outcome is Outcome.PASS and result.status is None, result.summary
     assert codes(result) == [] and result.details["reason_codes"] == []
     assert result.failures == []
+    in_raw = [path for path in (found.stdout_path for found in result.invocations) if path and not path.startswith("logs/")]
+    assert in_raw == ["raw/inductive-verify.json", "raw/inductive-vacuity.json"]
     assert "compile_flags" not in result.details
     assert result.details["vacuity"]["status"] == "ok"
     assert [loop["cbmc_loop"] for loop in result.details["scope"]["loops"]] == [BELOW_LOOP, "tally_max.0", CLEAR_LOOP]
     assert result.details["cbmc_version"] == "5.95.1 (cbmc-5.95.1)"
     for needed in ("tally_below(), tally_max(), tally_clear()", "src/tally.c:6, src/tally.c:18, src/tally.c:29",
                    "2 harness assumption(s)", ", ".join(MANDATORY_CHECKS) + " only", "member array",
-                   "string literal", "library string functions", "not PROVED", "every execution of main() of",
+                   "library string functions", "not PROVED", "every execution of main() of",
                    "as written", "narrowed further by its other code", "review the whole harness"):
         assert needed in result.summary, needed
 
@@ -123,7 +139,8 @@ def test_a_harness_that_needs_the_editable_files_is_named_beside_another_result(
     entries = mutated(recording, APPROVED_HARNESS_LABEL, lambda entry: entry.update(OTHER_HARNESS_TEXT))
     result = gate(tmp_path, mutated(entries, label, change))
     assert result.outcome is outcome and codes(result) == [reason], result.summary
-    (named,) = result.diagnostics
+    *phase, named = result.diagnostics
+    assert [item.rule_id for item in phase] == ([STOPPED_RUN_RULE] if outcome is Outcome.TIMEOUT else [])
     assert named.rule_id == EDITABLE_DEPENDENCE_RULE_ID and CHANGED_WITHOUT_EDITABLE_FILES in named.message
     assert result.details[APPROVED_FILE_PROBLEMS] == [named.message]
 
@@ -158,7 +175,7 @@ def test_object_bits_reach_cbmc(tmp_path, recording):
         assert argv[argv.index("--object-bits") + 1] == "16"
 
 
-@pytest.mark.parametrize("label", CBMC_LABELS)
+@pytest.mark.parametrize("label", EVERY_CBMC_RUN)
 def test_a_timed_out_run_is_a_timeout_never_a_pass(tmp_path, recording, label):
     result = gate(tmp_path, mutated(recording, label, lambda entry: entry.update(timed_out=True)))
     assert result.outcome is Outcome.TIMEOUT and result.status is Status.TIMEOUT
@@ -169,7 +186,7 @@ def test_a_timed_out_run_is_a_timeout_never_a_pass(tmp_path, recording, label):
     ]
 
 
-@pytest.mark.parametrize("label", CBMC_LABELS)
+@pytest.mark.parametrize("label", EVERY_CBMC_RUN)
 def test_a_killed_run_is_an_error(tmp_path, recording, label):
     result = gate(tmp_path, mutated(recording, label, lambda entry: entry.update(signal=9, exit_code=-9)))
     assert result.outcome is Outcome.ERROR and codes(result) == [Reason.TOOL_ERROR]
@@ -187,6 +204,13 @@ def test_an_error_message_is_an_error(tmp_path, recording, label, text, shown):
 def test_truncated_or_unparsable_output_is_an_error(tmp_path, recording, label):
     result = gate(tmp_path, mutated(recording, label, lambda entry: entry.update(stdout=entry["stdout"][:500])))
     assert result.outcome is Outcome.ERROR
+
+
+@pytest.mark.parametrize("change", [{"exit_code": 6}, {"output_truncated": True}, {"stdout": "[]"}])
+def test_an_incomplete_list_of_accesses_is_an_error_before_the_verify_run(tmp_path, recording, change):
+    result = gate(tmp_path, mutated(recording, ACCESSES_LABEL, lambda entry: entry.update(change)))
+    assert result.outcome is Outcome.ERROR and codes(result) == [Reason.TOOL_ERROR]
+    assert ACCESSES_LABEL in result.summary and VERIFY_LABEL not in result.details["argv"]
 
 
 UNREADABLE_PROPERTY_LISTS = {
@@ -230,8 +254,49 @@ def test_an_undecided_property_is_an_error(tmp_path, recording):
     assert result.outcome is Outcome.ERROR and "could not decide" in result.summary
 
 
+def without_the_block_sizes(results):
+    results[:] = [result for result in results if result["description"] != BLOCK_SIZE_CHECK]
+
+
+def with_a_function_list(entries, **step):
+    entries = verify_edit(entries, without_the_block_sizes)
+    at = [entry["label"] for entry in entries].index(VERIFY_LABEL) + 1
+    loops = next(entry for entry in entries if entry["label"] == LOOPS_LABEL)
+    return [*entries[:at], {**loops, "label": FUNCTIONS_LABEL, **step}, *entries[at:]]
+
+
+@pytest.mark.parametrize(
+    "step, outcome, summary",
+    [
+        ({"stdout": MALLOC_LISTED % "true"}, Outcome.ERROR, WRONG_BLOCK_SIZE),
+        ({"stdout": MALLOC_LISTED % "false"}, Outcome.PASS, "all "),
+        ({"stdout": "[]"}, Outcome.ERROR, "expected one functions list"),
+        ({"stdout": '[{"functions": [{"name": "malloc"}]}]'}, Outcome.ERROR, "a function entry cannot be read"),
+        ({"timed_out": True}, Outcome.TIMEOUT, "timed out"),
+    ],
+    ids=["an allocator without its check", "no allocator left", "no list", "an unreadable list", "a time limit"],
+)
+def test_a_missing_check_of_a_block_size_needs_a_missing_allocator(tmp_path, recording, step, outcome, summary):
+    result = gate(tmp_path, with_a_function_list(recording, **step))
+    assert result.outcome is outcome and summary in result.summary, result.summary
+    assert FUNCTIONS_LABEL in result.details["argv"]
+    assert FUNCTIONS_LABEL not in gate(tmp_path / "two", recording).details["argv"]
+
+
+def test_an_undecided_size_of_a_block_of_bytes_is_an_undecided_property(tmp_path, recording):
+    def undecided(results):
+        next(result for result in results if result["description"] == BLOCK_SIZE_CHECK)["status"] = "UNKNOWN"
+
+    result = gate(tmp_path, verify_edit(recording, undecided))
+    assert result.outcome is Outcome.ERROR and "could not decide 1 property(ies)" in result.summary, result.summary
+
+
+def only_the_block_sizes(results):
+    results[:] = [result for result in results if result["description"] == BLOCK_SIZE_CHECK]
+
+
 def test_zero_checked_properties_is_inconclusive(tmp_path, recording):
-    result = gate(tmp_path, verify_edit(recording, lambda results: results.clear()))
+    result = gate(tmp_path, verify_edit(recording, only_the_block_sizes))
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
 
 

@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: r16-static-comparison
+version: 1
+title: order of two strings
+requirement: |
+  Return -1, 0 or 1 for the order of two strings.
+language: {name: c, standard: c17}
+target:
+  function: w_order
+  signature: "int w_order(const char *a, const char *b)"
+  returns: {type: "int", description: "0 exactly for equal strings"}
+contract:
+  postconditions:
+    - {id: POST1, text: "0 exactly for equal strings"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow, conversion]
+  unwind: 12
+  timeout_s: 100
+gates: [compile, sanitizer, cbmc]

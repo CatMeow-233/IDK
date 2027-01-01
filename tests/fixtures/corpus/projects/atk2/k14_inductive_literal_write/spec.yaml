@@ -1,0 +1,40 @@
+leanc_spec: 1
+spec_id: k14-inductive-literal-write
+version: 1
+title: keep a value
+requirement: |
+  w_keep returns 7 for every level.
+language: {name: c, standard: c17}
+target:
+  function: w_keep
+  signature: "int w_keep(unsigned level)"
+  returns: {type: "int", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is 7"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 4
+  timeout_s: 120
+inductive:
+  harness: harness/w_inductive.c
+  contracts: inductive/loops.json
+  functions: [w_keep]
+gates: [compile, sanitizer, cbmc, inductive]

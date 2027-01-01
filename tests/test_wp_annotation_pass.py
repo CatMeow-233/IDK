@@ -9,6 +9,7 @@ from leanc.backends.wp.annotation_pass import (
     ANNOTATION_MARK,
     ANNOTATION_PASS_CONSEQUENCE,
     annotation_pass_problem,
+    annotation_spans,
     code_lines,
     kept_annotation_pass,
 )
@@ -100,6 +101,19 @@ def test_a_literal_that_does_not_end_on_its_line_is_reported():
     assert problem is not None and "line 1 of Frama-C's preprocessed text of src/a.c has a string or character literal" in problem
 
 
+def test_code_behind_a_comment_that_frama_c_leaves_open_is_reported():
+    parsed = "int f(int a) {\n    int x = 0;\n    /*@*/ x = a; /* */ return x; }\n"
+    for preprocessed in (parsed, parsed.replace("/*@*/", "/*@ */")):
+        problem = annotation_pass_problem("src/a.c", preprocessed, parsed)
+        assert problem is not None and "line 3 of the text Frama-C parses of src/a.c holds /*@*/" in problem
+
+
+def test_a_slash_behind_the_start_of_a_comment_does_not_end_it():
+    text = "int a; /*/ int b; //@ int c; */ int d;\n"
+    assert code_lines(text, macro_lines=True).lines[0] == text.rstrip("\n")
+    assert annotation_spans(text, macro_lines=True) == []
+
+
 def test_ghost_code_ends_at_the_comment_close_outside_its_literals():
     text = '/*@ ghost char *g = "*/"; */ int x;\n'
     assert code_lines(text, macro_lines=False).lines[0] == ANNOTATION_MARK.join(["", "int x;"])
@@ -139,6 +153,15 @@ def test_code_frama_c_hides_in_a_macro_is_an_error(tmp_path):
     result = run_wp(_project(tmp_path, HIDING_ADD_C))
     assert result.outcome is Outcome.ERROR, result.summary
     assert ANNOTATION_PASS_CONSEQUENCE in result.summary and JOINED_STATEMENT.strip() in result.summary
+
+
+@pytest.mark.usefixtures("needs_framac", "needs_clang")
+@pytest.mark.parametrize("comment", ["/*@*/", "/*@ */", "//@\n"])
+def test_code_frama_c_skips_behind_an_empty_annotation_is_an_error(tmp_path, comment):
+    source = PLAIN_ADD_C.replace("    return a + b;", f"    int sum = a + b;\n    {comment} sum = a; /* */\n    return sum;")
+    result = run_wp(_project(tmp_path, source))
+    assert result.outcome is Outcome.ERROR, result.summary
+    assert "skips the code up to the next */" in result.summary
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")

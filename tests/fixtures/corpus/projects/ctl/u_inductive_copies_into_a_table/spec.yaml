@@ -1,0 +1,43 @@
+leanc_spec: 1
+spec_id: u-inductive-copies-into-a-table
+version: 1
+title: copies of constant size into the rows of a table
+requirement: |
+  Copy the rows and divide their share.
+language: {name: c, standard: c17}
+target:
+  function: q_copy
+  signature: "int q_copy(struct q_row *out, const struct q_row *in, int n, double by)"
+  params: []
+  returns: {type: int, description: "d"}
+contract:
+  preconditions:
+    - {id: PRE1, text: "p"}
+  postconditions:
+    - {id: POST1, text: "q"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/q.c]
+  headers: [include/q.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_q.c
+  cases:
+    - {name: one, args: [a]}
+  sanitizers: [address, undefined]
+verification:
+  harness: harness/q_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+inductive:
+  harness: harness/q_inductive.c
+  functions: [q_copy]
+  contracts: inductive/loops.json
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

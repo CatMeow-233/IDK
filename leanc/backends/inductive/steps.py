@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.inductive.problems import STAGE, BuildProblem, timed_out, tool_error
@@ -42,29 +43,35 @@ class ToolSteps:
     argv: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
-    def start(cls, ctx: BackendContext) -> ToolSteps:
+    def start(cls, ctx: BackendContext, limits: Limits | None = None) -> ToolSteps:
         runtime = os.path.realpath(leanc_runtime_dir())
         return cls(
             ctx=ctx,
-            limits=cbmc_limits(ctx),
+            limits=limits or cbmc_limits(ctx),
             mounts=ctx.mounts(extra_ro=[runtime]),
             cwd=Path(os.path.abspath(ctx.snapshot_dir)),
         )
 
+    @property
+    def options(self) -> dict[str, Any]:
+        return {"limits": self.limits, "cwd": self.cwd, "mounts": self.mounts}
+
     def run(
         self, tool: str, label: str, argv: list[str], env_extra: dict[str, str] | None = None, *, dump_limits: Limits | None = None
     ) -> StepRun:
-        limits = dump_limits or self.limits
-        proc = self.ctx.run(argv, limits=limits, cwd=self.cwd, mounts=self.mounts, env_extra=env_extra)
+        options = self.options if dump_limits is None else {**self.options, "limits": dump_limits}
+        proc = self.ctx.run(argv, env_extra=env_extra, **options)
         return self.recorded(tool, label, argv, proc, logged=dump_limits is None)
 
     def run_approved(self, tool: str, label: str, argv: list[str], env_extra: dict[str, str] | None = None) -> StepRun:
         return self.recorded(tool, label, argv, self.ctx.run_approved(argv, limits=self.limits, env_extra=env_extra))
 
-    def recorded(self, tool: str, label: str, argv: list[str], proc: ProcResult, *, logged: bool = True) -> StepRun:
+    def recorded(
+        self, tool: str, label: str, argv: list[str], proc: ProcResult, *, logged: bool = True, stdout_path: str | None = None, note: str | None = None
+    ) -> StepRun:
         self.argv[label] = list(argv)
         log_name = self.ctx.log_name(STAGE, label) if logged else None
-        self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, log_name))
+        self.invocations.append(proc.to_invocation(tool, self.ctx.run_dir, log_name, note, stdout_path=stdout_path))
         return StepRun(label, proc)
 
     def run_problem(self, run: StepRun) -> BuildProblem | None:
@@ -76,7 +83,7 @@ class ToolSteps:
             verification = self.ctx.spec.verification
             timeout_s = verification.timeout_s if verification else self.limits.timeout_s
             return timed_out(
-                f"{what} timed out after {self.limits.timeout_s:g}s (verification.timeout_s={timeout_s:g}, "
+                f"{what} timed out after {proc.time_limit} (verification.timeout_s={timeout_s:g}, "
                 f"timeout scale {self.ctx.options.timeout_scale:g}); no verdict"
             )
         if proc.output_truncated:

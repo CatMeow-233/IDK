@@ -10,10 +10,13 @@ import pytest
 from goto_pipeline_support import MANDATORY_CHECK_FLAGS, PROPERTY_HOLDS, tool
 from inductive_replay_support import cbmc_checked
 
+from leanc.backends.cbmc.execution import cbmc_limits
+from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.backends.cbmc.text_agreement import Agreement, ClangView, ComparedUnit
-from leanc.backends.inductive import InductiveBuild, build_inductive
+from leanc.backends.inductive import InductiveBuild, build_inductive, run_inductive
 from leanc.backends.inductive import build as build_module
 from leanc.backends.inductive.harness_text import ComparedHarness
+from leanc.foundation.models import StageResult
 from leanc.specs.model import Spec
 from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 
@@ -133,3 +136,31 @@ def holds(statuses: dict[str, list[str]], description: str) -> bool:
 
 def reached(statuses: dict[str, list[str]], description: str) -> bool:
     return any(status != PROPERTY_HOLDS for status in statuses.get(description, []))
+
+
+SCANNED = """#include "tally.h"
+int tally_below(const int *a, int n, int x)
+{
+    int c = 0;
+    for (int i = 0; i < n && a[i] != x; i++) {
+        if (a[i] < x) {
+            c++;
+        }
+    }
+    return c;
+}
+"""
+SCANNED_CONTRACT = {
+    "file": "src/tally.c", "line": 6, "invariant": ["0 <= i", "i <= n", "0 <= c", "c <= i"], "assigns": ["i", "c"], "decreases": "n - i",
+}
+RETURN_ONLY = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8")
+
+
+def scanned_inductively(tmp_path: Path, source: str, harness: str) -> tuple[BackendContext, StageResult]:
+    tmp_path.mkdir(exist_ok=True)
+    path = tmp_path / "tally.c"
+    path.write_text(source, encoding="utf-8")
+    data = tally_spec_data(("tally_below",))
+    ctx = tally_context(tmp_path, data=data, source=path, contracts=json.dumps({"loops": [SCANNED_CONTRACT]}), extra={INDUCTIVE_HARNESS: harness})
+    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
+    return ctx, run_inductive(ctx)

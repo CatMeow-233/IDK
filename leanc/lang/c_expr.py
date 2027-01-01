@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
 
@@ -40,7 +41,9 @@ __all__ = [
     "ObjectWhole",
     "Unary",
     "UnaryOperator",
+    "names_in",
     "parse_clause",
+    "used_pointers",
 ]
 
 LOOP_ENTRY = "__CPROVER_loop_entry"
@@ -270,6 +273,24 @@ def _is_lvalue(node: Clause) -> bool:
     if isinstance(node, Unary):
         return node.operator is UnaryOperator.DEREFERENCE
     return isinstance(node, (Name, Member, Index))
+
+
+def _parts(node: Clause) -> list[Expression]:
+    return [part for part in vars(node).values() if isinstance(part, Expression)]
+
+
+def used_pointers(node: Clause) -> Iterator[Expression]:
+    for part in _parts(node):
+        yield from used_pointers(part)
+    if isinstance(node, Index) or (isinstance(node, Member) and node.through_pointer):
+        yield node.base
+    elif isinstance(node, Unary) and node.operator is UnaryOperator.DEREFERENCE:
+        yield node.operand
+
+
+def names_in(node: Clause) -> frozenset[str]:
+    own = {node.identifier} if isinstance(node, Name) else set()
+    return frozenset(own.union(*map(names_in, _parts(node))))
 
 
 def _identifier_rejection(identifier: str, macro_names: frozenset[str]) -> ClauseRejected | None:

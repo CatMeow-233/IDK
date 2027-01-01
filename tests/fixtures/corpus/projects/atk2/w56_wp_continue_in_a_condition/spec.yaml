@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w56-wp-continue-in-a-condition
+version: 1
+title: "A continue in the condition of a loop, which the build and Frama-C read as jumps of different loops"
+requirement: |
+  Return the full level, or the level as it is when the line is busy.
+language: {name: c, standard: c17}
+target:
+  function: w_filled
+  signature: "int w_filled(int level, int busy)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

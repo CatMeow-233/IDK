@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: u22-packet-of-1500-bytes-without-its-last
+version: 1
+title: a packet with a body of 1500 bytes
+requirement: |
+  Store count bytes in the body, their number and a check value.
+language: {name: c, standard: c17}
+target:
+  function: w_build
+  signature: "int w_build(struct packet *packet, const uint8_t *data, size_t count)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the body starts with the bytes and the rest of it keeps its values"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, cbmc]

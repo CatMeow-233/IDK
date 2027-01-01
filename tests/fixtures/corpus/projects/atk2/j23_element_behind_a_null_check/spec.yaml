@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j23-element-behind-a-null-check
+version: 1
+title: store beside an element whose set is not empty
+requirement: |
+  Copy the reason into the last entry of the log and clear the second cell or the cell that the slot names.
+language: {name: c, standard: c17}
+target:
+  function: w_clear
+  signature: "int w_clear(struct w_log *log, const int *reason, const union w_slot *slot, int *table, int second)"
+  returns: {type: "int", description: "see the harness"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the first cell keeps its value"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 4
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

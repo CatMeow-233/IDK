@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w55-wp-exclusive-or-in-a-contract
+version: 1
+title: "A contract with an exclusive or that Frama-C takes for true"
+requirement: |
+  Return a number other than 1.
+language: {name: c, standard: c17}
+target:
+  function: w_other
+  signature: "int w_other(int n)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

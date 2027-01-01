@@ -13,6 +13,7 @@ from functools import partial
 from pathlib import Path
 
 from scripts.corpus_calls import (
+    ONE_JOB_PER_VERIFY,
     REPO,
     CorpusInterrupted,
     children_stopped_on_signals,
@@ -101,7 +102,7 @@ def shard_problem(exit_code: int, suites: list[ElementTree.Element] | str) -> st
 
 def run_pytest(root: Path, *arguments: str, timeout: float | None = None, **variables: str) -> tuple[int, str, str]:
     argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *arguments]
-    return communicate(argv, command_env(root) | variables, root, timeout, decode_errors="replace")
+    return communicate(argv, command_env(root) | ONE_JOB_PER_VERIFY | variables, root, timeout, decode_errors="replace")
 
 
 def _collect(root: Path, paths: list[str]) -> list[str] | str:

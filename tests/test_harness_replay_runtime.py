@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+import os
+import resource
+import struct
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import harness_replay_support
+import pytest
+from harness_replay_support import COPIES, compiled_program, compiled_runtime, finished, record, run_compiled, run_program
+
+from leanc.backends.cbmc.native_replay import (
+    CONTRADICTION, FINISHED, MAX_RUNS_CUT_SHORT, NO_RESULT_CODE, NOT_STARTED_CODE, PLAN, RUNTIME_SOURCE,
+)
+from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputKind
+from leanc.backends.cbmc.replay_request import RunEndings
+from leanc.toolchain.context import leanc_runtime_dir
+
+OTHER_INPUT_CODE, IMPOSSIBLE_BOOL_CODE = 65, 69
+MAX_CHANGED_BYTES = 1 << 16
+
+TYPED = record(1, b"\1" + bytes(7) + struct.pack("<Qi4x", 0x1234, 6), b"b" + b"u" * 7 + b"p.......s...pppp")
+
+
+def test_a_copy_keeps_bools_and_pointers(tmp_path, needs_clang):
+    body = """    struct { unsigned char flag; char *address; int number; } value;
+    leanc_replay_input(1, &value, sizeof value);
+    assert(value.flag <= 1 && value.address == (char *)0x1234);"""
+    assert run_program(tmp_path, body, TYPED) == (FINISHED, finished(1), "")
+
+
+@pytest.mark.parametrize("wanted", ["value == 6", "value == -2147483647 - 1", "value == 2147483647", "value == 91772", "value == 7", "value < 0"])
+def test_copies_reach_limits_constants_and_neighbours(wanted, tmp_path, needs_clang):
+    body = f"    int value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(!({wanted}));"
+    code, endings, report = run_program(tmp_path, body, record(1, struct.pack("<i", 5), b"s..."), constants=(91772,))
+    assert code == CONTRADICTION and endings.codes[-1] == CONTRADICTION and f"!({wanted})" in report
+    identifier, _, size, value, shape = struct.unpack(f"{HEADER}i4s", endings.taken)
+    assert (identifier, size, shape) == (1, 4, b"s...") and eval(wanted, {"value": value})
+
+
+def test_copies_reach_powers_of_two(tmp_path, needs_clang):
+    body = "    unsigned value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(value < 1024 || value & (value - 1) || value >> 31);"
+    assert run_program(tmp_path, body, record(1, struct.pack("<I", 5), b"u..."))[0] == CONTRADICTION
+
+
+def test_a_value_wider_than_a_word_keeps_its_sign(tmp_path, needs_clang):
+    body = "    __int128 value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(value != -1);"
+    assert run_program(tmp_path, body, record(1, bytes(16), b"s" + b"." * 15))[0] == CONTRADICTION
+
+
+def test_a_copy_fills_only_the_start_of_very_large_memory(tmp_path, needs_clang):
+    body = f"""    char *room = malloc(1 << 20), changed;
+    leanc_replay_input(2, &changed, 1);
+    assert(room[{MAX_CHANGED_BYTES - 1}] == 7 && room[{MAX_CHANGED_BYTES}] == 0);"""
+    path = record(ALLOCATION_ID, b"\7", b"p") + record(2, b"\1", b"u")
+    assert run_program(tmp_path, body, path) == (FINISHED, RunEndings((OTHER_INPUT_CODE, *finished(0).codes)), "")
+
+
+FRACTION = "value > 0 && value < 99 && value != (int)value"
+LARGEST = "1.7976931348623157e308"
+
+
+@pytest.mark.parametrize("wanted", ["value != value", FRACTION, f"value > {LARGEST}", f"value < -{LARGEST}", "value == 3"])
+def test_copies_of_floating_values_reach_fractions_infinities_and_not_a_number(wanted, tmp_path, needs_clang):
+    body = f"    double value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(!({wanted}));"
+    code, endings, _ = run_program(tmp_path, body, record(1, struct.pack("<d", 1.0), b"f......."))
+    assert code == CONTRADICTION and len(endings.codes) > 1
+
+
+@pytest.mark.parametrize("wanted", ["values[0] == 91772 && values[1] == 91772", "values[0] == 5 && values[1] == 91772"])
+def test_a_copy_changes_one_value_or_several(wanted, tmp_path, needs_clang):
+    body = f"    int values[2];\n    leanc_replay_input(1, values, sizeof values);\n    assert(!({wanted}));"
+    code, _, _ = run_program(tmp_path, body, record(1, struct.pack("<ii", 5, 6), b"s...s..."), constants=(91772,))
+    assert code == CONTRADICTION
+
+
+def test_a_copy_tries_the_neighbours_of_a_value_that_cbmc_chose(tmp_path, needs_clang):
+    body = "    int value;\n    leanc_replay_input(1, &value, sizeof value);\n    assert(value != 123456791);"
+    assert run_program(tmp_path, body, record(1, struct.pack("<i", 123456789), b"s..."))[0] == CONTRADICTION
+
+
+def test_a_copy_repeats_a_value_that_the_run_read_before(tmp_path, needs_clang):
+    body = """    unsigned long values[3];
+    leanc_replay_input(1, values, sizeof values);
+    assert(values[0] % 3 == 0 || values[0] < 1ul << 32 || (values[0] != values[1] && values[0] != values[2]));"""
+    code, _, _ = run_program(tmp_path, body, record(1, struct.pack("<QQQ", 5, 6, 7), b"u......." * 3))
+    assert code == CONTRADICTION
+
+
+def test_a_copy_asks_for_values_that_its_path_does_not_hold(tmp_path, needs_clang):
+    body = """    char *first, *second, *other; int choice;
+    leanc_replay_input(3, &choice, sizeof choice);
+    if (choice != 5) {
+        leanc_replay_input(1, &first, sizeof first);
+        leanc_replay_input(1, &second, sizeof second);
+        leanc_replay_input(1, &second, sizeof second);
+        leanc_replay_input(2, &other, sizeof other);
+        assert(first == (char *)10 && second == (char *)11 && other == (char *)12);
+    }"""
+    choice = record(3, struct.pack("<i", 5), b"s...")
+    unchanged = [record(number, struct.pack("<Q", address), b"p.......") for number, address in ((1, 10), (1, 11), (2, 12))]
+    code, endings, report = run_program(tmp_path, body, choice, choice + b"".join(unchanged))
+    assert (code, report) == (FINISHED, "") and endings.codes[2:] == (FINISHED,) * COPIES
+
+
+ONE_BYTE = record(1, b"\1", b"u")
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "ended", "copies"),
+    [
+        (ONE_BYTE, "", FINISHED, COPIES),
+        (ONE_BYTE, "char more; leanc_replay_input(1, &more, 1);", 63, COPIES),
+        (ONE_BYTE * 2, "", 64, COPIES),
+        (ONE_BYTE * 2, "char other; leanc_replay_input(2, &other, 1);", OTHER_INPUT_CODE, COPIES),
+        (ONE_BYTE, "__CPROVER_assume(0);", 62, 0),
+    ],
+)
+def test_no_copy_is_made_of_an_input_that_fails_an_assumption(path, body, ended, copies, tmp_path, needs_clang):
+    text = f"    char value;\n    leanc_replay_input(1, &value, 1);\n    {body}"
+    code, endings, _ = run_program(tmp_path, text, path)
+    assert (code, endings.codes) == (FINISHED, (ended, *(FINISHED,) * copies))
+
+
+def test_an_allocation_fails_in_a_copy_only_where_its_path_fails_one(tmp_path, needs_clang):
+    body = """    int fails;
+    leanc_replay_input(1, &fails, sizeof fails);
+    char *first = malloc(4), *second = calloc(1, 4);
+    assert(first != NULL && (second == NULL) == (fails < 0));
+    __CPROVER_assume(first[0] == 3);"""
+    one = record(ALLOCATION_ID, bytes([3, 3, 3, 3]), b"pppp")
+    failing = record(1, struct.pack("<i", -1), b"p...") + one + record(ALLOCATION_ID, kind=InputKind.NULL_POINTER) + record(2, b"\1", b"u")
+    succeeding = record(1, struct.pack("<i", 1), b"p...") + one + record(ALLOCATION_ID, kind=InputKind.UNKNOWN) + record(2, b"\1", b"u")
+    body += "\n    char last;\n    leanc_replay_input(2, &last, sizeof last);"
+    assert run_program(tmp_path, body, failing, succeeding) == (FINISHED, finished(2), "")
+
+
+def test_a_run_that_is_cut_while_it_reports_is_a_contradiction(tmp_path, needs_clang):
+    body = "    __asan_on_error();\n    for (;;) { }"
+    code, endings, _ = run_program(tmp_path, body, b"", run_s=0.2)
+    assert code == CONTRADICTION and endings.codes == (CONTRADICTION,)
+
+
+def test_every_input_runs_in_its_own_process(tmp_path, needs_clang):
+    body = """    static int runs;
+    int value;
+    leanc_replay_input(1, &value, sizeof value);
+    assert(++runs == 1);
+    if (value % 3 == 0) abort();
+    if (value % 3 == 1) exit(value & 255);"""
+    code, endings, report = run_program(tmp_path, body, record(1, struct.pack("<i", 5), b"s..."))
+    counted = Counter(endings.codes)
+    assert (code, report) == (FINISHED, "") and counted.keys() == {FINISHED, NO_RESULT_CODE}
+    assert counted[NO_RESULT_CODE] > MAX_RUNS_CUT_SHORT and NOT_STARTED_CODE not in counted
+
+
+def test_the_runtime_calls_nothing_that_the_program_can_define(tmp_path, needs_clang):
+    listed = subprocess.run(["nm", "-u", "-P", compiled_runtime(tmp_path)], check=True, capture_output=True, text=True).stdout
+    names = {line.split()[0] for line in listed.splitlines()}
+    assert names == {
+        "__real_main", "__real_malloc", "__real_calloc", "__real_realloc",
+        "__sanitizer_set_report_fd", "__sanitizer_set_death_callback", "__ubsan_get_current_report_data",
+    }
+
+
+@pytest.mark.parametrize(("before", "ending"), [("", CONTRADICTION), ("free(malloc(1));", IMPOSSIBLE_BOOL_CODE)])
+def test_a_bool_with_another_byte_is_no_finding_where_a_copy_fills_memory_of_malloc(before, ending, tmp_path, needs_clang):
+    body = f"""    {before}
+    _Bool flag;
+    leanc_replay_input(1, &flag, 1);
+    assert(flag == 0 || flag == 1);"""
+    path = record(ALLOCATION_ID, b"\0", b"u") + record(1, b"\1", b"u")
+    code, endings, _ = run_program(tmp_path, body, path if before else record(1, b"\1", b"u"), plan=PLAN)
+    assert ending in endings.codes[1:] and (code == CONTRADICTION) == (ending == CONTRADICTION)
+
+
+def test_a_bool_that_cbmc_itself_gives_another_byte_in_memory_of_malloc_is_a_finding(tmp_path, needs_clang):
+    body = "    _Bool *flag = malloc(1);\n    assert(*flag == 0 || *flag == 1);"
+    code, endings, _ = run_program(tmp_path, body, record(ALLOCATION_ID, b"\2", b"u"), plan=PLAN)
+    assert (code, endings.codes) == (CONTRADICTION, (CONTRADICTION,))
+
+
+@pytest.mark.parametrize("never_ends", ["for (;;) { }", "pause();"])
+def test_no_run_starts_after_the_time_limit_of_the_whole_step(never_ends, tmp_path, needs_clang):
+    started = time.monotonic()
+    ended = run_program(tmp_path, never_ends, record(1, b"\1", b"u"), record(1, b"\2", b"u"), run_s=30, total_s=0.2)
+    assert ended == (FINISHED, RunEndings((NO_RESULT_CODE, NOT_STARTED_CODE)), "") and time.monotonic() - started < 30
+    assert run_program(tmp_path, "", record(1, b"\1", b"u"), total_s=0)[1] == RunEndings((NOT_STARTED_CODE,))
+
+
+def test_a_run_that_waits_for_ever_ends_at_its_own_limit(tmp_path, needs_clang):
+    code, endings, _ = run_program(tmp_path, "pause();", b"", b"", run_s=0.1)
+    assert (code, endings.codes) == (FINISHED, (NO_RESULT_CODE, NO_RESULT_CODE))
+
+
+def _runs_of(program: Path) -> list[str]:
+    return [entry.name for entry in Path("/proc").glob("[0-9]*") if os.path.realpath(entry / "exe") == str(program)]
+
+
+def test_a_run_ends_when_the_process_that_watches_it_is_killed(tmp_path, monkeypatch, needs_clang):
+    program = compiled_program(tmp_path, "for (;;) { }", compiled_runtime(tmp_path))
+    monkeypatch.setattr(harness_replay_support, "PROGRAM_TIMEOUT_S", 1)
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_compiled(program, "", b"", run_s=30.0, total_s=30.0)
+    deadline = time.monotonic() + 10
+    while _runs_of(program) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert _runs_of(program) == []
+
+
+def cpu_seconds_of_children() -> float:
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return used.ru_utime + used.ru_stime
+
+
+def runtime_without_a_wall_limit(tmp_path: Path) -> str:
+    text = (leanc_runtime_dir() / RUNTIME_SOURCE).read_text(encoding="utf-8")
+    source = tmp_path / RUNTIME_SOURCE
+    source.write_text(text.replace("WALL_TIME_PER_CPU_TIME = 4,", "WALL_TIME_PER_CPU_TIME = 1000,"), encoding="utf-8")
+    assert source.read_text(encoding="utf-8") != text
+    return compiled_runtime(tmp_path, source)
+
+
+def test_the_limits_of_one_run_and_of_all_runs_count_cpu_seconds(tmp_path, needs_clang):
+    body = "for (;;) { }"
+    program = compiled_program(tmp_path, body, runtime_without_a_wall_limit(tmp_path))
+    before = cpu_seconds_of_children()
+    ended = run_compiled(program, body, b"", b"", b"", run_s=1.0, total_s=1.2)
+    assert ended == (FINISHED, RunEndings((NO_RESULT_CODE, NO_RESULT_CODE, NOT_STARTED_CODE)), "")
+    assert cpu_seconds_of_children() - before < 1.7
+
+
+BUSY_PROCESSES = 3
+A_FIFTH_OF_A_SECOND = "    long clock(void);\n    while (clock() < 200000) { }"
+
+
+@pytest.mark.alone
+def test_runs_beside_busy_processes_are_completed_as_on_a_quiet_machine(tmp_path, needs_clang):
+    processors = os.sched_getaffinity(0)
+    os.sched_setaffinity(0, {min(processors)})
+    busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(BUSY_PROCESSES)]
+    try:
+        started = time.monotonic()
+        code, endings, _ = run_program(tmp_path, A_FIFTH_OF_A_SECOND, b"", b"", b"", run_s=0.5, total_s=2.0)
+        assert (code, endings.codes) == (FINISHED, (FINISHED,) * 3)
+        assert time.monotonic() - started > 1.0
+    finally:
+        os.sched_setaffinity(0, processors)
+        for process in busy:
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.parametrize("cut", [0, 20, -1])
+def test_a_request_that_is_not_whole_has_no_result(cut, tmp_path, needs_clang):
+    assert run_program(tmp_path, "", record(1, b"\1", b"u"), cut=cut) == (NO_RESULT_CODE, RunEndings(), "")
+
+
+MANY_INPUTS = 4000
+SUM_OF_MANY = f"""    int total = 0;
+    for (int i = 0; i < {MANY_INPUTS}; i++) {{
+        int value;
+        leanc_replay_input(1, &value, sizeof value);
+        total += value & 1;
+    }}
+    assert(total <= {MANY_INPUTS});"""
+
+
+def test_a_copy_reads_many_inputs_in_time(tmp_path, needs_clang):
+    path = b"".join(record(1, struct.pack("<i", number), b"s...") for number in range(MANY_INPUTS))
+    code, endings, _ = run_program(tmp_path, SUM_OF_MANY, path, total_s=15.0)
+    assert code == FINISHED and Counter(endings.codes) == {FINISHED: 1 + COPIES}
+
+
+def test_a_copy_that_asks_for_an_input_with_a_number_too_large_has_no_result(tmp_path, needs_clang):
+    code, endings, _ = run_program(tmp_path, "    char value;\n    leanc_replay_input(4096, &value, 1);", record(4096, b"a", b"s"))
+    assert code == FINISHED and Counter(endings.codes) == {FINISHED: 1, NO_RESULT_CODE: COPIES}

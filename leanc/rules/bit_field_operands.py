@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-from leanc.rules.c_text import blanked, without_certain_literals
+from leanc.rules.c_text import blanked, has_uncertain_literal_ends, without_certain_literals
 from leanc.rules.clang_tree import (
     BIT_FIELD_MARK,
     BOOL,
@@ -33,7 +33,7 @@ from leanc.rules.clang_tree import (
     spelled_type,
 )
 
-__all__ = ["bit_field_casts", "may_hold_a_bit_field"]
+__all__ = ["bit_field_casts"]
 
 IMPLICIT_CAST = "ImplicitCastExpr"
 INTEGRAL_CAST = "IntegralCast"
@@ -68,7 +68,6 @@ DEFINED_IN_AN_EXPRESSION = (
     "defined inside an expression or a parameter list; define the type on its own first"
 )
 _STATEMENT_RE = re.compile(r"[^;{}]+")
-_COLON_OF_OTHER_CODE_RE = re.compile(r"\?|(?<![\w$])(?:case|default)(?![\w$\\])|^\s*[A-Za-z_$][\w$]*\s*:")
 _NAME = r"[A-Za-z_$\\\x80-\xff][\w$\\\x80-\xff]*"
 _MEMBER_USE_RE = re.compile(rf"(?:->|\.)\s*({_NAME})")
 _SUBSCRIPT = r"\[[^\[\]]*\]"
@@ -82,10 +81,9 @@ _MEMBER_PATH_RE = re.compile(rf"\s*+(?:{GROUP}|{_NAME})\s*+(?:(?:{INDEX}|(?:->|\
 _DESIGNATORS_RE = re.compile(rf"[{{,]\s*(?:{_SUBSCRIPT}\s*|\.\s*{_NAME}\s*)+=(?!=)")
 
 
-def may_hold_a_bit_field(code: str) -> bool:
-    return any(
-        statement.count(":") > len(_COLON_OF_OTHER_CODE_RE.findall(statement)) for statement in _STATEMENT_RE.findall(code) if ":" in statement
-    )
+def _may_hold_a_bit_field(definition: str) -> bool:
+    statements = _STATEMENT_RE.findall(definition)
+    return has_uncertain_literal_ends(definition) or any(statement.count(":") > statement.count("?") for statement in statements)
 
 
 @dataclass(frozen=True)
@@ -276,7 +274,7 @@ class _Reader:
 def bit_field_casts(root: dict, text: str) -> tuple[Wrap, ...]:
     code = without_certain_literals(text.encode("utf-8").decode("latin-1"))
     for offset, definition in hidden_definitions(root, code):
-        if not definition.startswith(ENUM_WORD) and may_hold_a_bit_field(definition):
+        if not definition.startswith(ENUM_WORD) and _may_hold_a_bit_field(definition):
             raise RefusedCode(DEFINED_IN_AN_EXPRESSION.format(code=shortened(definition)), offset)
     fields = _declared_bit_fields(root)
     if not fields:

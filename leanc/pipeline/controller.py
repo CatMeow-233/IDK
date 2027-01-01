@@ -71,7 +71,8 @@ TEST_PATHS_ONLY_LEAK_LIMITATION = (
 NO_LEAK_CHECK_LIMITATION = "no memory-leak check reached a verdict"
 CBMC_MEMORY_MODEL_LIMITATION = (
     "CBMC does not check pointer alignment, strict aliasing, restrict, reads of uninitialised memory (the value read "
-    "is arbitrary, and the read itself is not reported), or overflows between sub-objects of one allocation"
+    "is arbitrary, and the read itself is not reported), an address computed from a null pointer without an access, or "
+    "overflows between sub-objects of one allocation through a pointer made from one of them (an index is checked)"
 )
 LEAK_SANITIZER = "leak"
 VERDICT_OUTCOMES = (Outcome.PASS, Outcome.FAIL)
@@ -164,6 +165,8 @@ def _run_gate(name: str, ctx: BackendContext) -> StageResult:
         result = StageResult(
             stage=name, outcome=Outcome.ERROR, status=Status.TOOL_ERROR, summary=f"{name} failed: {exc}"
         )
+    finally:
+        ctx.pool.discard()
     if result.status is None and result.outcome is not Outcome.PASS:
         result.status = outcome_to_status(name, result.outcome)
     if not result.duration_s:
@@ -426,7 +429,10 @@ def verify(
     _reject_unknown_gate_selection(spec, options)
     if approval.approved or options.check_unapproved:
         gates = _GateSequence(spec, ws, ctx, options, approval, stages, give_up=give_up)
-        gates.run()
+        try:
+            gates.run()
+        finally:
+            ctx.pool.close()
         approval = gates.approval
 
     status, reasons = aggregate(stages, approval.approved)

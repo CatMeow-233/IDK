@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: u27-message-of-200-bytes-with-a-gap
+version: 1
+title: append a part to a message of 200 bytes
+requirement: |
+  Append count characters behind the last part, or return -1 when they do not fit.
+language: {name: c, standard: c17}
+target:
+  function: w_append
+  signature: "int w_append(struct message *message, const char *part, size_t count)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the message ends with the appended characters"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+  memory_mb: 600
+gates: [compile, cbmc]

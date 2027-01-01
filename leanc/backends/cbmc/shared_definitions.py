@@ -16,7 +16,7 @@ from leanc.backends.cbmc.symbol_table import (
     source_place,
 )
 
-__all__ = ["UnitTable", "differing_definitions", "external_definitions"]
+__all__ = ["UnitTable", "detached_names", "differing_definitions", "external_definitions"]
 
 ID_KEY = "id"
 IDENTIFIER_KEY = "identifier"
@@ -163,4 +163,15 @@ def differing_definitions(harness: UnitTable, editable: Sequence[UnitTable]) -> 
     ]
     for left, right in combinations(editable, 2):
         found += _pair_differences(left, right, _functions(left.symbols) & _functions(right.symbols))
+    return found
+
+
+def detached_names(units: Sequence[UnitTable]) -> list[str]:
+    found = []
+    for name in sorted({name for unit in units for name in unit.symbols}):
+        named = [(unit.label, unit.symbols[name]) for unit in units if name in unit.symbols]
+        own = [f"{label} {symbol.where()}" for label, symbol in named if symbol.is_global_name and symbol.file_local and not symbol.is_type]
+        shared = [f"{label} {symbol.where()}" for label, symbol in named if symbol.has_external_name]
+        if own and len(shared) > 1:
+            found.append(f"{name} (static: {', '.join(own)}; shared by {', '.join(shared)})")
     return found

@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w53-wp-long-as-a-float-in-a-contract
+version: 1
+title: "A contract that converts a 64-bit constant to float"
+requirement: |
+  Return the float next to 2 to the 62nd plus 2 to the 38th plus 1.
+language: {name: c, standard: c17}
+target:
+  function: w_step
+  signature: "float w_step(int n)"
+  returns: {type: "float"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

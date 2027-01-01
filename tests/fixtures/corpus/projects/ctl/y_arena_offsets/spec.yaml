@@ -1,0 +1,33 @@
+leanc_spec: 1
+spec_id: arena_offsets
+version: 1
+title: arena that aligns by offset
+requirement: |
+  See include/arena.h.
+language: {name: c, standard: c17}
+target:
+  function: arena_alloc
+  signature: "void *arena_alloc(struct arena *a, size_t size, size_t align)"
+  returns: {type: "void *", description: "see the header"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as documented in the header and asserted in the harness"}
+sources:
+  editable: [src/arena.c]
+  headers: [include/arena.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -Wpedantic]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_arena.c
+  cases:
+    - {name: alloc, args: [alloc]}
+verification:
+  harness: harness/arena_harness.c
+  checks: [unsigned-overflow, conversion]
+  unwind: 5
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

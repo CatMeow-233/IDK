@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j-jumps-and-pointers
+version: 1
+title: jumps past declarations, end pointers and out-parameters
+requirement: |
+  Return the greatest reading of the chosen log, or -1 when there is none.
+language: {name: c, standard: c17}
+target:
+  function: w_peak
+  signature: "int w_peak(const struct w_log *log, int mode)"
+  returns: {type: "int", description: "the greatest reading, or -1"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the greatest reading, or -1"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 4
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

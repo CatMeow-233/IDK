@@ -1,0 +1,23 @@
+leanc_spec: 1
+spec_id: distribute
+version: 1
+title: a product of a sum
+requirement: |
+  Return (a + b) * c.
+language: {name: c, standard: c17}
+target:
+  function: distribute
+  signature: "unsigned distribute(unsigned a, unsigned b, unsigned c)"
+  returns: {type: "unsigned", description: "(a + b) * c"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is (a + b) * c"}
+sources:
+  editable: [src/distribute.c]
+  headers: [include/distribute.h]
+  include_dirs: [include]
+verification:
+  harness: harness/distribute.c
+  unwind: 1
+  timeout_s: 300
+gates: [compile, cbmc]

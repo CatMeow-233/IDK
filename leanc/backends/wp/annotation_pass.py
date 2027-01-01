@@ -22,6 +22,7 @@ ANNOTATION_PASS_CONSEQUENCE = (
 ANNOTATION_MARK = "\x00"
 ANNOTATION_CHAR = "@"
 COMMENT_SUFFIXES = ("@{", "@}", "@*")
+COMMENT_FRAMA_C_LEAVES_OPEN = "/*@*/"
 GHOST_KEYWORD = "ghost"
 MAX_QUOTED_CHARS = 80
 _MACRO_LINE_RE = re.compile(r"#(?:define|undef)[ \t]")
@@ -39,6 +40,7 @@ _BACKSLASH = "\\"
 class CodeLines:
     lines: list[str]
     broken_literal_line: int | None
+    open_comment_line: int | None
 
 
 @dataclass
@@ -48,6 +50,7 @@ class _Reader:
     position: int = 0
     out: list[str] = field(default_factory=list)
     broken_literal_line: int | None = None
+    open_comment_line: int | None = None
     annotations: list[slice] = field(default_factory=list)
 
     def at(self, literal: str) -> bool:
@@ -74,8 +77,8 @@ class _Reader:
         return self.position == 0 or self.text[self.position - 1] == _NEWLINE
 
 
-def _find(reader: _Reader, literal: str, *, include: bool) -> int:
-    found = reader.text.find(literal, reader.position)
+def _find(reader: _Reader, literal: str, *, include: bool, after: int = 0) -> int:
+    found = reader.text.find(literal, reader.position + after)
     if found < 0:
         return len(reader.text)
     return found + len(literal) if include else found
@@ -103,7 +106,7 @@ def _literal(reader: _Reader, *, keep: bool) -> None:
 def _c_code_until(reader: _Reader, end: str) -> None:
     while not reader.done() and not reader.at(end):
         if reader.at(_BLOCK_OPEN):
-            reader.move_to(_find(reader, _BLOCK_CLOSE, include=True), keep=False)
+            reader.move_to(_find(reader, _BLOCK_CLOSE, include=True, after=len(_BLOCK_OPEN)), keep=False)
         elif reader.at(_LINE_OPEN):
             reader.move_to(_find(reader, _NEWLINE, include=False), keep=False)
         elif reader.char() in _QUOTES:
@@ -147,7 +150,9 @@ def _step(reader: _Reader) -> None:
         if _opens_annotation(reader, opener):
             _annotation(reader, opener)
         elif opener == _BLOCK_OPEN:
-            reader.move_to(_find(reader, _BLOCK_CLOSE, include=True), keep=True)
+            if reader.open_comment_line is None and reader.at(COMMENT_FRAMA_C_LEAVES_OPEN):
+                reader.open_comment_line = reader.line_number()
+            reader.move_to(_find(reader, _BLOCK_CLOSE, include=True, after=len(_BLOCK_OPEN)), keep=True)
         else:
             reader.move_to(_find(reader, _NEWLINE, include=False), keep=True)
     else:
@@ -172,7 +177,7 @@ def annotation_spans(text: str, *, macro_lines: bool) -> list[slice]:
 def code_lines(text: str, *, macro_lines: bool) -> CodeLines:
     reader = _read(text, macro_lines=macro_lines)
     lines = [_normalised(line) for line in "".join(reader.out).split(_NEWLINE)]
-    return CodeLines(lines, reader.broken_literal_line)
+    return CodeLines(lines, reader.broken_literal_line, reader.open_comment_line)
 
 
 def _quoted(line: str) -> str:
@@ -189,12 +194,23 @@ def _broken_literal_problem(source: str, which: str, code: CodeLines) -> str | N
     )
 
 
+def _open_comment_problem(source: str, parsed: CodeLines) -> str | None:
+    if parsed.open_comment_line is None:
+        return None
+    return (
+        f"line {parsed.open_comment_line} of the text Frama-C parses of {source} holds {COMMENT_FRAMA_C_LEAVES_OPEN} (it writes an empty "
+        "annotation that way too): Frama-C takes it for the start of a comment and skips the code up to the next */; delete it, "
+        f"{ANNOTATION_PASS_CONSEQUENCE}"
+    )
+
+
 def annotation_pass_problem(source: str, preprocessed: str, annotation_pass: str | None) -> str | None:
     if annotation_pass is None:
         return f"Frama-C kept no annotation-pass text of {source} to compare, {ANNOTATION_PASS_CONSEQUENCE}"
     expected = code_lines(preprocessed, macro_lines=True)
     parsed = code_lines(annotation_pass, macro_lines=False)
     broken = _broken_literal_problem(source, "preprocessed", expected) or _broken_literal_problem(source, "parsed", parsed)
+    broken = broken or _open_comment_problem(source, parsed)
     if broken is not None:
         return broken
     for index, (before, after) in enumerate(zip(expected.lines, parsed.lines)):

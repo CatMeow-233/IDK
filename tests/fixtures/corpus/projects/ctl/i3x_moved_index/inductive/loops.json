@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/cursor.c", "line": 4, "invariant": ["0 <= i", "i <= n", "c->at <= 1", "cells[2] == 7"], "assigns": ["i", "c->at", "c->moved", "__CPROVER_object_upto(cells, 8)"], "decreases": "n - i"}]}

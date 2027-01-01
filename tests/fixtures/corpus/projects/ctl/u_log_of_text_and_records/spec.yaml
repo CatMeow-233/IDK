@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: u-log-of-text-and-records
+version: 1
+title: a growing log of records and text
+requirement: |
+  Append a record and its text to a log whose buffer grows.
+language: {name: c, standard: c17}
+target:
+  function: log_write
+  signature: "bool log_write(struct log *l, const void *data, size_t size)"
+  returns: {type: "bool", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterator
 from itertools import chain
@@ -9,14 +10,16 @@ from leanc.lang.clang_ast import (
     FUNCTION_DECL,
     KIND_KEY,
     NAME_KEY,
+    PLACE_KEY,
     STATIC_STORAGE,
     STORAGE_CLASS_KEY,
     VAR_DECL,
 )
 from leanc.rules import clang_tree
-from leanc.rules.clang_tree import CASTS, COMPOUND_ASSIGNMENT, MEMBER, PARENTHESES
+from leanc.rules.clang_tree import CASTS, COMPOUND_ASSIGNMENT, CONSTANT_EXPR, MEMBER, PARENTHESES
 
 __all__ = [
+    "ADDRESS_OF",
     "ARRAY_DECAY",
     "BINARY_OPERATOR",
     "CALL",
@@ -31,20 +34,28 @@ __all__ = [
     "STEPS",
     "SUBSCRIPT",
     "UNARY_OPERATOR",
+    "UNEVALUATED",
     "FunctionKey",
     "Unit",
     "called_function",
+    "callee_name",
+    "evaluated_nodes",
+    "follows_a_pointer",
+    "functions_of_several_units",
     "inner",
     "is_automatic",
+    "is_in_the_project",
     "is_scalar",
     "nodes",
     "parts_of_the_object",
     "taken_addresses",
     "type_text",
     "variables",
+    "without_parentheses",
 ]
 
 PARAMETER_DECL = "ParmVarDecl"
+STATIC_ASSERTION = "StaticAssertDecl"
 CALL = "CallExpr"
 SUBSCRIPT = "ArraySubscriptExpr"
 BINARY_OPERATOR = "BinaryOperator"
@@ -77,16 +88,38 @@ def is_scalar(node: dict) -> bool:
     return SCALAR_TYPE_RE.search(type_text(node)) is not None
 
 
+def without_parentheses(node: dict) -> dict:
+    while node[KIND_KEY] == PARENTHESES:
+        node = inner(node)[0]
+    return node
+
+
 def nodes(root: dict) -> Iterator[dict]:
     return clang_tree.nodes(root, inner)
 
 
+def evaluated_nodes(root: dict) -> Iterator[tuple[dict, bool]]:
+    pending = [(root, True)]
+    while pending:
+        node, is_constant = pending.pop()
+        if node[KIND_KEY] == UNEVALUATED:
+            continue
+        if node[KIND_KEY] == FUNCTION_DECL:
+            is_constant = False
+        elif node[KIND_KEY] in (CONSTANT_EXPR, STATIC_ASSERTION) or (node[KIND_KEY] == VAR_DECL and node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE):
+            is_constant = True
+        yield node, is_constant
+        pending.extend((child, is_constant) for child in reversed(clang_tree.children(node)))
+
+
 def _parts_inside(node: dict) -> list[dict]:
-    if node.get("isArrow") or node.get("opcode") == DEREFERENCE:
-        return []
     if node[KIND_KEY] == SUBSCRIPT:
         return [operand for operand in inner(node) if operand.get("castKind") == ARRAY_DECAY]
-    return inner(node)
+    return [] if node.get("isArrow") or node.get("opcode") == DEREFERENCE else inner(node)
+
+
+def follows_a_pointer(node: dict) -> bool:
+    return bool(inner(node)) and not _parts_inside(node)
 
 
 def parts_of_the_object(lvalue: dict) -> Iterator[dict]:
@@ -100,6 +133,10 @@ def parts_of_the_object(lvalue: dict) -> Iterator[dict]:
 def variables(lvalue: dict) -> list[dict]:
     named = [node["referencedDecl"] for node in parts_of_the_object(lvalue) if node[KIND_KEY] == REFERENCE]
     return [declaration for declaration in named if declaration.get(KIND_KEY) in (VAR_DECL, PARAMETER_DECL)]
+
+
+def is_in_the_project(node: dict) -> bool:
+    return not os.path.isabs(node[PLACE_KEY][0])
 
 
 def is_automatic(node: dict) -> bool:
@@ -120,12 +157,28 @@ def taken_addresses(root: dict) -> list[dict]:
     return taken
 
 
+def _callee(call: dict) -> dict:
+    return clang_tree.without_casts(inner(call)[0]).get("referencedDecl", {})
+
+
+def callee_name(call: dict) -> str | None:
+    return _callee(call).get(NAME_KEY)
+
+
 def called_function(call: dict) -> str | None:
-    callee = inner(call)[0]
-    while callee[KIND_KEY] in (PARENTHESES, *CASTS):
-        callee = inner(callee)[0]
-    target = callee.get("referencedDecl", {})
-    return target[NAME_KEY] if target.get(KIND_KEY) == FUNCTION_DECL else None
+    return callee_name(call) if _callee(call).get(KIND_KEY) == FUNCTION_DECL else None
+
+
+def functions_of_several_units(root: dict) -> list[dict]:
+    functions = [node for node in inner(root) if node[KIND_KEY] == FUNCTION_DECL]
+    helpers = [node for node in functions if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE]
+    found = [node for node in functions if node.get(STORAGE_CLASS_KEY) != STATIC_STORAGE and node.get("inline")]
+    names: set[str] = set()
+    for function in found:
+        used = {node["referencedDecl"].get(NAME_KEY) for node in nodes(function) if node[KIND_KEY] == REFERENCE} - names
+        names |= used
+        found += [helper for helper in helpers if helper[NAME_KEY] in used]
+    return found
 
 
 class Unit:

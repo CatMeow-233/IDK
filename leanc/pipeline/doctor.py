@@ -14,6 +14,7 @@ from leanc.backends.cbmc.compile_flags import (
     normalize_host_architecture,
     normalize_host_system,
 )
+from leanc.backends.cbmc.second_solver import EXTERNAL_SOLVER_FLAG, answered_in_full
 from leanc.backends.object_tools import (
     NM_CANDIDATES,
     ObjectFormat,
@@ -23,7 +24,7 @@ from leanc.backends.object_tools import (
     object_format,
 )
 from leanc.foundation.redact import redact
-from leanc.foundation.runner import Limits, minimal_env, run_command
+from leanc.foundation.runner import Limits, ProcResult, minimal_env, run_command
 from leanc.foundation.sandbox import (
     NetworkIsolation,
     Sandbox,
@@ -34,6 +35,15 @@ from leanc.foundation.sandbox import (
 from leanc.rules.predefined_macros import PREDEFINED_MACRO_DUMP_ARGS, parse_predefined_macros
 from leanc.specs.approval import leanc_home
 from leanc.specs.model import CompileConfig
+from leanc.toolchain.cadical import (
+    CADICAL,
+    CADICAL_ENV,
+    MEASURED_CADICAL,
+    cadical_candidates,
+    cadical_directories,
+    cadical_problem,
+    find_cadical,
+)
 from leanc.toolchain.cprover import (
     TESTED_INDUCTIVE_CBMC,
     CproverPin,
@@ -78,6 +88,11 @@ SHOWN_RUN_STDERR_CHARS = 200
 CBMC_SUCCESS_MARKERS = ('"cProverStatus": "success"', '"cProverStatus":"success"')
 INDUCTIVE_GATE_SUFFIX = " (inductive gate)"
 CPROVER_PIN_CHECK = "cbmc release pin" + INDUCTIVE_GATE_SUFFIX
+CADICAL_ROW = f"{CADICAL} (cbmc and inductive gates)"
+CADICAL_HINT = (
+    "optional: a CBMC run whose own SAT solver is stuck is repeated with it, else the run ends at the time limit; Lean 4.35.0 "
+    f"ships it, or install CaDiCaL {' or '.join(MEASURED_CADICAL)} or set {CADICAL_ENV}"
+)
 
 
 def _install_hint() -> str:
@@ -227,16 +242,22 @@ def _warning(problem: str | None) -> str:
     return f"; warning: {problem}" if problem else ""
 
 
-def _cbmc_check(cbmc: str | None, workdir: Path) -> Check:
-    if not cbmc:
-        return Check("cbmc", False, True, "not found", f"install CBMC ({_install_hint()}) or set LEANC_CBMC")
+def _cbmc_probe(cbmc: str, workdir: Path, *args: str, sandbox: Sandbox | None = None, mounts: SandboxMounts | None = None) -> ProcResult:
     src = _tiny_c(workdir, "cb.c", CBMC_PROBE_C)
-    result = run_command(
-        [cbmc, str(src), "--signed-overflow-check", "--json-ui"],
+    return run_command(
+        [cbmc, str(src), "--signed-overflow-check", "--json-ui", *args],
         cwd=workdir,
         limits=Limits(timeout_s=CBMC_TIMEOUT_S),
         env=minimal_env(),
+        sandbox=sandbox,
+        mounts=mounts,
     )
+
+
+def _cbmc_check(cbmc: str | None, workdir: Path) -> Check:
+    if not cbmc:
+        return Check("cbmc", False, True, "not found", f"install CBMC ({_install_hint()}) or set LEANC_CBMC")
+    result = _cbmc_probe(cbmc, workdir)
     ok = any(marker in result.stdout for marker in CBMC_SUCCESS_MARKERS)
     version = tool_version(cbmc)
     return Check(
@@ -340,6 +361,7 @@ def _toolchain_checks(clang: str | None, cbmc: str | None, sandbox: Sandbox, san
             checks.extend(_missing_clang_checks())
         checks.append(_gcc_check())
         checks.append(_cbmc_check(cbmc, workdir))
+        checks.append(_cadical_check(cbmc, workdir, sandbox))
         checks.append(_integrity_check(clang, workdir))
         checks.append(_sandbox_check(sandbox_preference, sandbox, workdir))
     return checks
@@ -387,6 +409,21 @@ def _dwarfdump_check(clang: str | None) -> Check:
     )
 
 
+def _cadical_check(cbmc: str | None, workdir: Path, sandbox: Sandbox) -> Check:
+    cadical = find_cadical()
+    if cadical is None:
+        problems = [problem for path in cadical_candidates() if (problem := cadical_problem(path))]
+        return Check(CADICAL_ROW, False, False, "not used: " + ("; ".join(problems) or "not found"), CADICAL_HINT)
+    detail = f"{cadical}: {tool_version(cadical)}"
+    if cbmc:
+        mounts = SandboxMounts(ro=[str(workdir), *cadical_directories(cadical)])
+        probe = _cbmc_probe(cbmc, workdir, EXTERNAL_SOLVER_FLAG, cadical, sandbox=sandbox, mounts=mounts)
+        if not answered_in_full(probe):
+            reason = (probe.error or probe.stderr).strip()[-SHOWN_RUN_STDERR_CHARS:]
+            return Check(CADICAL_ROW, False, False, f"{detail}; gives CBMC no answer: {reason}", CADICAL_HINT)
+    return Check(CADICAL_ROW, True, False, detail)
+
+
 def _framac_check() -> Check:
     framac = find_framac()
     if not framac:
@@ -402,11 +439,13 @@ def _lean_check() -> Check:
     if not lean:
         return Check("lean (lean gate)", False, False, "not found", LEAN_HINT)
     ok = bool(lean.leanchecker)
+    detail = f"{lean.lean}: {lean.version_line or lean.version}" + ("; leanchecker ok" if ok else "; leanchecker MISSING")
+    detail += "; second kernel ok" if lean.has_second_kernel else "; no leanexport and con-ron: no second kernel re-checks proofs"
     return Check(
         "lean (lean gate)",
         ok,
         False,
-        f"{lean.lean}: {lean.version_line or lean.version}" + ("; leanchecker ok" if ok else "; leanchecker MISSING"),
+        detail,
         "" if ok else "the lean gate requires leanchecker (ships with Lean 4 release toolchains)",
     )
 

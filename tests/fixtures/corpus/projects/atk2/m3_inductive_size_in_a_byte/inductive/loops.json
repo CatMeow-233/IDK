@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/frames.c", "line": 20, "invariant": ["i <= end"], "assigns": ["i", "__CPROVER_object_whole(frames)"], "decreases": "end - i"}]}

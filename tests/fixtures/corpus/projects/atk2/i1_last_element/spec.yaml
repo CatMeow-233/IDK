@@ -1,0 +1,47 @@
+leanc_spec: 1
+spec_id: inductive-last-element
+version: 1
+title: The last value of an array written by a contracted loop
+requirement: |
+  Set every value but the last one to 0.
+language: {name: c, standard: c17}
+target:
+  function: blank_front
+  signature: "void blank_front(int *a, int n)"
+  params:
+    - {name: a, type: "int *", description: "n values"}
+    - {name: n, type: "int", description: "1..5000"}
+  returns:
+    type: void
+    description: "nothing"
+contract:
+  preconditions:
+    - {id: PRE1, text: "a holds n values"}
+  postconditions:
+    - {id: POST1, text: "the last value is unchanged"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/blank.c]
+  headers: [include/blank.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_blank.c
+  cases:
+    - {name: a, args: [a]}
+    - {name: b, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 5
+  timeout_s: 120
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [blank_front]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

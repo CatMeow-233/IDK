@@ -42,15 +42,12 @@ from leanc.backends.verifier_macros import (
 )
 from leanc.foundation import runner, sandbox
 from leanc.foundation.runner import (
-    STDERR,
-    STDOUT,
     ProcResult,
     _default_path_for,
-    _PumpEnd,
-    _ThreadedStreamPump,
     minimal_env,
 )
 from leanc.foundation.sandbox import Sandbox, detect_sandbox
+from leanc.foundation.stream_pump import STDERR, STDOUT, PumpEnd, ThreadedStreamPump
 from leanc.lang.c_lexer import CSource
 from leanc.pipeline import doctor
 from leanc.rules.c_names import ALLOWED_IMPORTS
@@ -308,11 +305,11 @@ def test_windows_and_macos_runner_env_paths_and_stream_pump(monkeypatch):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
-    pump = _ThreadedStreamPump(proc, stdin_data=None, max_output_bytes=32)
+    pump = ThreadedStreamPump(proc, stdin_data=None, max_output_bytes=32)
     end = pump.run_until(time.monotonic() + 10)
     pump.close()
     proc.wait(timeout=10)
-    assert end is _PumpEnd.OUTPUT_CAP_EXCEEDED
+    assert end is PumpEnd.OUTPUT_CAP_EXCEEDED
     assert pump.truncated is True
     assert len(pump.output[STDOUT]) <= 32
     assert pump.output[STDERR] in (b"", b"err")

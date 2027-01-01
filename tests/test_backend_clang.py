@@ -436,9 +436,13 @@ def test_signal_and_unexplained_exit_are_errors(tmp_path):
     assert "signal 11" in res2.summary
 
 
-def test_success_without_object_is_error(tmp_path):
+@pytest.mark.parametrize("left_by_an_earlier_run", [False, True])
+def test_success_without_object_is_error(tmp_path, left_by_an_earlier_run):
     ctx = make_project(tmp_path, {"src/a.c": CLEAN, "include/a.h": HEADER})
     ctx.tools = dataclasses.replace(ctx.tools, clang=fake_tool(tmp_path, "clang", "exit 0"), clang_version="fake clang 0")
+    if left_by_an_earlier_run:
+        (ctx.build_dir / "obj" / "src").mkdir(parents=True)
+        (ctx.build_dir / "obj" / "src" / "a.o").touch()
     res = run_compile(ctx)
     assert res.outcome is Outcome.ERROR
     assert "no object file" in res.summary

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from itertools import chain
 
-from leanc.backends.c_interface import INTERFACE_MAX_OUTPUT_BYTES, file_role, unit_ast_argv
+from leanc.backends.c_interface import INTERFACE_MAX_OUTPUT_BYTES, unit_ast_argv
+from leanc.backends.syntax_trees import is_read
 from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.verdict import Verdict
 from leanc.foundation.redact import redacted_excerpt
@@ -12,22 +13,15 @@ from leanc.lang.clang_ast import (
     FUNCTION_DECL,
     KIND_KEY,
     NAME_KEY,
-    PLACE_KEY,
-    RECORD_DECL,
     STATIC_STORAGE,
     STORAGE_CLASS_KEY,
-    SYSTEM_ROLES,
-    TYPEDEF_DECL,
     VAR_DECL,
     ClangAstError,
-    FileRole,
     placed_declarations,
 )
 from leanc.rules.clang_nodes import inner, is_automatic, is_scalar, nodes, taken_addresses, type_text, variables
 
 COMPILER_TOOL = "clang"
-OUTSIDE_THE_PROJECT = SYSTEM_ROLES | {FileRole.PSEUDO}
-TYPE_DECLARATIONS = frozenset({RECORD_DECL, TYPEDEF_DECL})
 PURPOSE = "Lean C reads the global variables and the C constructs that WP models wrongly from it; no verdict"
 
 
@@ -38,20 +32,13 @@ def _unit_declarations(gate: WpGate, compiler: str, rel: str) -> list[dict] | Ve
     gate.invocations.append(proc.to_invocation(COMPILER_TOOL))
     if not proc.ok or proc.output_truncated:
         reason = proc.error or ("timed out" if proc.timed_out else redacted_excerpt(proc.stderr) or f"exit {proc.exit_code}")
-        return Verdict(
-            Outcome.TIMEOUT if proc.timed_out else Outcome.ERROR,
-            f"clang printed no complete syntax tree of {rel} ({reason}): {PURPOSE}",
-        )
+        outcome = Outcome.TIMEOUT if proc.timed_out else Outcome.ERROR
+        return Verdict(outcome, f"clang printed no complete syntax tree of {rel} ({reason}): {PURPOSE}")
     try:
         declarations = placed_declarations(proc.stdout)
     except ClangAstError as error:
         return Verdict(Outcome.ERROR, f"the syntax tree clang printed of {rel} cannot be read ({error}): {PURPOSE}")
-    return [
-        node
-        for node in declarations
-        if node[KIND_KEY] in TYPE_DECLARATIONS
-        or file_role(node[PLACE_KEY][0], gate.snapshot, frozenset()) not in OUTSIDE_THE_PROJECT
-    ]
+    return [node for node in declarations if is_read(node, gate.snapshot)]
 
 
 def project_declarations(gate: WpGate) -> dict[str, list[dict]] | Verdict:

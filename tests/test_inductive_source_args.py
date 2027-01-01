@@ -64,6 +64,7 @@ def test_bounded_verify_argv_with_memory_model_and_unwindset_is_byte_identical(t
         *UNITS,
         "--c11",
         *checks,
+        "--show-points-to-sets",
         "--unwind",
         "5",
         "--unwindset",

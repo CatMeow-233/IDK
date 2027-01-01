@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: j17-open-pointer-behind-a-null-check
+version: 1
+title: a ring that only an assumption chooses, in a log that may be missing
+requirement: |
+  Write the bytes to the ring of the log, or return -1 when there is no log.
+language: {name: c, standard: c17}
+target:
+  function: log_bytes
+  signature: "int log_bytes(struct log *l, const uint8_t *in, size_t n)"
+  returns: {type: "int", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 6
+  timeout_s: 180
+inductive:
+  harness: harness/ind.c
+  contracts: inductive/loops.json
+  functions: [log_bytes]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

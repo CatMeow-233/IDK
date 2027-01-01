@@ -8,7 +8,7 @@ from cbmc_words_support import run_tool
 
 from leanc.llm.prompts import CODEGEN_SYSTEM, REPAIR_SYSTEM
 from leanc.llm.prompts.rendering import CODE_RULES_HEADING, render_code_rules
-from leanc.repair.code_rules import OPTIONAL_CHECK_ADVICE, RULES_ABOUT_AN_EDIT, code_rules
+from leanc.repair.code_rules import CBMC_ADVICE, INDUCTIVE_ADVICE, OPTIONAL_CHECK_ADVICE, RULES_ABOUT_AN_EDIT, code_rules
 from leanc.repair.policy import CONTRACTS_ONLY_RULE, INDUCTIVE_CODE_EDIT_RULE, RULES, check_generated
 from leanc.rules.acsl import ACSL_RULES
 from leanc.rules.c_names import (
@@ -112,6 +112,12 @@ def test_the_rules_follow_the_sections_of_the_spec(example, generation, expected
     assert shown - plain == expected and CONTRACTS_ONLY_RULE not in shown
 
 
+@pytest.mark.parametrize("generation", [True, False])
+def test_the_advice_about_moving_pointers_appears_only_with_the_inductive_gate(generation):
+    assert INDUCTIVE_ADVICE in code_rules(_spec("inductive_sponge"), generation=generation)
+    assert INDUCTIVE_ADVICE not in code_rules(_spec(), generation=generation)
+
+
 def test_the_advice_for_an_optional_check_appears_only_when_the_spec_enables_it():
     spec = _spec()
     text, _ = _shown(spec, generation=True)
@@ -121,6 +127,7 @@ def test_the_advice_for_an_optional_check_appears_only_when_the_spec_enables_it(
     no_cbmc = spec.model_copy(update={"gates": [gate for gate in spec.gates if gate != "cbmc"]})
     for without in (no_checks, no_cbmc):
         assert not any(advice in _shown(without, generation=True)[0] for advice in OPTIONAL_CHECK_ADVICE.values())
+    assert CBMC_ADVICE in text and CBMC_ADVICE not in _shown(no_cbmc, generation=True)[0]
     safety = [spec.contract.safety[0].model_copy(update={"checks": ["conversion"]})]
     in_contract = no_checks.model_copy(update={"contract": spec.contract.model_copy(update={"safety": safety})})
     assert OPTIONAL_CHECK_ADVICE["conversion"] in _shown(in_contract, generation=True)[0]

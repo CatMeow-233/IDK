@@ -389,14 +389,14 @@ def test_harness_steps_use_the_review_step_cap_not_the_verify_timeout(monkeypatc
     seen = []
 
     def recording_run(self, argv, *, limits, **kwargs):
-        seen.append((Path(argv[0]).name, limits.timeout_s))
+        seen.append((Path(argv[0]).name, limits))
         return original(self, argv, limits=limits, **kwargs)
 
     monkeypatch.setattr(BackendContext, "run", recording_run)
     definitions = approved_program_definitions(spec, project.root, shown, VerifyOptions())
     assert definitions.complete
-    cbmc_steps = [timeout for tool, timeout in seen if tool.startswith("cbmc")]
-    assert cbmc_steps and max(timeout for _, timeout in seen) <= REVIEW_STEP_CAP_S
+    assert any(tool.startswith("cbmc") for tool, _ in seen)
+    assert all(limits.timeout_s <= REVIEW_STEP_CAP_S and limits.busy_until is None for _, limits in seen)
 
 
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
