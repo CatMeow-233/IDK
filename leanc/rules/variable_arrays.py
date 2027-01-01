@@ -2,20 +2,20 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from itertools import chain, product, repeat
+from itertools import chain, repeat
 
 from leanc.lang.clang_ast import VAR_DECL
 from leanc.rules.array_lengths import array_type, start_of_the_lengths
 from leanc.rules.array_sizes import VARIABLE_SIZE_RE, variable_size_in
 from leanc.rules.c_text import LITERAL, WORD_RE, without_directives
-from leanc.rules.clang_nodes import ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, REFERENCE, UNEVALUATED, type_text
+from leanc.rules.clang_nodes import REFERENCE, UNEVALUATED, type_text
 from leanc.rules.clang_tree import (
-    ATTRIBUTE_SUFFIX, CASTS, FIELD_DECL, INITIALISER_LIST, PARENTHESES, TYPEDEF_DECL, MisreadCode, Wrap, children, end_of_the_name, end_offset, has_source, nodes, shortened,
-    shown_code, source_offset, with_shown_code,
+    FIELD_DECL, PARENTHESES, TYPEDEF_DECL, MisreadCode, Wrap, children, end_of_the_name, end_offset, has_source, nodes, shortened, shown_code, source_offset,
+    with_shown_code,
 )
-from leanc.rules.constant_values import FLOAT_TO_INTEGER, EvaluatedCode
+from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.initialisers import without_digraphs
-from leanc.rules.inserted_checks import NO_LENGTH_OF_AN_ARRAY, copied
+from leanc.rules.inserted_checks import NO_LENGTH_OF_AN_ARRAY, copied, instead_of
 
 __all__ = ["LENGTH_OF_A_VARIABLE", "QUOTIENT_IN_A_LENGTH", "SHARED_DECLARATION", "SHOWN_SIZE", "STEP_IN_A_LENGTH", "VARIABLE_ROWS", "lengths_of_constants", "refuse_hidden_quotients", "variable_array_checks"]
 
@@ -23,16 +23,15 @@ WITH_A_FIXED_TYPE, BRACKET, CONSTANT = frozenset({VAR_DECL, FIELD_DECL, TYPEDEF_
 DIVISION, DIVISIONS = "/", frozenset({"/", "/="})
 DECLARATIONS, MOST_ELEMENTS = "DeclStmt", 0x7FFFFFFF
 NO_EXPRESSIONS = ("Decl", "Type", "Attr")
-WRITTEN_CAST = "CStyleCastExpr"
-PARTS_OF_A_CONSTANT = CASTS | {INITIALISER_LIST, PARENTHESES, UNEVALUATED, BINARY_OPERATOR, "ConstantExpr", "ImplicitValueInitExpr", "StringLiteral"}
+COMMA, IN_FRONT_OF_A_STATEMENT = ",", ";{}"
 VARIABLE_ROWS = (
     "CBMC stores and reads the wrong elements, or stops, where the type `{type}` has a variable size; it is right only for a variable that is "
     "declared with one variable length, the first one, as in `char text[length][8];`; take a constant length, or a block of malloc"
 )
 STEP_IN_A_LENGTH = "`{length}` is the length of an array and changes a variable; write the change in a statement of its own"
 SHARED_DECLARATION = (
-    "the array `{array}` has a variable length and is declared together with `{name}`; CBMC can take the length before it computes the initial value of "
-    "`{name}`, or lose the length there; declare the array in a statement of its own"
+    "the array `{array}` has a variable length and shares its declaration with another variable, where CBMC can take the length too early or lose it; "
+    "declare the array in a statement of its own"
 )
 QUOTIENT_IN_A_LENGTH = (
     "`{length}` is a length or a place in an array type or an initialiser and divides floating-point numbers, which CBMC can round wrongly "
@@ -48,7 +47,8 @@ LENGTH_OF_A_VARIABLE = (
 )
 _OPENING_RE = re.compile(r"[\s)]*\[")
 _STATEMENT_EXPRESSION_RE = re.compile(r"\(\s*\{")
-_STEP_RE, _NAME_RE = re.compile(r"\+\+|--"), re.compile(r"[\w$]+")
+_DECLARED_NAME_RE = re.compile(r"(?:[*(](?:[\s*(]|\b(?:const|volatile|restrict|__restrict(?:__)?)\b)*)?[^\s*(]+$")
+_STEP_RE, _WORDS_RE = re.compile(r"\+\+|--"), re.compile(r"[\w$\s]+", re.ASCII)
 _FLOATING_TYPE_RE, _FLOATING_NUMBER_RE = re.compile(r"\b(?:float|double)\b"), re.compile(r"(?<![\w$])(?:\d+\.\d*|\.\d+|\d+[eE][+-]?\d)|\b0[xX][\w.]*[pP]")
 _BRACKET_RE = re.compile(rf"{LITERAL}|(?P<open>\[)|(?P<close>\])")
 _BRACKET_OR_DIVISION_RE = re.compile(rf"{_BRACKET_RE.pattern}|(?P<division>/)")
@@ -91,40 +91,29 @@ def _positive_length(declaration: dict, code: str) -> Wrap:
     return Wrap(begin, end, f"({checked}, (unsigned long)(", "))")
 
 
-def _reads_no_variable(value: dict, read: EvaluatedCode) -> bool:
-    if read.value(value) is not None:
-        return True
-    is_an_address = value.get("castKind") == ARRAY_DECAY or value.get("opcode") == ADDRESS_OF
-    is_a_constant = value["kind"] in PARTS_OF_A_CONSTANT and value.get("castKind") != FLOAT_TO_INTEGER
-    return (is_an_address or is_a_constant) and all((is_an_address and part["kind"] == REFERENCE) or _reads_no_variable(part, read) for part in children(value))
-
-
-def _keeps_its_value(declared: dict, read: EvaluatedCode) -> bool:
-    value = next((part for part in children(declared) if not part["kind"].endswith(ATTRIBUTE_SUFFIX)), None)
-    return value is None or _reads_no_variable(value, read)
-
-
-def _takes_the_length_away(declared: dict, code: str) -> bool:
-    written = without_directives(code[end_of_the_name(declared) : end_offset(declared)])
-    return _STATEMENT_EXPRESSION_RE.search(written) is not None or any(part["kind"] in (WRITTEN_CAST, UNEVALUATED) for part in nodes(declared))
-
-
-def _refuse_a_shared_declaration(declared: list[dict], read: EvaluatedCode, code: str) -> None:
-    variables = [node for node in declared if node["kind"] == VAR_DECL]
-    arrays = [node for node in variables if variable_size_in(node.get("type") or {})]
-    for array, other in product(arrays, variables):
-        length = _NAME_RE.findall(read.text.encode("utf-8")[end_of_the_name(array) : end_offset(array)].decode("utf-8"))
-        is_behind = end_of_the_name(array) < end_of_the_name(other)
-        is_taken_early = (other.get("init") and other["name"] in length) or not _keeps_its_value(other, read)
-        if is_taken_early or (is_behind and _takes_the_length_away(other, code)):
-            raise MisreadCode(SHARED_DECLARATION.format(array=array["name"], name=other["name"]), source_offset(array))
+def _separated(statement: dict, text: str) -> Iterator[Wrap]:
+    declared = [node for node in children(statement) if node["kind"] == VAR_DECL]
+    arrays = [node for node in declared if variable_size_in(node.get("type") or {})]
+    if not arrays:
+        return
+    code, begin = without_directives(text), source_offset(statement)
+    if not any(node.get("init") for node in declared) and _STATEMENT_EXPRESSION_RE.search(code, begin, end_offset(statement)) is None:
+        return
+    commas = [code.rindex(COMMA, begin, end_of_the_name(node)) for node in declared[1:]]
+    specifiers, *others = (
+        _DECLARED_NAME_RE.sub("", code[start : end_of_the_name(node)]) for start, node in zip((begin, *(comma + 1 for comma in commas)), declared)
+    )
+    is_a_statement = code[:begin].rstrip()[-1] in IN_FRONT_OF_A_STATEMENT
+    if not is_a_statement or _WORDS_RE.fullmatch(specifiers) is None or "".join(others).strip():
+        raise MisreadCode(SHARED_DECLARATION.format(array=arrays[0]["name"]), source_offset(arrays[0]))
+    yield from (instead_of(comma, comma + 1, f"; {' '.join(specifiers.split())} ") for comma in commas)
 
 
 def _checks(read: EvaluatedCode, code: str) -> Iterator[Wrap]:
     text = read.text
     for node in nodes(read.root):
         if node["kind"] == DECLARATIONS:
-            _refuse_a_shared_declaration(children(node), read, code)
+            yield from _separated(node, code)
         if node["kind"] == UNEVALUATED and any(variable_size_in(operand.get("type") or {}) for operand in children(node)):
             raise MisreadCode(SHOWN_SIZE.format(code=shown_code(text, node)), source_offset(node))
         if not variable_size_in(node.get("type") or {}):
