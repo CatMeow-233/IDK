@@ -20,8 +20,10 @@ from leanc.backends.inductive import run_inductive
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY
+from leanc.rules.known_forms import ATOMIC_ACCESSES, LIBRARY, LOCKED_ACCESSES
 from leanc.rules.library_models import FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS, TEXT_ENDS
-from leanc.rules.named_arrays import ACCESSES, ARRAY_CHECK_FUNCTIONS, BYTES_BETWEEN
+from leanc.rules.named_arrays import ACCESSES, ARRAY_CHECK_FUNCTIONS, BYTES_BETWEEN, WRITTEN_TEXTS, access_of
+from leanc.rules.writable_literals import WRITERS, WRITTEN_ARGUMENTS, written_through
 
 pytestmark = pytest.mark.usefixtures("needs_clang")
 
@@ -97,6 +99,14 @@ CALLS = {
     "memset((line *)((char *)&p->rows[1] - 6), 0, sizeof(line));": lambda b: False, "struct item *back = (struct item *)(p->name + a); memset(back, 0, 4 + b);": lambda b: True,
     "struct inner *end = (struct inner *)(p->name + 4 + (b & 3) - sizeof *end); memset(end, 0, sizeof *end);": lambda b: b & 3 != 0,
 }
+BUILT_INS = (
+    "(void)__builtin_mul_overflow(1, 2, {});", "(void)__builtin_ssub_overflow(1, 2, {});", "int v = 1; __atomic_load(&v, {}, 5);", "int v = 1; __atomic_load({}, &v, 5);",
+    "int v = 1; __atomic_store(&v, {}, 5);", "int v = 1, w = 2; __atomic_exchange(&v, {}, &w, 5);", "int v = 1, w = 2; __atomic_exchange(&v, &w, {}, 5);",
+    "int v = 1, w = 2; struct {{ int *at; }} kept = {{ {} }}; __atomic_exchange(&v, kept.at, &w, 5);",
+    "int v = 1, w = 2; struct {{ int *at; }} kept = {{ {} }}; __atomic_exchange(&v, &w, kept.at, 5);",
+    "int v = 1, *e = {}; (void)__atomic_compare_exchange_n(&v, e, 2, 0, 5, 5);", "int v = 1, w = 2; (void)__atomic_compare_exchange(&v, &w, {}, 0, 5, 5);",
+    "int v = 1, w = 2; (void)__atomic_compare_exchange({}, &w, &v, 0, 5, 5);", "(void)__atomic_add_fetch({}, 1, 5);",
+)
 UNCHANGED = (
     "char own[4]; strcpy(own, s);", "memcpy(d, s, n);", 'strcpy(l->hack, "ab");', "memset(o->tail, 0, n);", "memset(p->name, 0, 4);", 'strcmp(p->name, "abc");',
     "memset(&p->id, 0, n);", "__CPROVER_assume(strlen(p->name) < 4);", "char *at = d; strcpy(at, s);", "strncmp(p->name, s, 4);", "memset(p->cells, 0, 12);", 'strcpy(d, "ab");', 'strcpy(p->name, "abc");', "memcpy(d, p, sizeof *p);",
@@ -107,6 +117,9 @@ NOT_SURELY_INSIDE = (
     "strncpy(p->name, s, sizeof(int) - sizeof(long));", "memset(p->cells, 0, sizeof p->cells + 1);", "memcpy(p->name, s, sizeof(char[n]));", "char *at = p->full; memset(at, 0, sizeof p->full);",
     'char *at = p->name; snprintf(n ? p->full : at, 8, "%s", s);', 'char *at = p->name; snprintf(n ? at : p->full, 8, "%s", s);',
 )
+NOT_CHECKED_BY_THE_NAMED_ARRAY = {
+    "__builtin_va_start", "__builtin_va_end", "__builtin_va_copy", "strtod", "strtof", "strtold", *(f"{start}strto{kind}max" for start in ("", "__isoc23_") for kind in "iu"),
+}
 NO_POINTER_INTO_AN_ARRAY = {"free", "realloc", "fputc", "putc", TEXT_ENDS}
 WRONG = {
     "strcpy": "strcpy(line.name, text);", "strcat": "line.name[0] = count & 1 ? 'x' : 0; strcat(line.name, text);", "strncat": "line.name[0] = count & 1 ? 'x' : 0; strncat(line.name, text, 4);", "memcpy": "memcpy(line.name, text, strlen(text) + 1);",
@@ -184,6 +197,11 @@ def test_every_library_function_reads_and_writes_what_the_check_says(tmp_path):
     assert _wrong_cases(tmp_path, [(code, (0, b), is_wrong(b)) for code, is_wrong in CALLS.items() for b in SIZES]) == []
 
 
+@pytest.mark.usefixtures("needs_cbmc")
+def test_every_built_in_reads_and_writes_inside_the_array_that_each_pointer_names(tmp_path):
+    assert _wrong_cases(tmp_path, [(code.format("&p->cells[b]"), (0, b), b == 3) for code in BUILT_INS for b in (2, 3)]) == []
+
+
 @pytest.mark.parametrize("code", UNCHANGED)
 def test_a_call_that_cbmc_checks_itself_or_that_surely_stays_inside_gets_no_check(tmp_path, code):
     text = f"{DECLARATIONS}void f(struct item *p, struct last *l, struct open *o, char *d, const char *s, size_t n) {{ {code} }}\n"
@@ -235,6 +253,19 @@ def test_every_modelled_function_that_gets_a_pointer_has_an_entry(tmp_path):
     for name, access in ACCESSES.items():
         parameters = given[name].split(",") if name in given else []
         assert all("*" in parameters[at] for at in access if parameters), name
+
+
+def test_every_pointer_that_another_table_calls_written_has_a_check():
+    for name in {*LIBRARY, *ATOMIC_ACCESSES, *LOCKED_ACCESSES, *WRITERS, *WRITTEN_ARGUMENTS} - NOT_CHECKED_BY_THE_NAMED_ARRAY:
+        written = {argument["at"] for argument in written_through(name, [{"at": at} for at in range(3)])}
+        in_known_forms = LIBRARY[name].writes.keys() if name in LIBRARY else written
+        assert name.startswith("__CPROVER_") or written | in_known_forms <= access_of(name).keys() | WRITTEN_TEXTS.get(name, {}).keys(), name
+        assert name.startswith("__CPROVER_") or written == set(in_known_forms), name
+
+
+def test_a_generic_atomic_built_in_has_a_check_for_each_of_its_pointers():
+    generic = {name: len(access_of(name)) for name in ATOMIC_ACCESSES if not name.endswith("_n") and "fetch" not in name}
+    assert generic == {"__atomic_load": 2, "__atomic_store": 2, "__atomic_exchange": 3, "__atomic_compare_exchange": 3}
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")

@@ -27,6 +27,7 @@ from leanc.rules.array_lengths import (
 )
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.assembly import assembly_checks
+from leanc.rules.atomic_built_ins import exact_atomics
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.byte_flows import byte_flows
 from leanc.rules.called_pointers import called_pointers
@@ -34,7 +35,7 @@ from leanc.rules.clang_nodes import Unit
 from leanc.rules.clang_tree import IntegerType, MisreadCode, RefusedCode, Wrap, integer_types, parsed_tree, type_or_enum, wrapped
 from leanc.rules.constant_objects import constant_objects
 from leanc.rules.constant_values import EvaluatedCode
-from leanc.rules.decayed_arrays import decayed_arrays
+from leanc.rules.decayed_arrays import decayed_arrays, whole_arrays
 from leanc.rules.direct_allocations import refuse_direct_allocations
 from leanc.rules.ended_objects import objects_that_change_unseen
 from leanc.rules.enum_operands import FILE_SCOPE, EnumRewrite, clang_view, differing_function, enum_rewrite, may_read_enums_differently
@@ -314,7 +315,6 @@ class _Unit:
         refuse_unprototyped_calls(root, view)
         refuse_function_pointers_of_another_type(root, view)
         refuse_stores_in_literals(root, view)
-        refuse_outliving_temporaries(root, view)
         refuse_folded_literals(root, view)
         refuse_hidden_quotients(root, view)
         code = EvaluatedCode.of(root, view, elements.integers)
@@ -384,12 +384,15 @@ class _Unit:
         )
 
     def with_decayed_arrays(self, text: str, root: dict, tree: Unit) -> tuple[str, dict, Unit] | ToolProblem:
-        arrays = decayed_arrays(root)
-        if not arrays:
+        decayed = decayed_arrays(root)
+        sums_may_wrap = {UNSIGNED_OVERFLOW, CONVERSION}.isdisjoint(self.checks)
+        atomics = exact_atomics(root, clang_view(text), self.integers, sums_may_wrap=sums_may_wrap)
+        rewritten = (*atomics, *decayed, *whole_arrays(root))
+        if not rewritten:
             return text, root, tree
-        problem = self.changed_meaning(clang_view(text), EnumRewrite(arrays, ()))
-        syntax = problem or self.syntax(wrapped(text, arrays))
-        return syntax if isinstance(syntax, ToolProblem) else (wrapped(text, arrays), *syntax)
+        problem = self.changed_meaning(clang_view(text), EnumRewrite(decayed, ()))
+        syntax = problem or self.syntax(wrapped(text, rewritten))
+        return syntax if isinstance(syntax, ToolProblem) else (wrapped(text, rewritten), *syntax)
 
     def read(self, text: str, root: dict, tree: Unit, lengths: frozenset[str]) -> ReadUnit:
         whole = self.read_every_function(text, root, tree, lengths)
@@ -398,15 +401,17 @@ class _Unit:
         root, used = without_unused_library_functions(root, clang_view(text), text)
         return whole if used == text else self.read_every_function(used, root, tree, lengths)
 
-    def read_every_function(self, text: str, root: dict, tree: Unit, lengths: frozenset[str], followed: Collection[str] = ()) -> ReadUnit:
+    def read_every_function(self, text: str, root: dict, tree: Unit, lengths: frozenset[str], followed: Collection[str] | None = None) -> ReadUnit:
         view = clang_view(text)
         try:
-            decayed = self.with_decayed_arrays(text, root, tree)
-            if isinstance(decayed, ToolProblem):
-                return ReadUnit(decayed, tree)
-            text, root, tree = decayed
+            if followed is None:
+                refuse_outliving_temporaries(root, view)
+                decayed = self.with_decayed_arrays(text, root, tree)
+                if isinstance(decayed, ToolProblem):
+                    return ReadUnit(decayed, tree)
+                text, root, tree = decayed
             view, elements = clang_view(text), ElementKinds(names_of_types(root, type_or_enum), self.integers)
-            inserted = self.insertions(root, view, elements, followed)
+            inserted = self.insertions(root, view, elements, followed or ())
         except RefusedCode as refused:
             return ReadUnit(self.refused(refused, view, text), tree)
         except RecursionError:

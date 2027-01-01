@@ -10,6 +10,7 @@ from leanc.backends.cbmc.known_zeros import limits_of_a_first_list
 from leanc.backends.cbmc.lost_stores import UnreadableListing, lost_stores, may_lose_bytes
 from leanc.backends.cbmc.output import only_message_value
 from leanc.backends.cbmc.symbol_table import SymbolTable
+from leanc.backends.cbmc.unknown_pointers import TWO_NAMES, listed, pointers_with_two_names
 from leanc.backends.inductive.problems import BuildProblem, inconclusive, tool_error
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.runs import cbmc_argv
@@ -122,6 +123,9 @@ def lost_access_problem(
     listing = read_listing(text, as_checked({name for unit in units for name in unit.functions}) if are_checked else ())
     if isinstance(listing, str):
         return _unreadable(ACCESSES_LABEL, listing)
+    two_names = pointers_with_two_names(listing.messages, units)
+    if two_names:
+        return inconclusive(Reason.GATE_INCONCLUSIVE, TWO_NAMES.format(pointers=listed(two_names)))
     lost = list(listing.writes())
     if lost:
         text = _listing(steps, PROGRAM_LABEL, [*argv, PROGRAM_FLAG])

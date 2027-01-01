@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: am6-value-loaded-behind-the-slots
+version: 1
+title: "an atomic load stores the value behind the last slot of a ring, for one input"
+requirement: |
+  Load the shared value into the slot of that place.
+language: {name: c, standard: c17}
+target:
+  function: w_find
+  signature: "int w_find(int x)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 12
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

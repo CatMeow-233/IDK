@@ -24,7 +24,7 @@ from leanc.backends.inductive.loops import (
     NO_CONTRACT_FOR_A_DO_LOOP, RUN_BY_A_CONTRACTED_LOOP, GotoLoop, instrument, listed_loops, residual_loops,
 )
 from leanc.backends.inductive.preprocess import PreprocessedUnit
-from leanc.backends.inductive.problems import BuildProblem, inconclusive, tool_error
+from leanc.backends.inductive.problems import BuildProblem, inconclusive, tool_error, with_the_fence_named
 from leanc.backends.inductive.program import (
     TRUSTED_HARNESS_STEM, TRUSTED_LIBRARY_STEM, TRUSTED_MODELS_STEM, BuildMode, LinkedProgram, TrustedUnit, compile_trusted, link_program,
     redefinition_problem, shared_name_problem, undeclared_problem, write_unit,
@@ -200,7 +200,7 @@ class ProgramLinker(ABC):
         output = program.path.parent / INSTRUMENTED_PROGRAM
         bodiless = instrument(self.steps, f"{program.mode.value} dfcc", program.path, output)
         if isinstance(bodiless, BuildProblem):
-            return bodiless
+            return with_the_fence_named(bodiless, self.result.trees)
         self.result.bodiless = tuple(dict.fromkeys([*self.result.bodiless, *bodiless]))
         loops = listed_loops(self.steps, f"{program.mode.value} loops", output)
         if isinstance(loops, BuildProblem):

@@ -23,8 +23,8 @@ from leanc.rules.pointer_checks import code_run_by_assumptions, compares_objects
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
 
 __all__ = [
-    "CUT_LINKS_DETAIL", "FROM_A_CLEARED_BLOCK", "Proof", "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "has_a_check", "listed", "lost_store", "pointers_made_from_integers",
-    "pointers_the_harness_leaves_open", "unknown_pointer_diagnostic", "unknown_pointers",
+    "CUT_LINKS_DETAIL", "FROM_A_CLEARED_BLOCK", "Proof", "TWO_NAMES", "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "has_a_check", "listed", "lost_store", "pointers_made_from_integers",
+    "pointers_the_harness_leaves_open", "pointers_with_two_names", "unknown_pointer_diagnostic", "unknown_pointers",
     "unproved_pointers",
 ]
 
@@ -33,8 +33,10 @@ UNKNOWN_POINTER_RULE_ID = "unknown-pointer"
 CPROVER_PREFIX, CPROVER_ASSERT = "__CPROVER_", "__CPROVER_assert"
 TARGETS_KEY, POINTER_KEY = "PointsToSet", "Pointer"
 NULL_TARGET, NUMBER_TARGET = "object_descriptor(NULL-object, ", "object_descriptor(integer_address,"
-ANY_OBJECT = "unknown"
+ANY_OBJECT, LIST_OF_VALUES = "unknown", "{"
 UNKNOWN_TARGET_RE = re.compile(r"unknown|object_descriptor\((?:integer_address,.*|[^,]*\$object[!@#\d]*,.*)\)")
+NAMED_TARGET_RE, NOT_AT_THE_START_RE = re.compile(r"object_descriptor\((.+), ([^,]+)\)"), re.compile(r"-?[1-9]\d*")
+PART_OF_AN_OBJECT_RE = re.compile(r"[.\[]")
 CHECKED_POINTER_RE = re.compile(
     rf"(?:cast\()*(?:{KNOWN_OBJECT_CHECK}(?:_place)?|(?P<function>\w+))::(?(function)\$tmp::tmp_statement_expression(?:\$\d+)?|(?:1::)?\w+)"
     r"!\d+@\d+(?:, [^()]*\))*(?: \+ .*)?"
@@ -76,6 +78,11 @@ COPIED_POINTER = (
     "Lean C could not prove that CBMC uses the object and the element that the pointer names after the program handled it as something else; "
     "copy a pointer as a whole (`to = from;` or `memcpy(&to, &from, sizeof to);`) or give it a value where it is declared, for example 0, "
     "and do not put it together from numbers or parts; keep a text behind a record as its last member (`char text[];`) or in a block of its own"
+)
+TWO_NAMES = (
+    "CBMC knows an array by two names behind {pointers}, once as a whole and once by its first element, and can use another element of it than the "
+    "program does; declare the array as a variable (`struct rec list[2] = {{ ... }};`) and write `&list`, not the address of a literal "
+    "(`&(struct rec[2]){{ ... }}`) or of a selection (`&_Generic(...)`)"
 )
 
 
@@ -123,7 +130,7 @@ def _shown(pointer: str, units: Iterable[Unit]) -> str:
     name = SCOPE_RE.sub("", RENAMING_RE.sub("", READ_AS_A_BYTE_RE.sub(r"\1", pointer)))
     name = without_inserted_names(name.replace("..", ".").replace("[[", "[").replace("]]", "]"))
     name = READ_FROM_BYTES_RE.sub(r"a pointer in \1", name)
-    shown = COMPUTED if name.startswith(HIDDEN_EXPRESSION) else name[:MAX_POINTER_CHARS]
+    shown = COMPUTED if name.startswith((HIDDEN_EXPRESSION, LIST_OF_VALUES)) else name[:MAX_POINTER_CHARS]
     if scope == HEAP_SCOPE:
         return f"a pointer in a block of the heap ({shown})"
     return shown + (f" in {scope}()" if scope else "")
@@ -239,6 +246,16 @@ def unproved_pointers(messages: Iterable[dict], units: Sequence[Unit], proof: Pr
         if _object_may_be_missing(targets, chosen=True) and not has_a_check(pointer, targets, functions, proof)
     }
     return sorted(found.union(pointers_made_from_integers(units)) if proof is Proof.BESIDE_A_CUT_POINTER else found)
+
+
+def _has_two_names(targets: Iterable[str]) -> bool:
+    offsets = dict(target.groups() for target in map(NAMED_TARGET_RE.fullmatch, targets) if target is not None)
+    names = ((name, name[: part.start()]) for name in offsets for part in PART_OF_AN_OBJECT_RE.finditer(name))
+    return any(whole in offsets and any(map(NOT_AT_THE_START_RE.fullmatch, (offsets[name], offsets[whole]))) for name, whole in names)
+
+
+def pointers_with_two_names(messages: Iterable[dict], units: Sequence[Unit]) -> list[str]:
+    return sorted({_shown(message[POINTER_KEY], units) for message in messages if _has_two_names(message.get(TARGETS_KEY, ()))})
 
 
 def listed(items: Sequence[str]) -> str:

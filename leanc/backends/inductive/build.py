@@ -29,7 +29,7 @@ from leanc.backends.inductive.loop_state import unchecked_loop_state
 from leanc.backends.inductive.preprocess import (
     UnitRole, checked_text_problem, converted_text, inductive_models_path, preprocess_unit, text_as_read,
 )
-from leanc.backends.inductive.problems import BuildProblem, assigned_conditions_problem, contract_rejected, tool_error
+from leanc.backends.inductive.problems import BuildProblem, assigned_conditions_problem, atomic_access_problem, contract_rejected, tool_error
 from leanc.backends.inductive.program import BuildMode, LinkedProgram
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.backends.inductive.symbols import return_kinds
@@ -191,15 +191,17 @@ class _Builder(ProgramLinker):
     def convert_operands(self) -> BuildProblem | None:
         for unit in self.editable:
             tree = editable_tree(self.steps, self.root, unit.rel, text_as_read(self.ctx, unit.rel) or unit.pp)
-            if isinstance(tree, BuildProblem):
-                return tree
+            atomic = tree if isinstance(tree, BuildProblem) else atomic_access_problem(tree)
+            if atomic is not None:
+                return atomic
             self.result.trees += (tree,)
         with_probes = self.harness[BuildMode.VACUITY].text
         harness = converted_harness(
             self.steps, self.root, self.inductive.harness, with_probes, self.result.trees, self.pointer_checks, self.lost_stores
         )
-        if isinstance(harness, BuildProblem):
-            return harness
+        atomic = harness if isinstance(harness, BuildProblem) else atomic_access_problem(harness.tree)
+        if atomic is not None:
+            return atomic
         every_array = harness.hands_more_arrays_over
         names = self.names_for_loops(harness.tree, every_array)
         for position, unit in enumerate(self.editable):

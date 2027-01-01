@@ -337,6 +337,18 @@ SHAPES = {
         "static int F_m(int n) { if (n < 1) goto end; struct message m = {n, {{n, 7}}}; return F_m(n - 1) + m.as.parts[1]; end:; if (n < 1) return 3; }\n"
         "int F(int n) { return F_m(n); }"
     ),
+    "a_table_as_a_whole": (
+        "static struct message F_t[3]; static int F_s(struct message (*all)[3], int n) { (*all)[n & 1].as.parts[0] += n; signed char low = 127; low++; return (int)(&(*all)[2] - *all) + low; }\n"
+        "int F(int n) { struct message own[3] = {messages[0], messages[n], messages[1]}; F_t[1] = own[n & 1]; int *at = n & 1 ? (int *)&own : &own[1].kind, "
+        "*to = n > 1 ? (int *)&F_t : &F_t[1].as.parts[0]; int r = *at + *to; *to = 7; at[2] ^= 5; own[1].as.bits.small++; strcpy(n < 9 ? own[2].as.text : 0, \"ab\"); "
+        "r = r * 100 + F_s(&own, n) * 10; return r + own[1].as.parts[0] + F_t[0].kind + (int)(n / 0.3f); }"
+    ),
+    "atomic_built_ins": (
+        "struct F_a { int slots[2]; float level; union cell word; }; int F(int n) { struct F_a a = {{2147483647, 3}, -0.0f, cells[n]}, *p = &a; float none = 0.0f, next = n / 3.0f; "
+        "int mine = 5, *to = n > 1 ? &mine : &p->slots[1]; __atomic_exchange(&p->slots[n & 1], &mine, to, 5); int r = __atomic_compare_exchange(&p->level, &none, &next, 0, 5, 5) * 100; "
+        "r += (__atomic_add_fetch(&p->slots[0], n + 1, 5) < 0) * 10; __sync_fetch_and_sub(&p->word.bytes[n], 3); r += __atomic_exchange_n(&a.word.bytes[0], 1, 5); "
+        "return r + (mine & 255) + (p->slots[1] & 15) + (__builtin_signbit(none) != 0) * 1000; }"
+    ),
 }
 WRONG = {
     "a_status_from_a_union": (
