@@ -125,6 +125,12 @@ class _WitnessProgram:
             return None
         return sanitizer_report(self.gate, self.run(index, case, SANITIZED), self.gate.target) if self.remaining() > 0 else None
 
+    def disagreement(self, index: int, case: TestCase, proc: ProcResult, broken: list[str]) -> Disagreement | None:
+        for found in (*map(proved_but_false, broken), self.crash(index, case, proc)):
+            if found is not None and is_certain(self.gate, self.work, found):
+                return found
+        return None
+
     def run_case(self, index: int, case: TestCase, requires_are_evaluated: bool) -> CaseWitness:
         if self.remaining() <= 0:
             return CaseWitness(case.name, (), EXPIRED)
@@ -133,9 +139,7 @@ class _WitnessProgram:
         problem = _case_problem(proc, case, clauses, self.gate.target)
         disagreement = None
         if requires_are_evaluated and clauses[TRUE] and not (clauses[FALSE] or clauses[UNDEFINED] or clauses[UNSURE]):
-            disagreement = proved_but_false(clauses[BROKEN][0]) if clauses[BROKEN] else self.crash(index, case, proc)
-        if disagreement is not None and not is_certain(self.gate, self.work, disagreement):
-            disagreement = None
+            disagreement = self.disagreement(index, case, proc, clauses[BROKEN])
         return CaseWitness(case.name, tuple(clauses[TRUE]), problem, disagreement)
 
 

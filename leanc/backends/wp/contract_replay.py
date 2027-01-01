@@ -15,7 +15,7 @@ from leanc.backends.wp.native_builds import (
     run_program, runtime_text, sanitizer_report,
 )
 from leanc.backends.wp.precondition_witness import witness_precondition
-from leanc.foundation.runner import Limits
+from leanc.foundation.runner import Limits, ProcResult
 from leanc.rules.clang_nodes import Unit
 
 RUNTIME_SOURCE, MISREAD_CLAUSES = "contract_inputs.c", "e_acsl_clauses.h"
@@ -35,7 +35,7 @@ DISAGREE = (
     "the proof and the compiled program disagree: {0}, which satisfies every requires clause of {1}(), {2}; write the code or the "
     "clause in another way, or correct the one that is wrong"
 )
-DOUBTFUL = "a call seemed to disagree, but the contract holds a term that E-ACSL is known to evaluate wrongly"
+DOUBTFUL = "a call {}, which does not count: the contract holds a term that E-ACSL is known to evaluate wrongly"
 NO_RESULT = "the generated calls gave no result"
 
 
@@ -46,6 +46,7 @@ class Replay:
     calls_with_sanitizers: int = 0
     ensures_evaluated: int = 0
     ensures: int = 0
+    doubt: str | None = None
     input: str | None = None
     disagreement: Disagreement | None = None
 
@@ -70,9 +71,14 @@ class _ContractReplay:
             (directory / name).write_text(text, encoding="utf-8")
         return [directory / name for name in texts if name.endswith(".c")]
 
-    def run(self, program: str, *arguments: str) -> tuple[dict[str, str], Disagreement | None]:
-        proc = run_program(self.gate, self.work / program, f"contract-replay-{program}", arguments, self.limits.timeout_s)
-        return dict(re.findall(rf"^{self.marker} (\w+) (.*)$", proc.stderr, re.MULTILINE)), sanitizer_report(self.gate, proc)
+    def run(self, program: str, *arguments: str) -> ProcResult:
+        return run_program(self.gate, self.work / program, f"contract-replay-{program}", arguments, self.limits.timeout_s)
+
+    def printed(self, proc: ProcResult, word: str) -> list[str]:
+        return re.findall(rf"^{self.marker} {word} (.*)$", proc.stderr, re.MULTILINE)
+
+    def is_certain(self, found: Disagreement) -> bool:
+        return is_certain(self.gate, self.work, found)
 
     def checked_calls(self, seen_by_frama_c: dict[str, str]) -> tuple[Replay, str]:
         gate, work = self.gate, self.work
@@ -89,28 +95,35 @@ class _ContractReplay:
         evaluated, requires = requires_clauses(gate, work, seen_by_frama_c)
         if evaluated < requires:
             return Replay(CLAUSES_LEFT_OUT.format(evaluated, requires)), ""
-        printed, _ = self.run(CHECKED)
-        if "calls" not in printed:
+        proc = self.run(CHECKED)
+        if not self.printed(proc, "calls"):
             return Replay(NO_RESULT), ""
-        calls, not_allowed, undecided, ensures = map(int, printed["calls"].split())
-        broken = proved_but_false(printed["broken"]) if "broken" in printed else None
-        problem = None if broken or "+" in printed["allowed"] else NONE_ALLOWED.format(not_allowed, undecided)
-        written = clauses_written(gate, seen_by_frama_c, "ensures")
-        return Replay(problem, calls, 0, ensures, written, printed.get("input"), broken), printed["allowed"]
+        calls, not_allowed, undecided, ensures = map(int, self.printed(proc, "calls")[0].split())
+        (allowed,) = self.printed(proc, "allowed")
+        found = Replay(None if "+" in allowed else NONE_ALLOWED.format(not_allowed, undecided), calls, 0, ensures, clauses_written(gate, seen_by_frama_c, "ensures"))
+        broken = dict(zip(map(proved_but_false, self.printed(proc, "broken")), self.printed(proc, "input")))
+        for clause in filter(self.is_certain, broken):
+            return replace(found, input=broken[clause], disagreement=clause), allowed
+        return replace(found, doubt=next((DOUBTFUL.format(clause.what) for clause in broken), None)), allowed
 
     def replay(self, seen_by_frama_c: dict[str, str]) -> Replay:
         found, allowed = self.checked_calls(seen_by_frama_c)
-        if found.problem is None and found.disagreement is None:
-            sources = self.write_sources(SANITIZED, input_sources(self.gate, self.gate.snapshot) or {})
-            problem = build_with_sanitizers(self.gate, self.work, self.limits, [str(source) for source in sources])
-            printed, report = self.run(SANITIZED, allowed) if problem is None else ({}, None)
-            if "calls" not in printed:
-                return replace(found, problem=problem or NO_RESULT)
-            returned = int(printed["calls"].split()[0])
-            found = replace(found, calls_with_sanitizers=returned, input=printed.get("input"), disagreement=report)
-        if found.disagreement is not None and not is_certain(self.gate, self.work, found.disagreement):
-            return Replay(DOUBTFUL)
-        return found
+        if found.problem is not None or found.disagreement is not None:
+            return found
+        sources = self.write_sources(SANITIZED, input_sources(self.gate, self.gate.snapshot) or {})
+        problem = build_with_sanitizers(self.gate, self.work, self.limits, [str(source) for source in sources])
+        if problem is not None:
+            return replace(found, problem=problem)
+        proc = self.run(SANITIZED, allowed)
+        inputs = self.printed(proc, "input")
+        report = sanitizer_report(self.gate, proc) if inputs else None
+        if report is not None and not self.is_certain(report):
+            return replace(found, problem=DOUBTFUL.format(report.what))
+        if report is not None:
+            return replace(found, input=inputs[0], disagreement=report)
+        if not self.printed(proc, "calls"):
+            return replace(found, problem=NO_RESULT)
+        return replace(found, calls_with_sanitizers=int(self.printed(proc, "calls")[0].split()[0]))
 
 
 def replay_contract(gate: WpGate, seen_by_frama_c: dict[str, str]) -> Replay:
