@@ -10,7 +10,6 @@ from leanc.rules.initialisers import without_digraphs
 
 __all__ = ["DECLARED_AGAIN", "DEFINED_IN_PASSING", "refuse_reused_tags"]
 
-BLOCKS = frozenset({FUNCTION_BODY_KIND, "ForStmt"})
 DECLARED_AGAIN = (
     "`{tag}` is declared as a new type here, but CBMC takes the type of that name from outside until the new definition; give the inner type a "
     "name of its own"
@@ -28,7 +27,7 @@ def _tags_declared_again(root: dict) -> Iterator[dict]:
     pending: list[tuple[dict, set[str]]] = [(root, set())]
     while pending:
         node, tags = pending.pop()
-        if node["kind"] in BLOCKS:
+        if node["kind"] == FUNCTION_BODY_KIND:
             tags = set(tags)
         elif node["kind"] == RECORD_DECL and "name" in node:
             if node["name"] in tags and not node.get("completeDefinition") and "previousDecl" not in node:
