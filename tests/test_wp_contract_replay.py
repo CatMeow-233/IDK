@@ -316,6 +316,8 @@ def test_a_condition_in_front_of_a_block_of_e_acsl_is_computed_exactly(after, is
     (r"(u32)\\old(n) < 3", 1, True, False),
     (r"(u32)(\\old(n) * 2) < 3 || (long)k < 1", 1, True, False),
     ("k == 1 <==> (u32)n < 3", 2, True, False),
+    ("0 <= (u32)n < 3", 2, True, False),
+    ("0 <= k < 5 && (u32)n < 3", 2, True, True),
     ("(u32)n < 3", 2, True, True),
     ("(u32)n.k < 3", 1, True, True),
     ("k > -1", 1, False, False),
@@ -325,6 +327,14 @@ def test_a_cast_is_kept_if_a_clause_writes_it(clause, times, keeps, doubtful):
     code = "typedef unsigned int u32;\n" + GENERATED.replace("{code}", statements)
     assert ("(unsigned int)n < 3U * leanc_one * m" in with_exact_arithmetic(code)) is keeps
     assert may_be_misread(code, []) is doubtful
+
+
+def test_a_cast_that_another_clause_saves_raises_no_doubt():
+    clauses = ('d.pred_txt = "(u32)n < 3"; d.kind = "Precondition"; __e_acsl_assert((unsigned int)n < 3U, &d);',
+               'd.pred_txt = "(u32)\\\\old(n) < 3"; d.kind = "Postcondition"; __e_acsl_assert(__gen_e_acsl_at < 3U, &d);')
+    saved = "unsigned int __gen_e_acsl_at; __gen_e_acsl_at = (unsigned int)n;"
+    code = "typedef unsigned int u32;\n" + GENERATED.replace("{code}", " ".join([saved, *clauses]))
+    assert not may_be_misread(code, [r"(u32)\old(n) < 3"]) and "__int128 __gen_e_acsl_at; __gen_e_acsl_at = (unsigned int)n;" in with_exact_arithmetic(code)
 
 
 def test_a_negative_number_that_became_a_large_one_is_told():

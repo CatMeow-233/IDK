@@ -30,9 +30,10 @@ GENERATED_PART_OF_A_NAME_RE = re.compile(rf"^{GENERATED_PREFIX}|_\d+$")
 OLD_VARIABLE_RE = re.compile(r"\\old\((\w+)\)")
 SAVED_VALUE_RE = re.compile(rf"({GENERATED_PREFIX}at(?:_\d+)?) = ([^;]*);")
 PARAMETERS_RE = re.compile(rf"(?<={GENERATED_PREFIX})(\w+?)(?:_\d+)?\([^;{{]*")
+DECLARATION_RE = re.compile(rf"(?:^|(?<=;))[\w\s*]+{GENERATED_PREFIX}\w+;")
 SAVED_NAME_RE = re.compile(rf"{GENERATED_PREFIX}at(?:_\d+)?\b")
 CLAUSE_RE = re.compile(r'\.pred_txt = "((?:[^"\\]|\\.)*)"')
-EVALUATED_TWICE = "<==>"
+EVALUATED_TWICE_RE = re.compile(r".*<==>.*|(?<![-<>])[<>]=?[^<>&|=]*(?=[<>]=?)", re.DOTALL)
 TYPES_OF_LARGE_NUMBERS = {"__gmpz_init_set_si": "long", "__gmpz_init_set_ui": "unsigned long"}
 ESCAPE_RE = re.compile(r"\\(.)")
 EVALUATES_A_CLAUSE_RE = re.compile(r'\.kind = "(?!RTE")')
@@ -124,8 +125,8 @@ class _Function:
         conditions = self.conditions if CHOOSES_A_BEHAVIOR in text else []
         texts = [*([] if self.evaluates_a_clause else self.code.definitions), *conditions, *(OLD_VARIABLE_RE.sub(r"\1", clause) for clause in clauses)]
         written = self.casts(*texts)
-        again = self.casts(*(text for text in texts if EVALUATED_TWICE in text))
-        statements = SAVED_VALUE_RE.sub("", self.statements(text))
+        again = self.casts(*(part for text in texts for part in EVALUATED_TWICE_RE.findall(text)))
+        statements = DECLARATION_RE.sub("", SAVED_VALUE_RE.sub("", self.statements(text)))
         statements += ";".join(self.saved.get(name, "") for name in sorted(set(SAVED_NAME_RE.findall(statements))))
         found = self.casts(statements)
         unmatched = {cast[0] for cast, times in written.items() if found[cast] not in (times, times + again[cast]) or (cast[0], "") in found}
