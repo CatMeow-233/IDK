@@ -95,7 +95,7 @@ def _reads_no_variable(value: dict, read: EvaluatedCode) -> bool:
     if read.value(value) is not None:
         return True
     is_an_address = value.get("castKind") == ARRAY_DECAY or value.get("opcode") == ADDRESS_OF
-    is_a_constant = value["kind"] in PARTS_OF_A_CONSTANT and value.get("castKind") != FLOAT_TO_INTEGER and not variable_size_in(value.get("argType") or {})
+    is_a_constant = value["kind"] in PARTS_OF_A_CONSTANT and value.get("castKind") != FLOAT_TO_INTEGER
     return (is_an_address or is_a_constant) and all((is_an_address and part["kind"] == REFERENCE) or _reads_no_variable(part, read) for part in children(value))
 
 
@@ -115,7 +115,7 @@ def _refuse_a_shared_declaration(declared: list[dict], read: EvaluatedCode, code
     for array, other in product(arrays, variables):
         length = _NAME_RE.findall(read.text.encode("utf-8")[end_of_the_name(array) : end_offset(array)].decode("utf-8"))
         is_behind = end_of_the_name(array) < end_of_the_name(other)
-        is_taken_early = other is not array and ((other.get("init") and other["name"] in length) or not _keeps_its_value(other, read))
+        is_taken_early = (other.get("init") and other["name"] in length) or not _keeps_its_value(other, read)
         if is_taken_early or (is_behind and _takes_the_length_away(other, code)):
             raise MisreadCode(SHARED_DECLARATION.format(array=array["name"], name=other["name"]), source_offset(array))
 

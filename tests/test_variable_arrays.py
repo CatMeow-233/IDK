@@ -34,7 +34,7 @@ VARIABLES = {
     "rows of a constant length": ("", f"{KNOWN}char a[n][3]; for (long i = 0; i < n; i++) a[i][1] = i; int x = 2; if (n == 4) x = a[2][1];", "x == 2", "x != 2", UNKNOWN),
     "two arrays in one declaration": (SUM, f"{KNOWN}char b[n + 1], a[n]; {FILL}b[n] = 5; if (n == 4) a[2] = 9;", "sum(a, n) == n + (n == 4 ? 8 : 0) && b[n] == 5", "sum(a, n) == n", LOST),
     "a length that the program does not compare": (SUM, f"{SIZES}char a[n]; {FILL}a[at] = 3;", "sum(a, n) == (int)n + 2", "sum(a, n) == (int)n", RIGHT),
-    "numbers in the declaration of the array": (SUM, f"{SIZES}char k __attribute__((unused)) = -1, a[n], j = 2 * 2; {FILL}a[at] = 3;", "sum(a, n) == (int)n + 2 && k + j == 3", "sum(a, n) == (int)n", RIGHT),
+    "numbers in the declaration of the array": (SUM, f"{SIZES}char none __attribute__((unused)), k = -1, a[n], j = 1 << 2; {FILL}a[at] = 3;", "sum(a, n) == (int)n + 2 && k + j == 3", "sum(a, n) == (int)n", RIGHT),
     "lists, texts and addresses in the declaration of the array": (
         SUM, f"{SIZES}char size = sizeof(int), *last = (void *)0, a[n], *first = a, k[2] = {{0, 3}}, text[] = \"ab\"; {FILL}first[at] = 3;",
         "sum(a, n) == (int)n + 2 && k[1] + text[1] + size == 7 + 'b' && !last", "sum(a, n) == (int)n", RIGHT,
@@ -141,6 +141,13 @@ def test_a_cast_or_a_size_behind_the_array_ends_the_gate(tmp_path, beside):
     problem = checked_text(tmp_path, behind, ()).text
     assert is_misread_at(problem, 4, SHARED_DECLARATION.format(array="a", name="k")), problem
     assert ": FAILURE" not in cbmc_output(tmp_path, converted(tmp_path, in_front))
+
+
+@pytest.mark.parametrize("declared", ["a[n], b = v", "a[n], b[1] = {v}", "a[n], b = 2.5", "b = sizeof(int[n++]), a[n]"])
+def test_only_a_value_that_reads_no_variable_may_stand_beside_the_array(tmp_path, declared):
+    text = f"{START}int main(void) {{ int v = 1; long n = 4; int {declared}; return 0; }}\n"
+    problem = checked_text(tmp_path, text, ()).text
+    assert is_misread_at(problem, 3, SHARED_DECLARATION.format(array="a", name="b")), problem
 
 
 def test_cbmc_reads_other_rows_wrong_and_stops_at_a_pointer_to_them(tmp_path):
