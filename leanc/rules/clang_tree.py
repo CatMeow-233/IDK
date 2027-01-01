@@ -100,6 +100,7 @@ _BRACE_RE = re.compile(r"[{}]|<%|%>")
 _INTEGER_RE = re.compile(r"-?[0-9]+")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b\s*")
 _BEGIN_OF_A_TYPEOF_RE, _NAMED_CODE_RE = re.compile(rf"\b{TYPE_OF} ?\("), re.compile(rf"{CODE_IN_A_TYPE}((?:[0-9a-f]{{2}})+)")
+_WHOLE_ARRAY_RE = re.compile(r"\(\(__typeof__\((&\w+)\)\)\w+\)")
 _PARENTHESIS_OR_TEXT_RE = re.compile(r""""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[()]""")
 
 
@@ -263,7 +264,8 @@ def shortened(code: str) -> str:
 
 
 def shown_code(text: str, node: dict) -> str:
-    return shortened(text.encode("utf-8")[source_offset(node) : end_offset(node)].decode("utf-8", "replace"))
+    code = text.encode("utf-8")[source_offset(node) : end_offset(node)].decode("utf-8", "replace")
+    return shortened(_WHOLE_ARRAY_RE.sub(r"\1", code))
 
 
 def _definition_at(code: str, start: int) -> str:

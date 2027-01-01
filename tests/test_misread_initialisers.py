@@ -70,6 +70,7 @@ FIRST_VALUE_REPEATED = {
     "a_zero_that_is_replaced": ("struct row v", "{0, .a = 5}", "v.a[6]"),
     "a_negative_zero": ("struct { double a[1001]; } v", "{-0.0}", "__builtin_signbit(v.a[5]) != 0"),
     "a_member_behind_another": ("struct sheet v", "{7, 1, 2}", "v.in.a[5]"),
+    "a_member_behind_the_address_of_an_array": ("struct { struct pair (*all)[2]; int a[1001]; } v", "{&pairs, 1}", "v.a[5]"),
     "a_member_without_braces": ("struct sheet v[2]", "{[1].in.a = 1, 2}", "v[1].in.a[5]"),
     "the_second_row": ("int v[2][1001]", "{{1}, 2}", "v[1][5]"),
     "a_row_with_an_index": ("int v[2][1001]", "{[1] = 1}", "v[1][5]"),
