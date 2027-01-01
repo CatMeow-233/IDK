@@ -139,6 +139,13 @@ RIGHT = {
                                  "    for (i = (int)n - 1; i >= 0; i--) a[i] = 0;", "", "", 1),
     "pointers-to-constants": ("int f(const char *const names[], int n)", "requires \\valid_read(names + (0 .. 1)) && 0 <= n <= 1; assigns \\nothing; "
                               "ensures \\result == 1 <==> names[n] == \\null;", "return names[n] == 0;", "", "", 1),
+    "cast-given-to-a-logic-function": ("int f(int a, long l)", "assigns \\nothing; ensures \\result == a; ensures a < 0 ==> sum(l + a, (size_t)a) > l + 4294967296;",
+                                       "return a;", f"{INTEGERS}\n{SUM}", "", 2),
+    "assertions-in-the-body": ("int f(unsigned u, unsigned char c, size_t v)", "assigns \\nothing; ensures \\result == 0;",
+                               "/*@ assert sum(u / -3, 5) <= 5; */\n    /*@ assert 0 <= (size_t)(c - v); */\n    /*@ assert c < 2 || (c / 2) * u >= u; */\n    return 0;", f"{INTEGERS}\n{SUM}", "", 1),
+    "contract-behind-a-pointer": ("int f(int n)", "requires -9 <= n <= 9; assigns \\nothing; ensures \\result == n + 1;",
+                                  "int (*g)(int) = next;\n    /*@ calls next; */\n    return g(n);", "",
+                                  "/*@ requires -99 <= v <= 99; assigns \\nothing; ensures \\result == v + 1; */\nstatic int next(int v) { return v + 1; }", 1),
     "cast-in-a-conditional": ("int f(int a, int b)", "assigns \\nothing; ensures \\result == a; ensures (b > 0 ? (size_t)a : a - b) >= 0 || b <= 0;",
                               "return a;", INTEGERS, "", 2),
     "cast-with-a-minus": ("int f(size_t v, int n)", "assigns \\nothing; ensures \\result == n; ensures v != 9223372036854775808 || -(int64_t)v >= n;",
@@ -206,18 +213,16 @@ MISREAD = {
                                "behavior high: assumes x > LIMIT; ensures \\result == 1;", "return x > LIMIT;", "#define LIMIT 0.1f"),
     "written-cast": ("int f(int a, unsigned u)", "assigns \\nothing; ensures \\result == 1 <==> a < u && (unsigned)a < 4294967296;",
                      "return a < 0 || (unsigned)a < u;", ""),
-    "cast-given-to-a-logic-function": ("int f(int a, long l)", "assigns \\nothing; ensures \\result == a; ensures a < 0 ==> sum(l + a, (size_t)a) > l + 4294967296;",
-                                       "return a;", f"{INTEGERS}\n{SUM}"),
     "cast-beside-a-comparison": ("int f(int n, unsigned cap)", "assigns \\nothing; ensures \\result == 1 <==> n < cap && (unsigned)n >= 0;",
                                  "return n < 0 || (unsigned)n < cap;", ""),
     "cast-to-its-own-type": ("int f(unsigned a, int n)", "assigns \\nothing; ensures \\result == 1 <==> (unsigned)a > n;", "return n < 0 || a > (unsigned)n;", ""),
     "logic-function-of-two-types": ("int f(int a, unsigned u, unsigned long v)", "requires a <= u && v > 0; assigns \\nothing; ensures middle(a, u) < v; "
                                     "ensures middle(a, u) < 1;", "return 0;", MIDDLE),
 }
-E_ACSL_STATEMENT = "__gen_e_acsl_and = (unsigned int)n < 3U * m + n / 2 + sizeof(unsigned int) + ((int (*)(int))g == 0);"
+E_ACSL_STATEMENT = "__gen_e_acsl_and = (unsigned int)n < 3U * m + n / 2 + sizeof(unsigned int) + ((int (*)(int))g == 0) - ~ (- k);"
 EXACT_STATEMENT = (
     "__gen_e_acsl_and = (__int128)n < 3U * leanc_one * m + leanc_zero + n * leanc_one / 2 + leanc_zero + sizeof(unsigned int) + leanc_zero + "
-    "((int (*)(int))g == 0);"
+    "((int (*)(int))g == 0) + leanc_zero - ~ (__int128)(- leanc_one * k);"
 )
 LAST_LINE = "  return __retres;\n}\n"
 GENERATED = "int __gen_e_acsl_f(struct box b, int n)\n{\n  __e_acsl_store_block((void *)(& b),16UL);\n  __retres = f(b,n);\n  {code}\n" + LAST_LINE
@@ -288,6 +293,12 @@ def test_the_annotations_are_computed_exactly_and_the_program_as_written():
     assert with_exact_arithmetic(PROGRAM.replace("{code}", E_ACSL_STATEMENT)).endswith(PROGRAM.replace("{code}", EXACT_STATEMENT))
 
 
+def test_a_logic_function_takes_and_computes_exact_numbers():
+    code = "/*@ logic integer sum(integer x, integer y) = x + y; */\nint __gen_e_acsl_sum(int x, long y);\n\nint __gen_e_acsl_sum(int x, long y)\n{\n  int __retres = x + y;\n"
+    exact = with_exact_arithmetic(f"{code}{LAST_LINE}")
+    assert exact.count("int __gen_e_acsl_sum(__int128 x, __int128 y)") == 2 and "int __retres = leanc_fits(int, x + leanc_zero + y);" in exact
+
+
 @pytest.mark.parametrize("after, is_exact", [
     ("{ int __gen_e_acsl_or; }", True),
     ("; else { __gen_e_acsl_forall = 0; }", True),
@@ -313,21 +324,21 @@ def test_a_cast_is_kept_if_a_clause_writes_it(clause, times, keeps, doubtful):
     statements = f'd.pred_txt = "{clause}"; d.kind = "Precondition"; {E_ACSL_STATEMENT * times}'
     code = "typedef unsigned int u32;\n" + GENERATED.replace("{code}", statements)
     assert ("(unsigned int)n < 3U * leanc_one * m" in with_exact_arithmetic(code)) is keeps
-    assert may_be_misread(code, set(), [], "", "") is doubtful
+    assert may_be_misread(code, []) is doubtful
 
 
 def test_a_negative_number_that_became_a_large_one_is_told():
     code = GENERATED.replace("{code}", 'd.pred_txt = "{clause}"; d.kind = "Precondition"; __gen_e_acsl_and = k > 4294967295U;')
-    assert may_be_misread(code.replace("{clause}", "k > -1"), set(), [], "", "")
-    assert not may_be_misread(code.replace("{clause}", "k > (unsigned int)(-1)"), set(), [], "", "")
-    assert not may_be_misread(code.replace("{clause}", "k > -1 && k < 4294967295"), set(), [], "", "")
+    assert may_be_misread(code.replace("{clause}", "k > -1"), [])
+    assert not may_be_misread(code.replace("{clause}", "k > (unsigned int)(-1)"), [])
+    assert not may_be_misread(code.replace("{clause}", "k > -1 && k < 4294967295"), [])
 
 
 def test_a_cast_raises_a_doubt_only_about_its_own_clause():
     unsure, sure = r"(u32)k\n< \\old(m)", r"\\old(n) < 3"
     checks = (f'd.pred_txt = "{clause}"; d.kind = "Postcondition"; {E_ACSL_STATEMENT} __e_acsl_assert(__gen_e_acsl_and, &d);' for clause in (unsure, sure))
     code = "typedef unsigned int u32;\n" + GENERATED.replace("{code}", "\n  ".join(checks))
-    told = [may_be_misread(code, set(), [clause], "", "") for clause in (r"(u32)k < \old(m)", r"\old(n) < 3", "")]
+    told = [may_be_misread(code, [clause]) for clause in (r"(u32)k < \old(m)", r"\old(n) < 3", "")]
     assert told == [True, False, False]
     assert with_exact_arithmetic(code).count("(unsigned int)n") == with_exact_arithmetic(code).count("(__int128)n") == 1
 
@@ -335,16 +346,9 @@ def test_a_cast_raises_a_doubt_only_about_its_own_clause():
 def test_a_cast_of_a_definition_is_told_only_for_logic_functions():
     logic = "/*@ logic integer low(integer x) = (unsigned int)x; */\nint g(void)\n{\n  return 0;\n}\n"
     code = logic + GENERATED.replace("{code}", E_ACSL_STATEMENT)
-    assert "(unsigned int)n < 3U * leanc_one * m" in with_exact_arithmetic(code) and may_be_misread(code, set(), [], "", "")
+    assert "(unsigned int)n < 3U * leanc_one * m" in with_exact_arithmetic(code) and may_be_misread(code, [])
     contract = logic + GENERATED.replace("{code}", f'd.kind = "Postcondition"; {E_ACSL_STATEMENT}')
-    assert "(__int128)n < 3U * leanc_one * m" in with_exact_arithmetic(contract) and not may_be_misread(contract, set(), [], "", "")
-
-
-def test_a_warning_of_gcc_counts_in_the_contracts_and_beside_the_clause():
-    code = GENERATED + PROGRAM.replace("{code}", 'd.file = "src/f.c"; d.line = 7;')
-    warned = len(GENERATED.splitlines()) + 3
-    assert may_be_misread(code, {3}, [], "", "") and not may_be_misread(code, {warned}, [], "src/f.c", "8")
-    assert may_be_misread(code, {warned}, [], "src/f.c", "7")
+    assert "(__int128)n < 3U * leanc_one * m" in with_exact_arithmetic(contract) and not may_be_misread(contract, [])
 
 
 def test_without_a_sandbox_no_call_is_generated(tmp_path, needs_framac):

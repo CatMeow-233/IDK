@@ -22,9 +22,6 @@ E_ACSL_TEST = "e-acsl-test"
 CHECKED, SANITIZED = "checked", "sanitized"
 EXPIRED = "the time for this check was used up"
 KEEPS_ARRAY_READS = "--no-constfold"
-STOPS_AT_AN_OVERFLOW = "-fsanitize=signed-integer-overflow -fsanitize-undefined-trap-on-error"
-WARNS_ABOUT_SIGNS = "-Wsign-compare -Wsign-conversion"
-WARNING_RE = re.compile(rf"/{CHECKED}\.c:(\d+):\d+: warning: .*\[-W(?:sign-|int-conversion)")
 KEEPS_BEHAVIORS_ABOUT_NAN = "-warn-special-float none"
 ENDS_ON_BOOLEAN_CELLS = "-no-warn-invalid-bool"
 TERMS = "is_finite|is_NaN|valid_string|valid_read_string"
@@ -61,7 +58,6 @@ PLACED_CLAUSE_RE = re.compile(r"((.*?):\d+) (.*)")
 class Disagreement:
     file: str | None
     what: str
-    place: str = ""
     clause: str = ""
 
 
@@ -110,7 +106,7 @@ def build_with_e_acsl(
         return _problem(E_ACSL_COMPILER, proc)
     generated.write_text(with_exact_arithmetic(generated.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
     build = [
-        "--compile-only", f"--cpp-flags={language} {STOPS_AT_AN_OVERFLOW} {WARNS_ABOUT_SIGNS} {flags}",
+        "--compile-only", f"--cpp-flags={language} {flags}",
         f"--external-assert={' '.join(map(str, checks))}", f"--oexec-e-acsl={work / CHECKED}", str(generated),
     ]
     return _problem(E_ACSL_COMPILER, gate.invoke(f"{work.name}-build", E_ACSL_COMPILER, [E_ACSL_COMPILER, "--quiet", *build], limits, cwd=project))
@@ -118,9 +114,7 @@ def build_with_e_acsl(
 
 def is_certain(gate: WpGate, work: Path, found: Disagreement) -> bool:
     code = (work / f"{CHECKED}.c").read_text(encoding="utf-8")
-    warnings = {int(number) for number in WARNING_RE.findall((gate.raw_root / f"{work.name}-build.log").read_text(encoding="utf-8"))}
-    file, _, line = found.place.rpartition(":")
-    return not may_be_misread(code, warnings, [found.clause, *(check[0] for check in _requires_checked(code, gate.target))], file, line)
+    return not may_be_misread(code, [found.clause, *(check[0] for check in _requires_checked(code, gate.target))])
 
 
 def build_with_sanitizers(gate: WpGate, work: Path, limits: Limits, sources: Sequence[str]) -> str | None:
@@ -152,7 +146,7 @@ def run_program(
 
 def proved_but_false(reported: str) -> Disagreement:
     place, file, clause = PLACED_CLAUSE_RE.fullmatch(reported).groups()
-    return Disagreement(file, f"makes the proved clause at {place} false, which E-ACSL reads as `{clause}`", place, clause)
+    return Disagreement(file, f"makes the proved clause at {place} false, which E-ACSL reads as `{clause}`", clause)
 
 
 def sanitizer_report(gate: WpGate, proc: ProcResult, inside: str | None = None) -> Disagreement | None:
