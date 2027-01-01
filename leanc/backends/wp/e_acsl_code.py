@@ -46,7 +46,7 @@ RETURNS_A_POINTER_RE = re.compile(r"__e_acsl_mpz_t (\w+);.*\breturn \1;", re.DOT
 STORED_RE = re.compile(r"__e_acsl_store_block(?=\(\(void \*\)\(& (\w+)\),)")
 RESULT = "__retres"
 NARROW_NAME = rf"{RESULT}|{GENERATED_PREFIX}if(?:_\d+)?"
-NARROWED_RE = re.compile(rf"(\b({NARROW_NAME}|{'|'.join(TYPES_OF_LARGE_NUMBERS)})(?: = |\(\w+,\s*))(.*)", re.DOTALL)
+NARROWED_RE = re.compile(rf"(\b({NARROW_NAME}|{'|'.join(TYPES_OF_LARGE_NUMBERS)})(?: = |\(\*?\w+,\s*))(.*)", re.DOTALL)
 NAMES_IN_A_CLAUSE = {RESULT: "\\result"}
 DEFINED_NAME_RE = re.compile(r"\b(?:logic|predicate)\b[^=;(]*?(\w+)(?:{[^}]*})?\(")
 DEFINITION_RE = re.compile(r"\s*(?:axiomatic|inductive|logic|predicate)\b")

@@ -297,6 +297,8 @@ def test_a_logic_function_takes_and_computes_exact_numbers():
     code = "/*@ logic integer sum(integer x, integer y) = x + y; */\nint __gen_e_acsl_sum(int x, long y);\n\nint __gen_e_acsl_sum(int x, long y)\n{\n  int __retres = x + y;\n"
     exact = with_exact_arithmetic(f"{code}{LAST_LINE}")
     assert exact.count("int __gen_e_acsl_sum(__int128 x, __int128 y)") == 2 and "int __retres = leanc_fits(int, x + leanc_zero + y);" in exact
+    large = with_exact_arithmetic(f"{code}  __gmpz_init_set_ui(*__retres_arg,(unsigned long)(x - (long)y));\n{LAST_LINE}")
+    assert "__gmpz_init_set_ui(*__retres_arg,leanc_fits(unsigned long, (__int128)(x + leanc_zero - (__int128)y)));" in large
 
 
 @pytest.mark.parametrize("after, is_exact", [
