@@ -48,6 +48,7 @@ IN_AN_EXPRESSION = {
     "a condition in a condition": f"if (r) while ({INNER}) {{ n = 1; }} {LATER}",
     "a statement expression": f"return ({{ if ({INNER}) {{ r = 2; }} struct s last = {{-1}}; r * 10 + (last.v < 0); }});",
     "an attribute in front of the name": f"if ({INNER}) {{ r = 1; }} struct __attribute__((unused)) s *last = (void *)&n; return r * 10 + (last->v < 0);",
+    "a directive in front of the name": f"if ({INNER}) {{ r = 1; }} struct\n#pragma GCC diagnostic push\ns last = {{-1}}; return r * 10 + (last.v < 0);",
     "an attribute in front of the type": f"if ({INNER}) {{ r = 1; }} __attribute__((unused)) {LATER}",
     "a declaration behind it": f"if ({INNER}) {{ r = 1; }} struct s *last = (void *)&n; return r * 10 + (last->v < 0);",
 }
@@ -65,7 +66,7 @@ READ_ALIKE = {
     "a parameter with the name of its type": (f"{OUTER} static int look(struct s {{ int v; }} *s) {{ return s->v < 0; }}", "int o = -3; return look((void *)&o);"),
     "a later parameter": (f"{OUTER} static int look(struct s {{ int v; }} *p, struct s *q) {{ return q->v < 0; }}", "int o = -3; return look(0, (void *)&o);"),
     "a declaration without a body": (f"int other(struct s {{ int v; }} *); {OUTER}", "struct s o = {-3}; return o.v < 0;"),
-    "a condition alone": (OUTER, f"int n = -3; struct s first = {{1}}; if ({INNER}) {{ return first.v; }} return 0;"),
+    "a condition alone": (OUTER, f"int n = -3; struct s first = {{1}}; if ({INNER}) {{ return first.v; }} struct sign {{ int v; }} last = {{2}}; return last.v;"),
     "an enumeration in a block": (OUTER, "enum e { A = 3 }; enum e *last = 0; return A + (last == 0);"),
     "a statement expression in a condition": (OUTER, f"long r = 5; if (({{ struct s {{ int v; }} n = {{-3}}; n.v < 0; }})) {{ r = 1; }} {LATER}"),
     "words in a text": (OUTER, f"long r = 5; if (*\"s {{\" == 's') r = 1; {LATER}"),
