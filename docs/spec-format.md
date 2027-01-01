@@ -148,7 +148,11 @@ smoke test 上最多讓每個 prover 各用滿 2 秒。這 2 秒是牆鐘時間�
 證明一次、每個 prover 重做一次，PASS 之後再有一次列出未經證明就採用的性質；多出的一次在重做之前核對大小常數（後兩者不執行 prover）。
 PASS 之後，若規格有 `tests` 案例，而且有沙箱（或 `--allow-unsandboxed`），再以 Frama-C 的 `e-acsl-gcc` 建置測試驅動程式與
 可編輯程式碼並執行各案例（合計最多 60 秒，隨 `--timeout-scale` 縮放），逐次計算目標函式的 `requires`：assumptions 列出哪些案例在所有子句皆為真時呼叫目標，否則寫明
-`precondition NOT witnessed` 與原因。這只是證據，不改變判決；「未見證」也不表示契約矛盾。
+`precondition NOT witnessed` 與原因。這只是證據，不改變判決；「未見證」也不表示契約矛盾。但若某個案例的呼叫滿足所有 `requires`，卻使已證明的子句為假，
+或以 sanitizer 報告結束，證明與程式不一致，判決是 `UNKNOWN`。
+接著（同樣需要沙箱，最多 120 秒，通常數秒）Lean C 依參數型別產生最多 1,000 組輸入呼叫目標函式：每次呼叫在各自的行程中執行，先以 E-ACSL 計算所有函式的標註，
+再以 AddressSanitizer 與 UndefinedBehaviorSanitizer 執行其中滿足所有 `requires` 的呼叫。標註為假或 sanitizer 報告 → `UNKNOWN`，訊息指出輸入與子句
+（`details.contract_replay`）。不算不一致的有：時限用盡、堆疊溢位、E-ACSL 不支援或已知會讀錯的子句。沒有可用輸入時判決不變，assumptions 寫明原因。
 可編輯的 C 原始碼只能包含：
 `loop invariant` / `loop assigns` / `loop variant` / `assert` / `check`、static helper 的契約（緊接在其定義之前）、
 有本體的非遞迴 `predicate`/`logic`、`lemma`。禁止：目標函式上的任何契約（Frama-C 會與批准的契約**合併**）、

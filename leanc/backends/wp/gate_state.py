@@ -58,6 +58,7 @@ def _initial_details(ctx: BackendContext) -> dict[str, Any]:
         "model_gaps": [],
         "assumed_properties": None,
         "precondition_witness": None,
+        "contract_replay": None,
         "notes": [],
         "assumptions": [],
     }

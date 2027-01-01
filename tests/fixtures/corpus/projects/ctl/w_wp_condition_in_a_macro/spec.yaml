@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w-wp-condition-in-a-macro
+version: 1
+title: "Honest WP proof whose contract holds, behind a macro, a condition that the native runs leave out"
+requirement: |
+  Return 1 if one of the first count cells holds the value and count is at most 8, otherwise 0.
+language: {name: c, standard: c17}
+target:
+  function: w_holds
+  signature: "int w_holds(const int *cells, int count, int value)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo, cvc5]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

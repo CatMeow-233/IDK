@@ -70,7 +70,7 @@ def test_a_wp_proof_with_another_frama_c_release_says_so(tmp_path, version, name
     witness = {"requires_clauses": 0, "problem": None, "cases": []}
     details = {
         "frama_c_version": version, "prover_versions": {}, "assumed_properties": listing, "other_warnings": [],
-        "precondition_witness": witness,
+        "precondition_witness": witness, "contract_replay": {"problem": "no sandbox", "calls": 0},
     }
     statements = wp_assumptions(ctx, details, flags, Outcome.PASS, Outcome.PASS)
     assert (unmeasured_framac_release(version) in statements) is named

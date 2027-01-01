@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: wr2-run-leaves-a-table
+version: 1
+title: "A proof that a shifted negative number stays an index of the table, which the call with -3 refutes"
+requirement: |
+  Return the entry of the table for the level.
+language: {name: c, standard: c17}
+target:
+  function: w_entry
+  signature: "int w_entry(int level)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

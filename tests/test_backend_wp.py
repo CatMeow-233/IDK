@@ -110,10 +110,12 @@ def test_proved_contract_passes(tmp_path, needs_framac):
     assert f"repeated every smoke test with {SMOKE_TEST_CPU_LIMIT_S} s of CPU time" in text
     assert "ALL inputs" in text and "partial correctness" in text and f"memory model {MEMORY_MODEL}" in text
     assert "x86_64" in text and "libc" in text and "alt-ergo" in text
-    assert res.invocations and {i.tool for i in res.invocations} <= {"frama-c", "ocamlfind", "why3", "clang"}
+    assert res.invocations and {i.tool for i in res.invocations} <= {
+        "frama-c", "ocamlfind", "why3", "clang", "e-acsl-gcc", "e-acsl-test", "sanitized",
+    }
     clang_runs = [i.argv for i in res.invocations if i.tool == "clang"]
     assert [Path(argv[-1]).name for argv in clang_runs] == [
-        "-dumpmachine", "impl.c", "impl.c", "-", "impl.c", "impl.c", "annotations.c"
+        "-dumpmachine", "impl.c", "impl.c", "-", "impl.c", "impl.c", "annotations.c", *(["sanitized"] if ctx.sandbox.active else []),
     ]
     assert "-ast-dump=json" in clang_runs[1] and all("-E" in argv for argv in (clang_runs[2], clang_runs[4], clang_runs[6]))
 
