@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from leanc.backends.wp import gate as wp_gate
-from leanc.backends.wp import precondition_witness
+from leanc.backends.wp import corrections, precondition_witness
 from leanc.backends.wp.assumptions import precondition_statement
 from leanc.backends.wp.verdict import first_stop
 from leanc.foundation.status import Outcome
@@ -303,7 +303,9 @@ def test_a_crash_outside_the_target_refutes_no_proof(tmp_path, needs_framac, nee
     assert "ended with signal" in case["problem"] and case["clauses"] and case["disagreement"] is None
 
 
-def test_a_case_that_refutes_the_proof_stops_the_pass(tmp_path, needs_framac, needs_bwrap):
+def test_a_case_that_refutes_the_proof_stops_the_pass(tmp_path, monkeypatch, needs_framac, needs_bwrap):
+    monkeypatch.setattr(corrections, "leanc_wp_dir", lambda: tmp_path)
+    (tmp_path / corrections.CORRECTIONS_SOURCE).write_text("", encoding="utf-8")
     contract = "/*@ requires n > 0;\n assigns \\nothing;\n ensures \\result > 0; */"
     ctx = project(tmp_path, "struct hidden;", contract.replace("n > 0", "h != \\null && n > 0"), "int f(struct hidden *h, int n)",
                   "{ (void)h; return n >> 1; }", {"one": "return f((struct hidden *)argv, 1) == 77;"})
