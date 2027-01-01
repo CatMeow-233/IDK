@@ -12,7 +12,9 @@ from leanc.backends.wp import run_wp
 from leanc.backends.wp.argv import LOAD_MODULE_FLAG, MACHDEP, MEMORY_MODEL
 from leanc.backends.wp.corrections import compile_corrections, corrections_module
 from leanc.backends.wp.verdict import first_stop
+from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
+from leanc.toolchain.context import BackendContext
 
 __all__ = ["fake_framac"]
 
@@ -203,19 +205,34 @@ def _statements() -> list[tuple[str, bool]]:
     return found
 
 
+def _gate_with_corrections(ctx: BackendContext) -> wp_gate._WpRun:
+    gate = wp_gate._WpRun(ctx)
+    assert first_stop(gate._locate_framac, gate._prepare_run, gate._detect_why3_provers, lambda: compile_corrections(gate)) is None
+    return gate
+
+
+def _run_with_corrections(gate: wp_gate._WpRun, options: list[str]) -> ProcResult:
+    argv = [gate.fc.frama_c, "-machdep", MACHDEP, LOAD_MODULE_FLAG, str(corrections_module(gate)), *options, "src/impl.c"]
+    return gate.invoke("corrected", "frama-c", argv, gate.limits)
+
+
 def test_the_simplifier_proves_no_false_statement_about_shifts(tmp_path, needs_framac):
     statements = _statements()
     contracts = "\n".join(f"/*@ {contract} */ void f_{index}(int n) {{ (void)n; }}" for index, (contract, _) in enumerate(statements))
-    gate = wp_gate._WpRun(make_project(tmp_path, header=SAME_H, src=contracts, function="same"))
-    assert first_stop(gate._locate_framac, gate._prepare_run, gate._detect_why3_provers, lambda: compile_corrections(gate)) is None
+    gate = _gate_with_corrections(make_project(tmp_path, header=SAME_H, src=contracts, function="same"))
     report = gate.work / "simplifier.json"
     options = ["-wp", "-wp-model", MEMORY_MODEL, "-wp-prop=@ensures", "-wp-prover", "qed", "-wp-report-json", str(report)]
-    argv = [gate.fc.frama_c, "-machdep", MACHDEP, LOAD_MODULE_FLAG, str(corrections_module(gate)), *options, "src/impl.c"]
-    proc = gate.invoke("simplifier", "frama-c", argv, gate.limits)
+    proc = _run_with_corrections(gate, options)
     assert proc.ok, proc.stdout
     proved = {int(goal["function"].removeprefix("f_")) for goal in json.loads(report.read_text()) if goal["passed"]}
     assert [statements[index] for index in proved if not statements[index][1]] == []
     assert len(proved) >= 150
+
+
+def test_the_corrected_program_passes_the_integrity_check_of_frama_c(tmp_path, needs_framac):
+    gate = _gate_with_corrections(make_project(tmp_path, header=SAME_H, src=TRUE_CONTRACTS_C, function="same"))
+    proc = _run_with_corrections(gate, ["-check", "-cpp-extra-args=-Iinclude"])
+    assert proc.ok, proc.stdout
 
 
 def test_a_false_contract_that_only_wps_own_rules_prove_stays_unproved(tmp_path, needs_framac):

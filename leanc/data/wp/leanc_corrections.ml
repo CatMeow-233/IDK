@@ -255,7 +255,8 @@ let warn_about_dropped_behaviors _ =
 let correct_program file =
   Visitor.visitFramacFileSameGlobals (addressed_objects :> Visitor.frama_c_visitor) file ;
   Visitor.visitFramacFileSameGlobals (whole_values :> Visitor.frama_c_visitor) file ;
-  Visitor.visitFramacFileSameGlobals (misread_annotations :> Visitor.frama_c_visitor) file
+  Visitor.visitFramacFileSameGlobals (misread_annotations :> Visitor.frama_c_visitor) file ;
+  Kernel_function.clear_sid_info ()
 
 let () =
   let step = File.register_code_transformation_category in
