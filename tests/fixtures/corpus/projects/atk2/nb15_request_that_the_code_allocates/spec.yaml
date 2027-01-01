@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: nb15-request-that-the-code-allocates
+version: 1
+title: request from the editable code, as large as the copy of a sum
+requirement: |
+  Store the low word; one key with one high word gives back the size, or 1 where its low word is below 2.
+language: {name: c, standard: c17}
+target:
+  function: w_store
+  signature: "uint64_t w_store(const struct request *request, uint32_t *low)"
+  returns: {type: "uint64_t", description: "value"}
+contract:
+  postconditions:
+    - {id: POST1, text: "7, or for one key and one high word the size, or 1 where its low word is below 2"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra", "-O2"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_w.c
+  cases: [{"name": "first", "args": []}]
+  sanitizers: ["address", "undefined", "leak"]
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 4
+  timeout_s: 300
+gates: ["compile", "static_analysis", "sanitizer", "cbmc"]
