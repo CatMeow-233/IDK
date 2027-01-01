@@ -214,6 +214,11 @@ HYPOTHESES = "[wp] src/impl.c:2: Warning: Memory model hypotheses for function '
 @pytest.mark.parametrize(("clauses", "harmless"), [
     (r"ensures \separated(\result, &i_in_memory_30);", True),
     (r"ensures \separated(p, &i_in_memory_30, &k_in_memory_7); ensures \separated(\result, &i_in_memory_30);", True),
+    (r"ensures \separated(\result, {&i_in_memory_30, &k_in_memory_31}, &n_in_memory_7);", True),
+    (r"ensures \separated( &i_in_memory_30, &s->at, {&k_in_memory_31, &n_in_memory_32} );", True),
+    (r"ensures \separated(&i_in_memory_30, {out + k | ℤ k; 0 ≤ k ≤ 1});", True),
+    (r"ensures \separated({&i_in_memory_30 + 0, p}, &calls);", False),
+    (r"ensures \separated(\result, {&i_in_memory_30, &calls});", False),
     (r"ensures \separated(\result, &calls, &i_in_memory_30);", False),
     (r"ensures \separated(\result, &i_in_memory_30, &calls);", False),
     (r"ensures \separated(\result, &i_in_memory_30); ensures \separated(\result, &calls);", False),

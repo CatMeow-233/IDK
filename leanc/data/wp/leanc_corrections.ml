@@ -143,7 +143,7 @@ let addressed_objects = object (self)
      | _ -> scope <- Some inner ; opened <- inner :: opened) ;
     Cil.DoChildrenPost (fun visited -> scope <- outer ; opened <- around ; visited)
   method! vvdec x =
-    if x.vglob && not (x.vstorage = Static && Ast_types.is_scalar x.vtype) then keep_in_memory x ;
+    if x.vglob && (x.vaddrof || not (x.vstorage = Static && Ast_types.is_scalar x.vtype)) then keep_in_memory x ;
     Cil.DoChildren
   method private through_a_temporary e =
     match self#current_func, scope with

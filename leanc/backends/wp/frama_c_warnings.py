@@ -47,8 +47,12 @@ MESSAGES_ABOUT_THE_CLAUSES_IN_USE = (
 )
 FAILED_SMOKE_TEST = "Failed smoke-test"
 HARMLESS_WP_MESSAGES = (*MESSAGES_ABOUT_AN_UNKNOWN_VALUE_OR_EFFECT, *MESSAGES_ABOUT_THE_CLAUSES_IN_USE, FAILED_SMOKE_TEST)
+ADDRESSED_PARAMETER = r"&\w+_in_memory_\d+"
+ADDRESSED_PARAMETERS = rf"(?:{ADDRESSED_PARAMETER}|\{{{ADDRESSED_PARAMETER}(?:, {ADDRESSED_PARAMETER})+\}})"
+ONE_PLACE = r"(?:[^;,{}]+|\{[^{}]*\})"
 APART_FROM_ADDRESSED_PARAMETERS_RE = re.compile(
-    r"Memory model hypotheses for function '\w+': /\*@ behavior \w+:(?: ensures \\separated\([^;&]+(?:, &\w+_in_memory_\d+)+\);)+ \*/ .*"
+    r"Memory model hypotheses for function '\w+': /\*@ behavior \w+:"
+    rf"(?: ensures \\separated\( ?(?:{ADDRESSED_PARAMETERS}, )*+{ONE_PLACE}(?:, {ADDRESSED_PARAMETERS})*+ ?\);)+ \*/ .*"
 )
 UNREADABLE_CAST = "Cast with incompatible pointers types"
 UNION_KEY = "wp:union"

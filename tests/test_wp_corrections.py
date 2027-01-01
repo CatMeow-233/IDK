@@ -41,6 +41,8 @@ FALSE_CONTRACTS = {
                   "static int *dead_local(int i) { int k = i; int *p = &k; return p; }",
     "dead_parameter": "/*@ requires \\valid(at); assigns *at; ensures **at == i; */\n"
                       "static void dead_parameter(int **at, int i) { int *p = &i; *at = p; }",
+    "dead_choice": "/*@ requires 0 <= i <= 9 && 0 <= j <= 9; assigns \\nothing; ensures *\\result == (k != 0 ? i : j); */\n"
+                   "static int *dead_choice(int i, int j, int k) { int *p = &i, *q = &j; return k ? p : q; }",
     "dead_array": "/*@ requires 0 <= i <= 9; assigns \\nothing; ensures \\result[1] == i; */\n"
                   "static int *dead_array(int i) { int k[2] = {0, i}; int *p = k; return p; }",
     "dead_block": "/*@ requires 0 <= i <= 9 && \\valid(q); assigns \\nothing; ensures \\result == q || *\\result == i; */\n"
@@ -52,6 +54,7 @@ TRUE_CONTRACTS_C = """\
 #include "add.h"
 #include <math.h>
 struct grid { int m[2][2]; };
+struct place { const char *at; int line; };
 /*@ requires 2 <= n; assigns \\nothing; ensures 1 <= \\result <= n; */
 static int half(int n) { return n >> 1; }
 /*@ requires 0 <= low < high <= 1000; assigns \\nothing; ensures low <= \\result < high; */
@@ -77,7 +80,7 @@ static int all(int v)
 /*@ assigns \\nothing; ensures \\result.m[0][1] == v && \\result.m[1][0] == 0; */
 static struct grid corner(int v) { struct grid g = {{{0, v}, {0, 0}}}; return g; }
 static int calls;
-/*@ requires \\valid(p); assigns *p, calls; ensures *p == 1 && calls == 2; */
+/*@ requires \\valid(p) && \\separated(p, &calls); assigns *p, calls; ensures *p == 1 && calls == 2; */
 static void one(int *p) { calls = 2; *p = 1; }
 /*@ requires \\valid(a + (0 .. 3)) && 0 <= b < 4; assigns \\nothing; ensures \\result == a + b && \\subset(\\result, \\union(a + (0 .. 1), a + (2 .. 3))); */
 static int *slot(int *a, int b) { return a + b; }
@@ -87,6 +90,10 @@ static void marked(int *a) { int b = 0; one(&b); *slot(a, b) = b; }
 static void skip(const char **s) { ++*s; }
 /*@ requires \\object_pointer(s) && \\valid_read(s + (0 .. 1)); assigns \\nothing; ensures \\result == s + 1; */
 static const char *second(const char *s) { skip(&s); return s; }
+/*@ requires \\valid_read(s + (0 .. 1)) && \\valid_read(t + (0 .. 1)); assigns \\nothing; ensures \\result == (k != 0 ? s + 1 : t + 1); */
+static const char *chosen_second(const char *s, const char *t, int k) { skip(&s); skip(&t); return k ? s : t; }
+/*@ requires \\valid(p) && \\valid_read(s + (0 .. 1)) && \\separated(p, s + (0 .. 1)); assigns p->at, p->line, calls; ensures p->at == s + 1 && p->line == 1; */
+static void found(struct place *p, const char *s, int line, int column) { skip(&s); one(&line); one(&column); p->at = s; p->line = line; }
 /*@ requires \\valid_read(p + (0 .. 1)); assigns \\nothing; ensures \\result == p[0]; */
 static int head(const int *p) { return p[0]; }
 /*@ requires 0 <= k <= 2; assigns \\nothing; */
