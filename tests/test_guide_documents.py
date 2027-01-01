@@ -9,7 +9,8 @@ REPO = Path(__file__).resolve().parent.parent
 TRANSLATIONS = (".zh-Hans", ".zh-Hant")
 TRANSLATED_PAGES = sorted({path.name.partition(".")[0] for path in (REPO / "docs").glob("*.zh-Han[st].md")})
 GUIDES = ("README", *(f"docs/{page}" for page in TRANSLATED_PAGES))
-DOCUMENTS = tuple(f"{guide}{language}.md" for guide in GUIDES for language in ("", *TRANSLATIONS))
+TRANSLATED_DOCUMENTS = tuple(f"{guide}{language}.md" for guide in GUIDES for language in ("", *TRANSLATIONS))
+DOCUMENTS = sorted({*TRANSLATED_DOCUMENTS, *(f"docs/{path.name}" for path in (REPO / "docs").glob("*.md"))})
 MAX_README_BYTES = 45_000
 FENCE = "```"
 HEADING_RE = re.compile(r"(#{1,6}) (.+)")
@@ -64,11 +65,14 @@ def test_a_document_has_the_same_structure_in_three_languages(guide):
     assert {language: _structure(REPO / f"{guide}{language}.md") for language in TRANSLATIONS} == dict.fromkeys(TRANSLATIONS, english)
 
 
+@pytest.mark.parametrize("document", TRANSLATED_DOCUMENTS)
+def test_a_translated_document_has_links(document):
+    assert _relative_links(REPO / document)
+
+
 @pytest.mark.parametrize("document", DOCUMENTS)
 def test_every_relative_link_leads_to_a_file_and_a_heading(document):
-    links = _relative_links(REPO / document)
-    assert links
-    assert sorted(link for link in links if _is_broken(REPO / document, link)) == []
+    assert sorted(link for link in _relative_links(REPO / document) if _is_broken(REPO / document, link)) == []
 
 
 @pytest.mark.parametrize("language", ("", *TRANSLATIONS))
