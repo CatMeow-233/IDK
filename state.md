@@ -6,9 +6,9 @@ main: d4638e9 (the owner merged #31 on GitHub on 2027-01-01 07:22Z). A pull requ
 | PR | branch | head | local branch | gate | corpus | waits for |
 |---|---|---|---|---|---|---|
 | #31 CBMC's model against the real program | claude/great-gauss-l0scdq-models | cd5c294 | camp-pr/X | pass, 14374 tests | 484 | merged by the owner 2027-01-01 07:22Z |
-| #32 141 more ways to succeed with a wrong program closed | claude/great-gauss-l0scdq-closer | 2fcea26 (main merged, same files as 23a4bc6) | camp-pr/K2 | rerun started 2027-01-01 07:56Z against d4638e9 (int/K2-m2.log); 23a4bc6 passed with 16141 tests | 707 | gate, owner's word |
-| #33 second SAT solver (CaDiCaL) | claude/great-gauss-l0scdq-solver | 50b0086 | camp-pr/S2 | pass, 16250 tests | 707 | #32, owner's word |
-| #34 fewer refusals of correct C | claude/great-gauss-l0scdq-accept | 0e33a27 | camp-pr/Y3 | pass, 16808 tests | 764 | #33, owner's word |
+| #32 141 more ways to succeed with a wrong program closed | claude/great-gauss-l0scdq-closer | 2fcea26 (main merged, same files as 23a4bc6) | camp-pr/K2 | pass on 2fcea26 against d4638e9 (2027-01-01 08:38Z), 16141 tests | 707 | owner's word |
+| #33 second SAT solver (CaDiCaL) | claude/great-gauss-l0scdq-solver | 2d24b3e (same files as 50b0086) | camp-pr/S2 | 50b0086 passed, 16250 tests; rerun against d4638e9 started 08:41Z (int/S2-m3.log) | 707 | #32, owner's word |
+| #34 fewer refusals of correct C | claude/great-gauss-l0scdq-accept | 5668c6f (same files as 0e33a27) | camp-pr/Y3 | 0e33a27 passed, 16808 tests; rerun against d4638e9 follows (int/Y3-m2.log) | 764 | #33, owner's word |
 
 The gates of #33 and #34 ran against main 569fa8c. After #32 is merged: merge main into camp-pr/S2, push, rerun the gate; then the same for #34 (camp-pr/Y3).
 
