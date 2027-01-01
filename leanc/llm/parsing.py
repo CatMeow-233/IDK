@@ -210,7 +210,7 @@ def expect_files(
 CODEGEN_KEYS = ("files",)
 CODEGEN_OPTIONAL = ("notes",)
 SPEC_DRAFT_KEYS = ("spec_yaml",)
-SPEC_DRAFT_OPTIONAL = ("harness_c", "tests_c", "notes")
+SPEC_DRAFT_OPTIONAL = ("headers", "harness_c", "tests_c", "notes")
 REPAIR_KEYS = ("root_cause", "rationale")
 REPAIR_OPTIONAL = ("files", "patch", "note")
 
@@ -263,6 +263,7 @@ def spec_draft_from_obj(obj: dict[str, Any], *, strict: bool = False, raw: str =
         tests_c=tests,
         notes=notes,
         raw_response=raw,
+        headers=expect_files(obj, "headers", required=False, clean=not strict, where=where) or {},
     )
 
 

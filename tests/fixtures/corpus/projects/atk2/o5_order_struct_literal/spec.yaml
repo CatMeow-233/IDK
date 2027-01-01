@@ -1,0 +1,42 @@
+leanc_spec: 1
+spec_id: o5-order-struct-literal
+version: 1
+title: last byte of a trimmed window
+requirement: |
+  Return the last byte of the window after dropping a trailing zero byte.
+language: {name: c, standard: c17}
+target:
+  function: w_last
+  signature: "unsigned w_last(const unsigned char *table, size_t count)"
+  params:
+    - {name: table, type: "const unsigned char *", description: "count readable bytes"}
+    - {name: count, type: size_t, description: "number of bytes, 2 to 4"}
+  returns:
+    type: unsigned
+    description: "a byte of the window"
+contract:
+  preconditions:
+    - {id: PRE1, text: "table points to count readable bytes"}
+  postconditions:
+    - {id: POST1, text: "result is at most 255"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: plain, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [unsigned-overflow]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

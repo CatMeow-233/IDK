@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: o6-order-errno
+version: 1
+title: block in the first slot
+requirement: |
+  Store a new block in the first slot, or NULL if there is no memory.
+language: {name: c, standard: c17}
+target:
+  function: w_fill
+  signature: "int w_fill(void **slots, size_t n)"
+  returns: {type: "int", description: "0 for a new block, -1 without memory"}
+contract:
+  postconditions:
+    - {id: POST1, text: "0 for a new block, -1 without memory"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 8
+  timeout_s: 300
+  malloc_may_fail: true
+gates: [compile, sanitizer, cbmc]

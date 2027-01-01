@@ -13,17 +13,27 @@ from leanc.backends.lean.theorems import TheoremResult, settle_theorem
 from leanc.foundation.status import Outcome
 from leanc.toolchain.lean import find_lean
 
-from lean_support import forge_olean, gate, module_olean, patched_source, project, tamper, theorem, unproved
+from lean_support import (
+    NEVER,
+    NEVER_SPEC,
+    SWAP_RECURSOR_RULES,
+    SWITCH,
+    forge_olean,
+    gate,
+    module_olean,
+    patched_source,
+    project,
+    tamper,
+    theorem,
+    unproved,
+)
 
 SPEC_MODULE = "Spec"
 PROOF_MODULE = "Proofs"
 FLAGGED = "true"
 UNFLAGGED = "false"
-SWITCH = "inductive Switch where | on | off\n"
 SWITCH_IS_ON = "Switch.rec (motive := fun _ => Prop) True False Switch.on"
-NEVER_SPEC = "namespace T\ndef never : Prop := False\nend T\n"
 NEVER_PROOFS = f"import Spec\nnamespace T.P\n{SWITCH}theorem never_proof : {SWITCH_IS_ON} := trivial\nend T.P\n"
-NEVER = [{"name": "never", "statement": "T.never", "proof": "T.P.never_proof"}]
 PROOF_RECURSOR = "T.P.Switch.rec"
 STARTED_SPEC = f"namespace T\n{SWITCH}def started : Prop := {SWITCH_IS_ON}\nend T\n"
 STARTED_PROOFS = "import Spec\ntheorem T.P.started_proof : T.started := trivial\n"
@@ -63,27 +73,6 @@ RECURSIVE = [
     {"name": "same_steps", "statement": "T.same_steps", "proof": "T.P.same_steps_proof"},
     {"name": "small_ack", "statement": "T.small_ack", "proof": "T.P.small_ack_proof"},
 ]
-SWAP_RECURSOR_RULES = textwrap.dedent(
-    """\
-    import Lean
-    open Lean
-
-    def swapped (flagged : Bool) (v : RecursorVal) : RecursorVal :=
-      match v.rules with
-      | [first, second] =>
-        { v with isUnsafe := flagged, rules := [{ first with rhs := second.rhs }, { second with rhs := first.rhs }] }
-      | _ => v
-
-    def main (args : List String) : IO UInt32 := do
-      let [src, dst, modName, recursor, flagged] := args | return 2
-      let (mod, _) ← readModuleData src
-      let constants := mod.constants.map fun ci => match ci with
-        | .recInfo v => if v.name == recursor.toName then .recInfo (swapped (flagged == "true") v) else ci
-        | _ => ci
-      saveModuleData dst modName.toName { mod with constants }
-      return 0
-    """
-)
 TWO_SPEC = "namespace T\ndef same : Prop := 2 = 2\nend T\n"
 TWO_PROOFS = "import Spec\ndef T.P.two : Nat := 2\ntheorem T.P.same_proof : T.same := (rfl : T.P.two = 2)\n"
 TWO = [{"name": "same", "statement": "T.same", "proof": "T.P.same_proof"}]

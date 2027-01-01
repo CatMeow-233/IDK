@@ -9,11 +9,11 @@ from cbmc_support import FIX, make_cbmc_project
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import cbmc_limits
-from leanc.backends.cbmc.operand_conversions import TREE_FLAGS
 from leanc.backends.cbmc.preprocess import PREPROCESS_FLAG, preprocess_argv, without_banner
 from leanc.backends.cbmc.program_inputs import ProgramInputs, prepare_inputs
 from leanc.backends.cbmc.text_agreement import Agreement
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, DIVERGENCE_RULE_ID, vacuity_divergence
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.loader import load_spec
 from leanc.specs.model import Spec
@@ -82,7 +82,7 @@ def test_every_example_harness_preprocesses_to_the_same_program_in_both_builds(t
     invocations = []
     inputs = prepare_inputs(ctx, cbmc_limits(ctx), invocations, with_vacuity=True)
     assert isinstance(inputs, ProgramInputs), inputs.summary
-    preprocessings = [invocation for invocation in invocations if TREE_FLAGS[-1] not in invocation.argv]
+    preprocessings = [invocation for invocation in invocations if AST_DUMP_FLAGS[-1] not in invocation.argv]
     assert len(preprocessings) == 3 * (len(spec.sources.editable) + 1)
     assert inputs.unconverted is None
     assert dict(inputs.project_text) == dict.fromkeys([*spec.sources.editable, spec.verification.harness], Agreement.SAME_TOKENS)

@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from corpus_support import make_projects, pins_for, wait_gone, write_pins
-from interrupt_support import SENDERS, assert_everything_stopped, driver_with_sleepers
-from scripts.corpus_calls import STOP_SIGNALS, communicate
+from interrupt_support import EXIT_WAIT_S, SENDERS, assert_everything_stopped, driver_with_sleepers
+from scripts.corpus_calls import REPO, STOP_SIGNALS, communicate
 
 KEYS = ["a/one", "b/two"]
 CALLS_NAME = "calls"
@@ -40,6 +40,35 @@ def runner(key, project, work):
     return Observation(key, error="child ended")
 raise SystemExit(main(["--jobs", "1"], runner=runner, check_environment=lambda work: None, repo=repo))
 """
+INTERRUPTED_AT_EVERY_LINE = """
+import os, signal, subprocess, sys
+from itertools import count
+from pathlib import Path
+from scripts import corpus_calls
+
+def lines_of_the_handler(at):
+    lines = 0
+    def second_signal(frame, event, arg):
+        nonlocal lines
+        lines += event == "line"
+        if event == "line" and lines == at:
+            signal.raise_signal(signal.SIGINT)
+        return second_signal
+    child = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    corpus_calls._CHILDREN.live = {child}
+    corpus_calls._kill_tree = subprocess.Popen.kill
+    with corpus_calls.children_stopped_on_signals():
+        sys.settrace(second_signal)
+        try:
+            corpus_calls._on_stop_signal(signal.SIGTERM, None)
+        except corpus_calls.CorpusInterrupted:
+            sys.settrace(None)
+            assert child.wait(10) == -signal.SIGKILL
+            return lines
+    raise SystemExit(f"no exception with the second signal at line {at}")
+
+print(next(at for at in count(1) if lines_of_the_handler(at) < at))
+"""
 
 
 @pytest.mark.parametrize("send", SENDERS)
@@ -54,6 +83,12 @@ def test_signal_kills_children_cancels_pending_and_removes_work(tmp_path, send, 
     assert "CORPUS" not in out and f"interrupted by {signal.Signals(signum).name}" in err
     assert (record / CALLS_NAME).read_text(encoding="utf-8").split() == KEYS[:1]
     assert not (record / SECOND_NAME).exists()
+
+
+def test_a_second_signal_at_any_line_of_the_stop_does_not_hang_it():
+    argv = [sys.executable, "-c", INTERRUPTED_AT_EVERY_LINE]
+    done = subprocess.run(argv, cwd=REPO, capture_output=True, text=True, timeout=EXIT_WAIT_S, check=False)
+    assert done.returncode == 0 and int(done.stdout) > 10, done.stdout + done.stderr
 
 
 def _running(program: Path) -> list[int]:

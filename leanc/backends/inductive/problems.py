@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.library_models import RefusedCall
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -22,6 +24,7 @@ class BuildProblem:
     details: tuple[str, ...] = ()
     location: Location | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
+    refused_calls: tuple[RefusedCall, ...] = ()
 
     def describe(self) -> str:
         if not self.details:
@@ -37,6 +40,10 @@ def tool_error(summary: str, details: Iterable[str] = (), location: Location | N
 
 def timed_out(summary: str) -> BuildProblem:
     return BuildProblem(Outcome.TIMEOUT, Reason.GATE_TIMEOUT, summary)
+
+
+def of_the_tool(problem: ToolProblem) -> BuildProblem:
+    return timed_out(problem.summary) if problem.outcome is Outcome.TIMEOUT else tool_error(problem.summary)
 
 
 def inconclusive(reason: Reason, summary: str, details: Iterable[str] = (), location: Location | None = None) -> BuildProblem:

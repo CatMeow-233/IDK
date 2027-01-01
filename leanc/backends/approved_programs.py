@@ -283,7 +283,7 @@ class _Reader:
     def harness(self, program: _Program) -> DriverSymbols | str:
         if not self.ctx.tools.cbmc:
             return NO_CBMC
-        limits = replace(cbmc_limits(self.ctx), timeout_s=self.limits.timeout_s)
+        limits = replace(cbmc_limits(self.ctx), timeout_s=self.limits.timeout_s, busy_until=None)
         table = harness_symbol_table(self.ctx, limits, self.invocations)
         if isinstance(table, ToolProblem):
             return _problem_text(table)

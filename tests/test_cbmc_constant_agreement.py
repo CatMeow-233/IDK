@@ -248,16 +248,18 @@ VARIABLE_OFFSETS_INTO_ANOTHER_LAYOUT = {
         "#include <stdarg.h>\nstruct w_m { size_t n; va_list d[]; };\n" + VARIABLE_OFFSET.format(index="n"), "(w_f(1) - 8) / 6"
     ),
 }
-TYPES_USED_WITHOUT_A_SIZE_WORD = {
+SIZES_NO_WORD_SPELLS = {
     "distance of argument lists": Shape("#include <stdarg.h>\nstatic va_list w_args[2];", "(size_t)((char *)(w_args + 1) - (char *)w_args) / 6"),
-    "typeof of a conditional expression of narrow operands": Shape(
+}
+TYPES_NAMED_BY_A_TYPEOF = {
+    "conditional expression of narrow operands": Shape(
         "static size_t w_f(int c) { signed char a = 1, b = 2; __typeof__(c ? a : b) v = 260; return (size_t)(v / 65); }", "w_f(1)"
     ),
-    "typeof of a comparison": Shape("static size_t w_f(int c) { __typeof__(c > 0) v = 9; return (size_t)v; }", "w_f(1)"),
-    "typeof of a conditional without its middle operand": Shape(
+    "comparison": Shape("static size_t w_f(int c) { __typeof__(c > 0) v = 9; return (size_t)v; }", "w_f(1)"),
+    "conditional without its middle operand": Shape(
         "static size_t w_f(void) { signed char a = 1; __typeof__(a ?: a) v = 260; return (size_t)(v / 65); }", "w_f()"
     ),
-    "typeof of an array after a comma": Shape(
+    "array after a comma": Shape(
         "static unsigned char w_a[16];\n"
         "static size_t w_f(void) { __typeof__((0, w_a)) v[1]; return (size_t)((char *)(v + 1) - (char *)v) / 2; }",
         "w_f() & 7",
@@ -410,9 +412,17 @@ def test_a_name_the_check_inserts_is_refused_next_to_a_size(tmp_path):
     _refusal(_constants(shape.project(tmp_path)), "the name leanc_constant_0, which the constant check inserts itself")
 
 
-@pytest.mark.parametrize("name", TYPES_USED_WITHOUT_A_SIZE_WORD)
+@pytest.mark.parametrize("name", TYPES_NAMED_BY_A_TYPEOF)
+def test_the_type_a_typeof_names_is_left_to_the_word_rule(tmp_path, monkeypatch, name):
+    ctx = TYPES_NAMED_BY_A_TYPEOF[name].project(tmp_path)
+    assert run_cbmc(ctx).outcome is Outcome.INCONCLUSIVE
+    without_the_word_rule(monkeypatch)
+    assert run_cbmc(ctx).outcome is Outcome.PASS
+
+
+@pytest.mark.parametrize("name", SIZES_NO_WORD_SPELLS)
 def test_open_gap_a_size_no_word_spells_is_not_compared(tmp_path, name):
-    shape = TYPES_USED_WITHOUT_A_SIZE_WORD[name]
+    shape = SIZES_NO_WORD_SPELLS[name]
     assert clang_runs_the_index_outside_the_window(tmp_path, shape)
     res = run_cbmc(shape.project(tmp_path))
     assert res.outcome is Outcome.PASS, res.summary

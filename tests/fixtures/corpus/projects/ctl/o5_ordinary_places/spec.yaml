@@ -1,0 +1,43 @@
+leanc_spec: 1
+spec_id: o5-ordinary-places
+version: 1
+title: two hexadecimal digits in a buffer
+requirement: |
+  Append the two hexadecimal digits of a byte to the buffer and keep the byte in a block of its own.
+language: {name: c, standard: c17}
+target:
+  function: w_put
+  signature: "size_t w_put(struct w_buffer *buffer, unsigned byte, w_measure measure)"
+  params:
+    - {name: buffer, type: "struct w_buffer *", description: "room for two digits and one block"}
+    - {name: byte, type: unsigned, description: "0 to 255"}
+    - {name: measure, type: w_measure, description: "a function that measures the buffer"}
+  returns:
+    type: size_t
+    description: "the length of the buffer plus its measure"
+contract:
+  preconditions:
+    - {id: PRE1, text: "the buffer has room for two digits and one block"}
+  postconditions:
+    - {id: POST1, text: "the last two characters are the digits of the byte"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: plain, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [unsigned-overflow]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

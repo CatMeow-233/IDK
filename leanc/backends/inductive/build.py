@@ -8,7 +8,9 @@ from typing import Any
 
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
-from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, cprover_declarations
+from leanc.backends.cbmc.library_models import ARGUMENT_RULES, RefusedCall, called_library_functions, library_models
+from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
+from leanc.backends.cbmc.text_agreement import ClangView
 from leanc.backends.cbmc.vacuity_divergence import DIVERGENCE_RULE, ReachSite, reach_sites, vacuity_divergence
 from leanc.backends.inductive.annotation import (
     EditableUnit,
@@ -38,10 +40,11 @@ from leanc.backends.inductive.harness_calls import (
     return_probe_label,
     body_references,
 )
-from leanc.backends.inductive.harness_operands import converted_harness_texts
+from leanc.backends.inductive.harness_operands import converted_harness, editable_tree
 from leanc.backends.inductive.harness_implicit_int import harness_implicit_int_problem
 from leanc.backends.inductive.harness_text import ComparedHarness, harness_constant_problem, harness_text_agreement
 from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
+from leanc.backends.inductive.library_calls import refused_call_problem
 from leanc.backends.inductive.loops import GotoLoop, instrument, listed_loops, residual_loops
 from leanc.backends.inductive.preprocess import (
     PreprocessedUnit,
@@ -60,6 +63,7 @@ from leanc.backends.inductive.problems import (
 )
 from leanc.backends.inductive.program import (
     TRUSTED_HARNESS_STEM,
+    TRUSTED_LIBRARY_STEM,
     TRUSTED_MODELS_STEM,
     BuildMode,
     LinkedProgram,
@@ -67,6 +71,7 @@ from leanc.backends.inductive.program import (
     compile_editable,
     compile_trusted,
     editable_stem,
+    editable_tables,
     link_program,
     redefinition_problem,
     undeclared_problem,
@@ -76,9 +81,12 @@ from leanc.backends.inductive.steps import StepRun, ToolSteps
 from leanc.backends.inductive.symbols import claimed_problems, return_kinds
 from leanc.foundation.models import ToolInvocation
 from leanc.foundation.reasons import Reason
+from leanc.foundation.runner import Limits
 from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
+from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
+from leanc.rules.library_models import refused_models
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
 from leanc.rules.preprocessor import defined_macro_names
@@ -120,6 +128,14 @@ class InductiveBuild:
     bodiless: tuple[str, ...] = ()
     cprover: str = ""
     harness_text: str = ""
+    trees: tuple[Unit, ...] = ()
+    library: tuple[str, ...] = ()
+    limits: Limits | None = None
+    harness_view: ClangView | None = None
+
+    @property
+    def refused_calls(self) -> tuple[RefusedCall, ...]:
+        return () if self.problem is None else self.problem.refused_calls
 
     @property
     def built(self) -> bool:
@@ -130,6 +146,7 @@ class InductiveBuild:
             "cprover": self.cprover,
             "argv": dict(self.argv),
             "harness_text": self.harness_text,
+            "library_models": {"own": list(self.library), "refused": [call.detail() for call in self.refused_calls]},
             "contracts": [item.contract.location for item in self.contracts],
             "claimed_calls": [{"function": call.function, "location": call.where} for call in self.claimed_calls],
             "probes": {
@@ -288,19 +305,25 @@ class _Builder:
         if isinstance(compared, BuildProblem):
             return compared
         self.compared_harness = compared
+        self.result.harness_view = compared.view
         self.result.harness_text = compared.agreement.value
         return None
 
     def convert_operands(self) -> BuildProblem | None:
         for position, unit in enumerate(self.editable):
-            text = converted_text(self.ctx, unit.rel, unit.pp)
+            text = converted_text(self.ctx, unit.rel)
             if isinstance(text, BuildProblem):
                 return text
+            tree = editable_tree(self.steps, self.root, unit.rel, unit.pp)
+            if isinstance(tree, BuildProblem):
+                return tree
+            self.result.trees += (tree,)
             self.editable[position] = replace(unit, pp=text)
-        texts = converted_harness_texts(self.steps, self.root, self.inductive.harness, self.harness[BuildMode.VACUITY].text)
-        if isinstance(texts, BuildProblem):
-            return texts
-        for mode, text in texts.items():
+        harness = converted_harness(self.steps, self.root, self.inductive.harness, self.harness[BuildMode.VACUITY].text)
+        if isinstance(harness, BuildProblem):
+            return harness
+        self.result.trees += (harness.tree,)
+        for mode, text in harness.texts.items():
             self.harness[mode] = replace(self.harness[mode], text=text)
             problem = self.lay_out_harness(mode, text)
             if problem is not None:
@@ -344,6 +367,22 @@ class _Builder:
         self.harness_units[mode] = harness
         return [models, harness]
 
+    def library(
+        self, mode: BuildMode, tables: list[SymbolTable], units: list[Path], compiles: list[StepRun]
+    ) -> list[TrustedUnit] | BuildProblem:
+        called, defined = called_library_functions(tables)
+        if mode is BuildMode.VERIFY and called & (ARGUMENT_RULES | refused_models(called)):
+            problem = refused_call_problem(self.steps, units)
+            if problem is not None:
+                return problem
+        models = library_models(called, defined, malloc_may_fail=False)
+        if models is None:
+            return []
+        self.result.library = models.functions
+        path = write_unit(self.mode_dir(mode), TRUSTED_LIBRARY_STEM, models.text)
+        unit = compile_trusted(self.steps, mode, path, compiles, models.functions)
+        return unit if isinstance(unit, BuildProblem) else [unit]
+
     def link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:
         compiles: list[StepRun] = []
         trusted = self.trusted(mode, harness_text, compiles)
@@ -356,10 +395,16 @@ class _Builder:
             if mode is BuildMode.VACUITY and problem.reason is Reason.CONTRACT_REJECTED:
                 return tool_error(f"the vacuity build failed after the verify build succeeded: {problem.summary}")
             return problem
-        redefined = redefinition_problem(self.steps, mode, trusted, editable, compiles)
+        tables = editable_tables(self.steps, mode, editable, compiles)
+        if isinstance(tables, BuildProblem):
+            return tables
+        redefined = redefinition_problem(tables, mode, trusted)
         if redefined is not None:
             return redefined
-        return link_program(self.steps, mode, trusted, editable, self.ctx.spec.sources.editable, compiles)
+        library = self.library(mode, [*(unit.table for unit in trusted), *tables], [trusted[-1].path, *editable], compiles)
+        if isinstance(library, BuildProblem):
+            return library
+        return link_program(self.steps, mode, [*trusted, *library], editable, self.ctx.spec.sources.editable, compiles)
 
     def checked_link(self, mode: BuildMode, harness_text: str, editable_texts: list[str]) -> LinkedProgram | BuildProblem:
         program = self.link(mode, harness_text, editable_texts)
@@ -482,6 +527,7 @@ def build_inductive(ctx: BackendContext) -> InductiveBuild:
         result.problem = tool_error("missing input file(s) in the snapshot", missing)
         return result
     steps = ToolSteps.start(ctx)
+    result.limits = steps.limits
     builder = _Builder(ctx, inductive, steps, result, Path(os.path.abspath(ctx.build_dir)) / BUILD_DIR_NAME)
     result.problem = builder.build()
     result.invocations = steps.invocations

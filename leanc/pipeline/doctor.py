@@ -402,11 +402,13 @@ def _lean_check() -> Check:
     if not lean:
         return Check("lean (lean gate)", False, False, "not found", LEAN_HINT)
     ok = bool(lean.leanchecker)
+    detail = f"{lean.lean}: {lean.version_line or lean.version}" + ("; leanchecker ok" if ok else "; leanchecker MISSING")
+    detail += "; second kernel ok" if lean.has_second_kernel else "; no leanexport and con-ron: no second kernel re-checks proofs"
     return Check(
         "lean (lean gate)",
         ok,
         False,
-        f"{lean.lean}: {lean.version_line or lean.version}" + ("; leanchecker ok" if ok else "; leanchecker MISSING"),
+        detail,
         "" if ok else "the lean gate requires leanchecker (ships with Lean 4 release toolchains)",
     )
 

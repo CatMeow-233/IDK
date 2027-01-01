@@ -13,6 +13,7 @@ from leanc.backends.cbmc.constant_agreement import CLANG_FLAGS
 from leanc.backends.cbmc.text_agreement import Agreement
 from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.harness_text import CLANG_NOT_FOUND
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
 from leanc.pipeline.reason_codes import stage_reason_codes
@@ -30,6 +31,7 @@ LIBRARY_TYPE_BY_TOOL = (
     "#define __need_wint_t\n#include <stddef.h>\n#define TALLY_MOST (int)(wint_t)1000000\n"
 )
 SIZE_BOUND = "n <= (int)sizeof({}) - 21"
+SIZE_BESIDE_A_CHECKED_CONVERSION = "(int)(n * 0.5) <= (int)sizeof({}) / 2 - 11"
 SIZE_FOR_BOTH_TOOLS = f"sizeof ( va_list ) at {INDUCTIVE_HARNESS}:10 is 8 for CBMC and 24 for clang"
 REGION = "#pragma region tally\n#pragma endregion\n"
 FIRST_COMPILE = "verify compile trusted_0_models"
@@ -55,7 +57,8 @@ def _other_bound(entry: dict[str, Any]) -> None:
 def test_the_recorded_harness_has_the_same_tokens(ctx):
     build, replayer = replay_build(ctx, load_recording())
     assert build.problem is None and build.details()["harness_text"] == Agreement.SAME_TOKENS.value
-    view, *constants = [call for call in replayer.calls if call[0] == CLANG_PATH]
+    calls = [call for call in replayer.calls if call[0] == CLANG_PATH and AST_DUMP_FLAGS[-1] not in call]
+    view, *constants = calls
     assert view[-1] == INDUCTIVE_HARNESS and "-D__CPROVER__" in view
     assert len(constants) == 2 and all("-D__CPROVER__" in call and CLANG_FLAGS[0] in call for call in constants)
 
@@ -122,8 +125,9 @@ def test_a_pragma_gcc_prints_and_clang_drops_is_accepted(tmp_path):
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
-def test_a_size_in_the_harness_that_only_the_build_has_gives_no_inductive_verdict(tmp_path):
-    result = run_inductive(cbmc_checked(_with_header(tmp_path, "#include <stdarg.h>\n", SIZE_BOUND.format("va_list"))))
+@pytest.mark.parametrize("bound", [SIZE_BOUND, SIZE_BESIDE_A_CHECKED_CONVERSION])
+def test_a_size_in_the_harness_that_only_the_build_has_gives_no_inductive_verdict(tmp_path, bound):
+    result = run_inductive(cbmc_checked(_with_header(tmp_path, "#include <stdarg.h>\n", bound.format("va_list"))))
     assert result.outcome is Outcome.ERROR and SIZE_FOR_BOTH_TOOLS in result.summary, result.summary
-    build = built(_with_header(tmp_path / "same", "", SIZE_BOUND.format("long[3]")))
+    build = built(_with_header(tmp_path / "same", "", bound.format("long[3]")))
     assert build.built, build.problem

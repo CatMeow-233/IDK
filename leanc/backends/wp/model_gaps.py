@@ -8,9 +8,10 @@ from typing import Any, NamedTuple
 from leanc.backends.cbmc.constant_agreement import ran_to_its_end
 from leanc.backends.cbmc.execution import ToolProblem, auxiliary_run_problem
 from leanc.backends.cbmc.front_end_words import front_end_words
-from leanc.backends.cbmc.operand_conversions import CODE_FLAGS, MAX_DUMP_BYTES, TREE_FLAGS
+from leanc.backends.cbmc.operand_conversions import CODE_FLAGS, MAX_DUMP_BYTES
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL, preprocessed_input_argv, snapshot_file
 from leanc.backends.clang import DIAGNOSTIC_FLAGS, preprocess_argv
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.backends.wp.entered_files import without_macro_lines
 from leanc.backends.wp.gate_state import WpGate
 from leanc.foundation.runner import Limits, ProcResult
@@ -107,7 +108,7 @@ def read_types(gate: WpGate, codes: dict[str, str]) -> dict[str, EnumsOfAUnit] |
     for source, code in codes.items():
         if not mentions_a_type(code):
             continue
-        tree = _output(gate, source, _clang_run(gate, source, code, TREE_FLAGS))
+        tree = _output(gate, source, _clang_run(gate, source, code, AST_DUMP_FLAGS))
         if isinstance(tree, ToolProblem):
             return tree
         try:

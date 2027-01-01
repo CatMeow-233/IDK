@@ -26,6 +26,7 @@ from lean_support import (
     tamper,
     theorem,
     unproved,
+    without_second_kernel,
 )
 
 SORRY_PROOFS = GOOD_PROOFS.replace("intro n; unfold double; omega", "sorry")
@@ -303,6 +304,7 @@ def test_constant_stored_twice_in_one_module_is_not_proved(tmp_path, needs_lean,
 def test_stored_once_check_is_what_refuses_the_forged_module(tmp_path, needs_lean, monkeypatch):
     _forge_before_replay(monkeypatch, tmp_path)
     monkeypatch.setattr(lean_gate, "CHECKER_SOURCE", patched_source([(REPEATED_CHECK, CHECK_OFF)]))
+    without_second_kernel(monkeypatch)
     root, spec = project(tmp_path, SORRY_PROOFS)
     res, _ = gate(root, spec)
     assert res.details["replay"]["modules"] == {"Proofs": "ok"}

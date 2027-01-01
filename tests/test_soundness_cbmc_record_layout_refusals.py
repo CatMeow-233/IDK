@@ -18,13 +18,14 @@ from leanc.backends.cbmc import record_layouts, run_cbmc
 from leanc.backends.cbmc.gate import RECORD_LAYOUT_PROBLEM
 from leanc.backends.cbmc.record_layouts import DEBUG_INFO_FLAGS, LISTING_OBJECT_DIR
 from leanc.backends.layout_dump import LAYOUT_DUMP_FLAGS
+from leanc.foundation.runner import WALL_SECONDS_PER_CPU_SECOND
 from leanc.foundation.status import Outcome
 from leanc.rules.line_control import LineControlNames
 
 PLAIN_RECORD = "struct w_frame { int a; char b; };\nstatic struct w_frame keep;"
 PLAIN_INDEX = "keep.b"
 DEBUG_COMPILES_PER_UNIT = 3
-SHORT_GATE_TIMEOUT_S = 8
+SHORT_GATE_TIMEOUT_S = 2
 STALL_S = 600
 LISTING_OPTION_PREFIX = "-fdump-record-layouts"
 UNCHANGED = "-e 's#DW_TAG_nothing#DW_TAG_nothing#'"
@@ -124,7 +125,7 @@ def test_a_tool_run_of_the_step_that_times_out_is_a_timeout_in_place_of_the_pass
     stall_dumps(ctx, STALL_S)
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.TIMEOUT, res.summary
-    held_layout_problem(res, f"timed out after {SHORT_GATE_TIMEOUT_S}s")
+    held_layout_problem(res, f"timed out after {WALL_SECONDS_PER_CPU_SECOND * SHORT_GATE_TIMEOUT_S} s of wall-clock time")
     assert res.summary == res.details[RECORD_LAYOUT_PROBLEM]
 
 

@@ -65,7 +65,7 @@ verification:                       # CBMC
   object_bits: null
   vacuity_check: true               # false → 結果只能是 UNKNOWN
   coverage: false                   # true：--cover location 執行不縮短時限，並逐檔列出覆蓋數與未覆蓋行
-  timeout_s: 300
+  timeout_s: 300                    # cbmc 與 inductive 關卡每次工具執行的 CPU 秒數（見下）
   memory_mb: 4096
 
 gates: [compile, static_analysis, sanitizer, cbmc]   # 必要驗證關卡；沒有 cbmc 也沒有 wp 時最多 UNKNOWN；opt-in 的 inductive 見下文
@@ -77,6 +77,20 @@ provenance: {origin: human}         # human | ai-draft（AI 草案）
 `verification.unwindset` 的鍵、`wp.provers`、`lean.theorems` 的 `statement` / `proof`（Lean 名稱）在載入規格時拒絕；
 `static_analysis.extra_checkers` 在 `static_analysis` 關卡執行分析器之前拒絕（`ERROR`）。已知例外：`spec_id`、
 `target.params[].name` 與 `leanc spec draft --id` 目前仍接受結尾的一個換行（不影響任何關卡的判定；是否收緊由專案負責人決定）。
+
+`verification.timeout_s` 乘上 `--timeout-scale` 後以 CPU 秒計（不足一秒進位），適用於 `cbmc` 與 `inductive` 關卡的每一次工具執行
+（cbmc、goto-cc、goto-instrument、gcc、clang），所以在忙碌的機器上等待其他程式不會用掉時限。牆鐘上限是它的四倍；從關卡開始算起過了八倍之後，每次執行只剩
+一倍（牆鐘）。觸及任一上限都是 `TIMEOUT`，訊息寫明是 CPU 時間還是牆鐘時間。其他關卡的 `timeout_s` 是牆鐘時間。
+
+CBMC 分析的規模記在 `details.cost`（每次執行的 `program_steps`、`conditions`、`variables`、`clauses`），這些數字與機器快慢無關。
+CBMC 的分析執行逾時時，診斷 `cbmc-stopped-run` 寫明停在哪個階段：
+
+| 停在 | 先檢查 |
+|---|---|
+| `while unwinding loops, last at f.0 iteration N` | 該迴圈是否每次都有進展；`unwind` / `unwindset` 是否遠大於需要；harness 的輸入範圍 |
+| `while building the formula for the solver` | harness 的陣列與物件大小、展開次數 |
+| `in the SAT solver` | 寬的乘法、除法與取餘；縮小 harness 的輸入範圍，或把 harness 拆成幾個規格；最後才加大 `timeout_s` |
+| `while reading the program` | `timeout_s` 是否太小 |
 
 ## V2：C++20、Frama-C/WP、Lean 4
 
@@ -107,6 +121,9 @@ smoke test 上最多讓每個 prover 各用滿 2 秒。這 2 秒是牆鐘時間�
 小型腳本限制，專案因此不能位於 noexec 掛載（`TOOL_ERROR`）。`timeout_s` 是每次執行 Frama-C 的
 時限，所以列出 n 個 prover 時，Frama-C 合計最多花 2 + n 倍的 `timeout_s`，每個寫出 `sizeof`、`_Alignof` 或 `offsetof` 的可編輯原始檔再多一次：
 證明一次、每個 prover 重做一次，PASS 之後再有一次列出未經證明就採用的性質；多出的一次在重做之前核對大小常數（後兩者不執行 prover）。
+PASS 之後，若規格有 `tests` 案例，而且有沙箱（或 `--allow-unsandboxed`），再以 Frama-C 的 `e-acsl-gcc` 建置測試驅動程式與
+可編輯程式碼並執行各案例（合計最多 60 秒，隨 `--timeout-scale` 縮放），逐次計算目標函式的 `requires`：assumptions 列出哪些案例在所有子句皆為真時呼叫目標，否則寫明
+`precondition NOT witnessed` 與原因。這只是證據，不改變判決；「未見證」也不表示契約矛盾。
 可編輯的 C 原始碼只能包含：
 `loop invariant` / `loop assigns` / `loop variant` / `assert` / `check`、static helper 的契約（緊接在其定義之前）、
 有本體的非遞迴 `predicate`/`logic`、`lemma`。禁止：目標函式上的任何契約（Frama-C 會與批准的契約**合併**）、
@@ -129,7 +146,9 @@ lean:                                      # Lean 4（可選；需要 lean 與 l
 
 Lean 關卡在沙箱中以 kernel 檢查證明（可信 checker 是只 import Lean 工具鏈模組（`Lean.CoreM`、`Lean.Util.CollectAxioms`）的獨立程式，以 `lean --run` 執行，用 `importModules`
 把編譯後的規格與證明模組當資料載入，不執行其中任何程式碼，證明檔無法改變 checker 的名稱解析），以 `leanchecker` 重新 replay，且只接受
-`propext`、`Classical.choice`、`Quot.sound` 三個公理；`sorry`、`native_decide`、自訂 axiom 都會使定理「未證明」。
+`propext`、`Classical.choice`、`Quot.sound` 三個公理；`sorry`、`native_decide`、自訂 axiom 都會使定理「未證明」。關卡即將 PASS 時，toolchain 附帶的 `leanexport` 匯出每個證明
+與其依賴的所有宣告，再由第二個 kernel `con-ron`（與 Lean 的 kernel 沒有共用程式碼）從頭檢查，包括「證明的型別就是批准的敘述」：
+它拒絕 → `ERROR`（兩個 kernel 不一致）；工具不存在、逾時或它沒有給出判斷 → 仍然 PASS，assumptions 寫明「NOT re-checked」與原因。
 向量 driver 必須在成功時印出恰好一行 `LEANC-VECTORS-CHECKED <n>`，不符時印 `LEANC-VECTOR-MISMATCH k=v ...`。
 Lean 結果是關於**模型**的，不會把 C 的判決提升為 `PROVED`。
 
@@ -155,7 +174,7 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
   `verification.malloc_may_fail: true` 會被規格驗證器拒絕（本版本不支援：malloc 失敗旗標只在 DFCC 步驟有作用，交給之後的 cbmc 會被忽略），
   關卡本身遇到它也回報 `ERROR`。
 * 關卡也使用 `verification` 區段的 `unwind`（harness 與函式庫迴圈的展開界限，至少為最長的 assigns 清單 + 2）、`object_bits`
-  （同時交給 goto-cc 與 cbmc）、`timeout_s` 與 `memory_mb`（每一次工具執行的上限，乘上 `--timeout-scale`；逾時為 `TIMEOUT`）。
+  （同時交給 goto-cc 與 cbmc）、`timeout_s` 與 `memory_mb`（每一次工具執行的上限；`timeout_s` 的計法與 `cbmc` 關卡相同，逾時為 `TIMEOUT`）。
 * 需要 `cbmc`、`goto-cc`、`goto-instrument`（`LEANC_CBMC`、`LEANC_GOTO_CC`、`LEANC_GOTO_INSTRUMENT`），三者都必須是經過測試的
   CBMC 5.95.1（`toolchain/cprover.py` 的 `TESTED_INDUCTIVE_CBMC`），否則關卡為 `ERROR`。
 
@@ -222,6 +241,8 @@ gates: [compile, static_analysis, sanitizer, cbmc, inductive]
 
 強制檢查（`MANDATORY_CHECKS`）無法被規格關閉；實際啟用的檢查 = 強制檢查 + `verification.checks` + `contract.safety[].checks`。
 `conversion` 對轉換為列舉型別的值不產生檢查（CBMC 5.95.1）。
+可編輯單元與 harness 中每個由浮點值到整數型別的轉換都檢查範圍（NaN 或放不進該型別的值是反例），不需要 `conversion`；`conversion` 本身不回報 NaN。
+在靜態初始值、列舉常數等常數中，這種轉換只能用數字、列舉常數與 `+ - * /`（`sizeof` 等為 `TOOL_ERROR`），而且值必須放得進該型別。
 `inductive` 關卡只使用強制檢查（從任意狀態出發，合法的模運算環繞與洩漏沒有意義）；其他類別只有 `cbmc` 關卡的有界結果。
 `--unwinding-assertions` 在 verify 與 vacuity 執行中永遠開啟（通過時的 `--cover location` 執行不帶，該執行不影響判決），後面緊接 `--no-self-loops-to-assumptions`：跳回自己的迴圈（`for (;;) {}`、`while (1);`）不會被 CBMC 變成假設，在允許的輸入上永不結束時展開斷言失敗（`INCONCLUSIVE`）。
 規格中沒有「任意額外 CBMC 參數」欄位，避免以旗標削弱驗證。
@@ -258,6 +279,7 @@ int main(void) {
   名稱帶括號的內建函式（`(__VERIFIER_assume)(n = 4)`；此時報告會寫明假設未列出）。
 * 後置條件要「強」：檢查實際值（`*out == arr[idx]`），不只是回傳碼範圍，避免「固定回傳值」式修復。實作通過之後，`leanc spec strength <spec>` 會列出測試與 harness 仍放行的小改動（見 trust-model.md）。
 * `LEANC_ASSUME` 只表達真正的前置條件；過強的 assume 會讓驗證失去意義；通過時報告會列出沒有任何執行到達的函式與行，可協助發現。
+* 會改變狀態的呼叫寫成獨立的敘述，再斷言結果：`int rc = pop(&q, &v);`，然後 `assert(rc == 0 && v == expected);`。用在不同變數上的兩個呼叫（`assert(push(&s, v) == model_push(&m, v))`）可以留在同一個斷言裡；`assert(q.count == pop(&q, &v))` 這類結果取決於 C 未規定的求值順序的運算式，會使 `cbmc` 與 `inductive` 關卡為 `INCONCLUSIVE`（見 README.zh-Hant.md「關卡規則」表的「求值順序（CBMC）」列）。
 * harness 只能由人撰寫/審查；可編輯原始碼中禁止出現 `__CPROVER_*` / `LEANC_*`。
 * harness 與受保護標頭檔必須讓 clang 與 CBMC 讀到相同的程式：依 `__clang__`、`__GNUC__`、`__STDC_VERSION__`、`__OPTIMIZE__`、`__CPROVER__` 等巨集或 `__has_include` 選擇不同的程式碼、三字元序列、把 `__LINE__` 當作值使用且寫成跨多行的巨集呼叫、以及 harness 中的 `#line`，都會使 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，`project_text_differs`），`inductive` 關卡為 `ERROR`；只改變標註或診斷 pragma 的檢測通常可以通過（見 README.zh-Hant.md「關卡規則」表的「程式文字（CBMC）」列）。含 `wp` 關卡的規格中，受保護標頭檔也必須讓 clang 與 Frama-C 讀到相同的程式（Frama-C 不定義 `__GNUC__` 與 `__clang__`），否則 `wp` 為 `TOOL_ERROR`，只改變標註的檢測也不例外；`compile.defines` 或專案檔案若提供系統標頭檔或函式庫巨集會讀取的名稱（例如 `__WCHAR_TYPE__`、`SCHAR_MAX`、`_FORTIFY_SOURCE`），`wp` 同樣為 `TOOL_ERROR`（同表「程式文字與大小常數（WP）」列）。
 
@@ -304,7 +326,7 @@ int main(void)
   引入可編輯原始檔；有無 `-DLEANC_VACUITY_CHECK` 的兩份前處理結果除 `LEANC_REACH` 展開外不同；宣告 `__CPROVER_` 名稱。
 * harness 翻譯單元（包括它引入的標頭）中不能有 gcc 標記為沒有型別說明符的宣告（如 `extern nondet_len();`、沒有型別的 K&R 參數），也不能有 gcc
   無法剖析的 CBMC 專用語法（`__CPROVER_bool`、量詞、契約）：`inductive` 關卡在插入任何內容之前，以 gcc 對 harness 的兩份前處理文字做與
-  `cbmc` 關卡相同的檢查，帶 `[-Wimplicit-int]` / `[-Wmissing-parameter-type]` 標記的診斷或帶原始碼位置的 gcc `error:` 都是 `ERROR`。CBMC 建置把 `char`
+  `cbmc` 關卡相同的檢查，帶 `[-Wimplicit-int]` / `[-Wmissing-parameter-type]` / `[-Wshift-count-overflow]` / `[-Wshift-count-negative]` 標記的診斷或帶原始碼位置的 gcc `error:` 都是 `ERROR`。CBMC 建置把 `char`
   當成無號時 gcc 會收到 `-funsigned-char`。只寫參數名稱而沒有型別的原型（`long f(x);`）只得到不帶標記的 gcc 警告，不會被報告。
 * harness 翻譯單元與每個可編輯單元的前處理文字（包括標頭，不含字面值）不能含有 CBMC 5.95.1 讀作關鍵字或不帶訊息地丟棄、而 gcc 與
   clang 讀作一般名稱的詞：`__CPROVER_` 關鍵字（`__CPROVER_thread_local`、`__CPROVER_bool` 等）、`__declspec`、`_declspec`、

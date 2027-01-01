@@ -20,6 +20,8 @@ class SpecDraftRequest:
     spec_id: str
     title: str | None = None
     language: str = "c17"
+    refusal: str = ""
+    refused_yaml: str = ""
 
 
 @dataclass
@@ -29,6 +31,7 @@ class SpecDraft:
     tests_c: str | None = None
     notes: str = ""
     raw_response: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

@@ -5,14 +5,15 @@ import json
 import re
 
 from cbmc_replay_support import (
-    APPROVED_TEXT_RUNS, CLANG_PREPROCESS_RUNS, CONSTANT_TOOLS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS,
+    APPROVED_TEXT_RUNS, CLANG_PREPROCESS_RUNS, CONSTANT_TOOLS, DIVERGENCE_PREPROCESS_RUNS, IMPLICIT_INT_RUNS, OPERAND_TREE_RUNS,
     PROPERTY_LIST_RUNS, RECORD_LAYOUT_RUNS, RECORD_LAYOUT_TABLE_RUN, RECORD_LAYOUT_TOOLS, SYMBOL_TABLE_RUNS, checking_runs,
 )
-from cbmc_support import _fake_tools, make_cbmc_project
+from cbmc_support import _fake_tools, make_cbmc_project, wall_clock_out_of_reach
 
 from leanc.backends.cbmc import execution as cbmc_execution
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.counterexample import fingerprint
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.loader import load_spec
 from leanc.toolchain.context import make_context
@@ -50,10 +51,11 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         raw = ctx.raw_dir / f"cbmc-{mode}.json"
         assert raw.is_file()
         json.loads(raw.read_text())
-    preprocessing = ["cbmc", "clang", *["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS - 1), "clang"]
-    before_layouts = [*preprocessing, "cbmc", *["cbmc"] * SYMBOL_TABLE_RUNS]
+    preprocessing = ["cbmc", "clang", *["cbmc"] * (DIVERGENCE_PREPROCESS_RUNS - 1), "clang", *["clang"] * OPERAND_TREE_RUNS]
+    before_layouts = [*preprocessing, *["cbmc"] * SYMBOL_TABLE_RUNS, "cbmc"]
     after_layouts = [
-        *["cbmc"] * APPROVED_TEXT_RUNS, *["gcc"] * IMPLICIT_INT_RUNS, *["cbmc"] * (PROPERTY_LIST_RUNS + 1), *CONSTANT_TOOLS, "cbmc",
+        *["cbmc"] * APPROVED_TEXT_RUNS, *["gcc"] * IMPLICIT_INT_RUNS,
+        *["cbmc"] * (PROPERTY_LIST_RUNS + 1), *CONSTANT_TOOLS, "cbmc",
     ]
     assert [i.tool for i in res.invocations] == [*before_layouts, *RECORD_LAYOUT_TOOLS, *after_layouts]
     to_layouts = len(before_layouts) + len(RECORD_LAYOUT_TOOLS)
@@ -61,13 +63,15 @@ def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
         *(at for at in range(len(preprocessing)) if preprocessing[at] == "cbmc"), *range(to_layouts, to_layouts + APPROVED_TEXT_RUNS)
     ]
     assert [at for at, i in enumerate(res.invocations) if "--show-symbol-table" in i.argv] == [
-        *range(len(preprocessing) + 1, len(before_layouts)), len(before_layouts) + RECORD_LAYOUT_TABLE_RUN
+        *range(len(preprocessing), len(before_layouts) - 1), len(before_layouts) + RECORD_LAYOUT_TABLE_RUN
     ]
     assert d["constants"] == {"src/impl.c": {"certified": 0, "not_compared": []}, "harness/h.c": {"certified": 1, "not_compared": []}}
     layouts = res.details["record_layouts"]["src/impl.c"]
     assert layouts["alignment_probes"] == 1 and layouts["probes"] > layouts["alignment_probes"]
     assert layouts["cbmc_records"] > 1 and layouts["clang_records"] > 1
-    assert all(i.exit_code is not None and i.stdout_path for i in res.invocations)
+    assert all(i.exit_code is not None for i in res.invocations)
+    unlogged = [i.argv for i in res.invocations if not i.stdout_path]
+    assert len(unlogged) == OPERAND_TREE_RUNS and all(AST_DUMP_FLAGS[-1] in argv for argv in unlogged)
     assert res.invocations[0].sandbox == ctx.sandbox.kind
     text = " ".join(d["assumptions"])
     assert "unwound at most 5" in text and "unwinding assertions" in text
@@ -188,24 +192,26 @@ def test_real_failure_dominates_unwind_failure(tmp_path, needs_cbmc):
     assert oob and "outside object bounds" in oob[0].description
 
 
-def test_timeout_on_hard_problem(tmp_path, needs_cbmc):
+def test_timeout_on_hard_problem(tmp_path, needs_cbmc, monkeypatch):
+    wall_clock_out_of_reach(monkeypatch)
     ctx = make_cbmc_project(tmp_path, src="mul_div", harness="mul_div_harness", function="mul_div", timeout_s=2)
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.TIMEOUT, res.summary
     assert res.status is Status.TIMEOUT
-    assert "timed out after 2s" in res.summary
+    assert "timed out after 2 s of CPU time" in res.summary
     assert checking_runs(res)[0].timed_out
     assert res.duration_s < 30
     assert (ctx.raw_dir / "cbmc-verify.json").is_file()
     assert res.details["assumptions"]
 
 
-def test_timeout_scale_applies(tmp_path, needs_cbmc):
+def test_timeout_scale_applies(tmp_path, needs_cbmc, monkeypatch):
+    wall_clock_out_of_reach(monkeypatch)
     ctx = make_cbmc_project(tmp_path, src="mul_div", harness="mul_div_harness", function="mul_div", timeout_s=4)
     ctx.options.timeout_scale = 0.25
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.TIMEOUT
-    assert "timed out after 1s" in res.summary
+    assert "timed out after 1 s of CPU time" in res.summary
 
 
 def test_cbmc_missing_is_error(tmp_path):
@@ -314,7 +320,7 @@ def test_coverage_details(tmp_path, needs_cbmc):
     assert (ctx.raw_dir / "cbmc-coverage.json").is_file()
     assert len(res.invocations) == (
         3 + PROPERTY_LIST_RUNS + DIVERGENCE_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + CLANG_PREPROCESS_RUNS + IMPLICIT_INT_RUNS
-        + RECORD_LAYOUT_RUNS + len(CONSTANT_TOOLS) + APPROVED_TEXT_RUNS
+        + OPERAND_TREE_RUNS + RECORD_LAYOUT_RUNS + len(CONSTANT_TOOLS) + APPROVED_TEXT_RUNS
     )
 
 

@@ -24,6 +24,7 @@ PROPERTIES_LABEL = "vacuity properties"
 VACUITY_LABEL = "vacuity cbmc"
 HARNESS_PREPROCESS_LABEL = f"preprocess harness {INDUCTIVE_HARNESS}"
 APPROVED_HARNESS_LABEL = f"{HARNESS_PREPROCESS_LABEL} without the editable files"
+SYNTAX_TREE_LABEL = "clang tree of {} (as written)"
 CBMC_LABELS = (VERIFY_LABEL, PROPERTIES_LABEL, VACUITY_LABEL)
 KEPT_PROPERTY_FIELDS = ("name", "description")
 KEPT_RESULT_FIELDS = ("property", "description", "status")

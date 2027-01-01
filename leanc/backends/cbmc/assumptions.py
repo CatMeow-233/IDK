@@ -22,6 +22,10 @@ EDITABLE_ASSUMPTIONS = (
     "assumptions in the preprocessed editable sources (they come from protected headers or compile defines, not from the "
     "harness; executions outside them are not covered either)"
 )
+OWN_MODELS_TEXT = (
+    "library functions answered by Lean C's models instead of CBMC's (a comparison returns any value of the right sign "
+    "but INT_MIN, the others every result of the C library and of CBMC's model)"
+)
 INPUT_BOUND_LABEL = "input bound (as documented in the spec; not compared with the harness, whose code decides the inputs)"
 MAX_LISTED_PLACES = 20
 UNREACHED_CODE_LABEL = "code that no execution reaches, starting at main() of"
@@ -31,6 +35,12 @@ UNREACHED_CODE_BASIS = (
     "after an assumption that blocks every path, code on the line of its function's closing brace, a static function that "
     "nothing refers to, a function with a __CPROVER_HIDE label"
 )
+NATIVE_REPLAY_LABEL = "native replay of the inputs that CBMC chose for paths through the harness"
+NATIVE_REPLAY_IS_EVIDENCE = (
+    "without a failed check or a sanitizer report in the compiled program (evidence for these inputs, not a proof that CBMC and "
+    "the compiled program agree)"
+)
+NOTHING_REPLAYED = "so nothing was compared with the compiled program"
 
 
 def _bound_text(bound: InputBound) -> str:
@@ -94,6 +104,10 @@ def _model_statements(ctx: BackendContext) -> list[str]:
         else "pointer model: CBMC default object bits"
     )
     return [malloc, pointer]
+
+
+def own_models_statements(functions: Sequence[str]) -> list[str]:
+    return [f"{OWN_MODELS_TEXT}: {', '.join(functions)}"] if functions else []
 
 
 def _standard_statement(compile_options: CompileFlagTranslation) -> str:
@@ -165,6 +179,27 @@ def _unreached_code_statement(harness: str, unreached: dict) -> str:
     return f"{label}: {found}{dead_checks} ({UNREACHED_CODE_BASIS})"
 
 
+def _finished(runs: dict) -> int:
+    return runs["inputs"] - sum(runs["not_completed"].values())
+
+
+def _not_completed(label: str, runs: dict) -> str:
+    reasons = "; ".join(f"{count}: {why}" for why, count in runs["not_completed"].items())
+    return f"; {label}: {reasons}" if reasons else ""
+
+
+def native_replay_statement(replay: dict) -> str:
+    if "not_run" in replay:
+        return f"{NATIVE_REPLAY_LABEL}: not done, {NOTHING_REPLAYED} ({replay['not_run']})"
+    copies = replay["changed_copies"]
+    counts = f"{_finished(replay) or 'none'} of {replay['inputs']} ran to the end of the harness"
+    if copies["inputs"]:
+        counts += f", and {_finished(copies) or 'none'} of {copies['inputs']} copies of them that Lean C changed"
+    evidence = NATIVE_REPLAY_IS_EVIDENCE if _finished(replay) or _finished(copies) else NOTHING_REPLAYED
+    stopped = _not_completed("not completed", replay) + _not_completed("changed copies not completed", copies)
+    return f"{NATIVE_REPLAY_LABEL}: {counts}, {evidence}{stopped}"
+
+
 def scope_assumptions(
     ctx: BackendContext,
     *,
@@ -179,6 +214,8 @@ def scope_assumptions(
     static_state: list[str] | None = None,
     unmeasured_release: str | None = None,
     unreached_code: dict | None = None,
+    own_models: Sequence[str] = (),
+    native_replay: dict | None = None,
 ) -> list[str]:
     verification = ctx.spec.verification
     statements = [
@@ -200,7 +237,7 @@ def scope_assumptions(
     statements += [f"{INPUT_BOUND_LABEL}: {_bound_text(bound)}" for bound in verification.input_bounds]
     if static_state:
         statements.append(static_state_statement(static_state))
-    statements += _model_statements(ctx)
+    statements += _model_statements(ctx) + own_models_statements(own_models)
     if platform:
         statements.append(f"C semantics as modelled by CBMC for {platform}")
     if vacuity is not None and vacuity.get("status") == "ok":
@@ -208,6 +245,8 @@ def scope_assumptions(
         statements.append(f"non-vacuity: all {probe_count} LEANC_REACH probe(s) of the harness are reachable")
     if unreached_code is not None:
         statements.append(_unreached_code_statement(verification.harness, unreached_code))
+    if native_replay is not None:
+        statements.append(native_replay_statement(native_replay))
     statements += _bodiless_statements(bodiless or {})
     if compile_options is not None:
         statements += _compile_statements(compile_options, list(unapplied_flags or []))

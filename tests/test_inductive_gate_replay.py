@@ -25,6 +25,7 @@ from inductive_replay_support import mutated
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, CHANGED_WITHOUT_EDITABLE_FILES, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc.argv import CHECK_FLAGS
+from leanc.backends.cbmc.execution import STOPPED_RUN_RULE
 from leanc.backends.inductive.evidence import LOOP_PROPERTY_CLASSES
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome, Status
@@ -123,7 +124,8 @@ def test_a_harness_that_needs_the_editable_files_is_named_beside_another_result(
     entries = mutated(recording, APPROVED_HARNESS_LABEL, lambda entry: entry.update(OTHER_HARNESS_TEXT))
     result = gate(tmp_path, mutated(entries, label, change))
     assert result.outcome is outcome and codes(result) == [reason], result.summary
-    (named,) = result.diagnostics
+    *phase, named = result.diagnostics
+    assert [item.rule_id for item in phase] == ([STOPPED_RUN_RULE] if outcome is Outcome.TIMEOUT else [])
     assert named.rule_id == EDITABLE_DEPENDENCE_RULE_ID and CHANGED_WITHOUT_EDITABLE_FILES in named.message
     assert result.details[APPROVED_FILE_PROBLEMS] == [named.message]
 

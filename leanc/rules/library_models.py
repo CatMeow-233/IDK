@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Collection
+
+from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
+
+__all__ = [
+    "ERRNO_FUNCTION",
+    "FORMAT_ARGUMENT",
+    "MEASURED_MODELS",
+    "OWN_MODELS",
+    "OWN_MODELS_WHERE_ERRNO_IS_READ",
+    "STRING_CONVERSION",
+    "consumed_arguments",
+    "own_models",
+    "refused_models",
+]
+
+ERRNO_FUNCTION = "__errno_location"
+MOVING_ALLOCATOR = "realloc"
+FORMAT_ARGUMENT = {"printf": 0, "fprintf": 1}
+OWN_MODELS: frozenset[str] = frozenset(
+    {
+        "strcmp", "strncmp", "strcasecmp", "strncasecmp", "memcmp", "strncat", MOVING_ALLOCATOR, "putchar", "puts",
+        "fputs", "tolower", "toupper", "__atomic_test_and_set", *FORMAT_ARGUMENT,
+    }
+)
+OWN_MODELS_WHERE_ERRNO_IS_READ: frozenset[str] = frozenset({"malloc", "calloc"})
+MEASURED_MODELS: frozenset[str] = frozenset(
+    {
+        "malloc", "calloc", "free", "memcpy", "memmove", "memset", "__builtin_memset", "bzero",
+        "strlen", "strcpy", "strncpy", "strcat", "strchr", "strrchr",
+        "abs", "labs", "llabs", "htonl", "htons", "ntohl", "ntohs",
+        "fabs", "fabsf", "fabsl", "__builtin_fabs", "__builtin_fabsf", "__builtin_fabsl", "copysign", "copysignf", "copysignl",
+        "__builtin_inff", "__builtin_infl", "__builtin_huge_val", "__builtin_huge_valf",
+        "__builtin_huge_vall", "__builtin_nan", "__builtin_nanf",
+        "rand", "random", "time", "abort", "exit", "_Exit", ERRNO_FUNCTION,
+        "__atomic_clear", "__atomic_thread_fence", "__atomic_signal_fence", "__sync_synchronize",
+        "__builtin_ia32_lfence", "__builtin_ia32_mfence", "__builtin_ia32_sfence", "__builtin_ia32_paddsw",
+        "__builtin_ia32_psubsw", "__builtin_ia32_psubsw128", "__builtin_ia32_psubusw128", "__builtin_ia32_vec_ext_v2di",
+        "__builtin_ia32_vec_ext_v4hi", "__builtin_ia32_vec_ext_v4sf", "__builtin_ia32_vec_ext_v4si",
+        "__builtin_ia32_vec_ext_v8hi", "__builtin_ia32_vec_init_v4hi",
+    }
+)
+CPROVER_NAME_PREFIX = "__CPROVER_"
+STRING_CONVERSION = "s"
+VALUE_CONVERSION = ""
+CONVERSION_RE = re.compile(
+    r"%[-+ #0']*(?P<width>\*|\d+)?(?:\.(?P<precision>\*|\d*))?"
+    r"(?:(?:hh|h|ll|l|j|z|t|L)?(?P<value>[diouxXcaAeEfFgGp])|(?P<string>s)|(?P<percent>%))"
+)
+
+
+def own_models(called: Collection[str], defined: Collection[str]) -> frozenset[str]:
+    supplied = OWN_MODELS.intersection(called)
+    if ERRNO_FUNCTION in called:
+        supplied |= OWN_MODELS_WHERE_ERRNO_IS_READ.intersection(called)
+        if MOVING_ALLOCATOR in supplied and "malloc" not in defined:
+            supplied |= {"malloc"}
+    return supplied
+
+
+def refused_models(called: Collection[str]) -> frozenset[str]:
+    return frozenset(
+        name
+        for name in CBMC_LIBRARY_MODELS.intersection(called) - OWN_MODELS - MEASURED_MODELS
+        if not name.startswith(CPROVER_NAME_PREFIX)
+    )
+
+
+def consumed_arguments(text: str) -> tuple[str, ...] | None:
+    if "%" in CONVERSION_RE.sub("", text):
+        return None
+    consumed: list[str] = []
+    for conversion in CONVERSION_RE.finditer(text):
+        consumed += [VALUE_CONVERSION for star in (conversion["width"], conversion["precision"]) if star == "*"]
+        if not conversion["percent"]:
+            consumed.append(STRING_CONVERSION if conversion["string"] else VALUE_CONVERSION)
+    return tuple(consumed)

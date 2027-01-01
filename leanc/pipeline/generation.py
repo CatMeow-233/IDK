@@ -19,7 +19,7 @@ from leanc.foundation.models import GenerationRecord, PolicyDecision
 from leanc.foundation.redact import redact
 from leanc.foundation.workspace import Workspace
 from leanc.lang.c_lexer import CSource
-from leanc.llm.base import CodeGenRequest, SpecDraftRequest
+from leanc.llm.base import CodeGenRequest, SpecDraft, SpecDraftRequest
 from leanc.llm.parsing import require_valid_unicode
 from leanc.repair.code_rules import code_rules
 from leanc.repair.policy import check_generated
@@ -39,10 +39,13 @@ DRAFT_SPEC_HEADER = (
 )
 DRAFT_HARNESS_HEADER = "/* UNTRUSTED AI DRAFT harness: review before approval. */\n"
 DRAFT_TESTS_HEADER = "/* UNTRUSTED AI DRAFT tests: review before approval. */\n"
+DRAFT_INTERFACE_HEADER = "/* UNTRUSTED AI DRAFT interface header: review before approval. */\n"
+VALID_DRAFT = "ok"
 DRAFT_YAML_WIDTH = 100
 SAFE_SPEC_ID_PATTERN = r"^[a-z0-9][a-z0-9._-]{0,63}$"
 
 _SAFE_ID = re.compile(SAFE_SPEC_ID_PATTERN)
+_HEADER_PATH = re.compile(r"(?:\w[\w-]{0,63}/){0,8}\w[\w.-]{0,63}\.h", re.ASCII)
 
 
 class GenerationRejected(LeanCError):
@@ -186,6 +189,11 @@ def generate_sources(
     )
 
 
+def _untrusted_draft_text(draft: SpecDraft, request: SpecDraftRequest, provider) -> str:
+    data = _untrusted_draft_data(draft.spec_yaml, request.requirement, request.spec_id, provider)
+    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=DRAFT_YAML_WIDTH)
+
+
 def _untrusted_draft_data(draft_yaml: str, requirement: str, spec_id: str, provider) -> dict:
     try:
         data = yaml.safe_load(draft_yaml)
@@ -220,7 +228,40 @@ def _schema_validation(text: str, source: str) -> str:
         parse_spec_text(text, source=source)
     except SpecError as exc:
         return str(exc)
-    return "ok"
+    return VALID_DRAFT
+
+
+def _requested_draft(provider, request: SpecDraftRequest, source: str) -> tuple[SpecDraft, str, str]:
+    first = provider.generate_spec_draft(request)
+    text = ""
+    try:
+        text = _untrusted_draft_text(first, request, provider)
+        refusal = _schema_validation(text, source)
+    except ProviderError as exc:
+        refusal = str(exc)
+    if refusal == VALID_DRAFT:
+        return first, text, refusal
+    try:
+        second = provider.generate_spec_draft(replace(request, refusal=refusal, refused_yaml=first.spec_yaml))
+        corrected = _untrusted_draft_text(second, request, provider)
+    except ProviderError as exc:
+        if not text:
+            raise
+        return first, text, f"{refusal}; no corrected draft: {exc}"
+    merged = SpecDraft(
+        spec_yaml=second.spec_yaml,
+        headers=second.headers or first.headers,
+        harness_c=second.harness_c or first.harness_c,
+        tests_c=second.tests_c or first.tests_c,
+        notes=f"{second.notes or first.notes}\n\nThis is the second answer; the first was refused: {refusal}",
+    )
+    return merged, corrected, _schema_validation(corrected, source)
+
+
+def _draft_headers(draft: SpecDraft, base: str) -> tuple[dict[str, str], str]:
+    accepted = {rel: f"{base}/{rel}" for rel in draft.headers if _HEADER_PATH.fullmatch(rel)}
+    refused = [rel for rel in draft.headers if rel not in accepted]
+    return accepted, f"\n\nHeaders not written (not a plain relative .h path): {refused}" if refused else ""
 
 
 def _review_notes(spec_id: str, provider, validation: str, provider_notes: str | None) -> str:
@@ -231,9 +272,10 @@ def _review_notes(spec_id: str, provider, validation: str, provider_notes: str |
         "Before approving:\n\n"
         "1. Move/rename the draft files to their final locations and fix the paths in the spec.\n"
         "2. Review every pre/postcondition against the original requirement.\n"
-        "3. Review the harness: are the LEANC_ASSUME constraints too strong? Are there LEANC_REACH probes?\n"
-        "4. Review the trusted tests and their expected results.\n"
-        "5. Run `leanc spec approve <spec.yaml> --by <your name>`.\n\n"
+        "3. Review the interface headers: once approved, they are trusted files.\n"
+        "4. Review the harness: are the LEANC_ASSUME constraints too strong? Are there LEANC_REACH probes?\n"
+        "5. Review the trusted tests and their expected results.\n"
+        "6. Run `leanc spec approve <spec.yaml> --by <your name>`.\n\n"
         f"Provider notes:\n\n{redact(provider_notes or '(none)')}\n"
     )
 
@@ -250,25 +292,27 @@ def draft_spec(
     if not _SAFE_ID.match(spec_id):
         raise SpecError(f"spec id must match {SAFE_SPEC_ID_PATTERN}")
     ws = Workspace(project_root)
-    draft = provider.generate_spec_draft(SpecDraftRequest(requirement=requirement, spec_id=spec_id, title=title))
-    data = _untrusted_draft_data(draft.spec_yaml, requirement, spec_id, provider)
     paths = _draft_paths(spec_id)
+    request = SpecDraftRequest(requirement=requirement, spec_id=spec_id, title=title)
+    draft, text, validation = _requested_draft(provider, request, paths["spec"])
+    headers, refused_headers = _draft_headers(draft, f"drafts/{spec_id}")
     if not force:
-        for p in paths.values():
+        for p in (*paths.values(), *headers.values()):
             if ws.exists(p):
                 raise LeanCError(f"{p} already exists (use --force to overwrite)")
-    text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=DRAFT_YAML_WIDTH)
     written: dict[str, str] = {}
     ws.write_text(paths["spec"], DRAFT_SPEC_HEADER + text)
     written["spec"] = paths["spec"]
-    validation = _schema_validation(text, paths["spec"])
+    for rel, path in headers.items():
+        ws.write_text(path, DRAFT_INTERFACE_HEADER + draft.headers[rel])
+        written[rel] = path
     if draft.harness_c:
         ws.write_text(paths["harness"], DRAFT_HARNESS_HEADER + draft.harness_c)
         written["harness"] = paths["harness"]
     if draft.tests_c:
         ws.write_text(paths["tests"], DRAFT_TESTS_HEADER + draft.tests_c)
         written["tests"] = paths["tests"]
-    ws.write_text(paths["notes"], _review_notes(spec_id, provider, validation, draft.notes))
+    ws.write_text(paths["notes"], _review_notes(spec_id, provider, validation, (draft.notes or "") + refused_headers))
     written["notes"] = paths["notes"]
     written["validation"] = validation
     ws.write_text(

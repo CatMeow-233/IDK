@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
-from leanc.backends.cbmc.argv import Mode, compile_translation
+from leanc.backends.cbmc.argv import COVER_MODES, Mode, compile_translation
 from leanc.backends.cbmc.assumptions import scope_assumptions
 from leanc.backends.cbmc.bodiless import (
     UNDECLARED_CONSEQUENCE,
@@ -17,7 +17,9 @@ from leanc.backends.cbmc.bodiless import (
     undeclared_function,
 )
 from leanc.backends.cbmc.compile_flags import CompileFlagTranslation, platform_architecture
+from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.execution import (
+    MAX_LISTED_ITEMS,
     STAGE,
     TOOL,
     CbmcRun,
@@ -27,8 +29,10 @@ from leanc.backends.cbmc.execution import (
     tool_problem,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitInt
+from leanc.backends.cbmc.library_models import called_library_functions, library_models, refused_calls
 from leanc.backends.cbmc.output import program_version
-from leanc.backends.cbmc.program_inputs import ProgramInputs
+from leanc.backends.cbmc.program_inputs import ProgramInputs, with_library_models
+from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.text_agreement import TextProblem
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
@@ -65,6 +69,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "sandbox": ctx.sandbox.kind,
         "argv": {},
         "raw": {},
+        "cost": {},
         "checks": ctx.spec.effective_cbmc_checks(),
         "unwind": verification.unwind,
         "unwindset": dict(verification.unwindset),
@@ -81,7 +86,9 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "undeclared_functions": [],
         "implicit_int": [],
         "front_end_words": [],
+        "evaluation_order": None,
         "project_text": {"agreement": {}, "problems": []},
+        "library_models": {"own": [], "refused": []},
         APPROVED_FILE_PROBLEMS: [],
         "compile_flags": compile_options.details(),
         "vacuity": {"status": "skipped", "probes": {}},
@@ -90,6 +97,7 @@ def _initial_details(ctx: BackendContext, compile_options: CompileFlagTranslatio
         "editable_assumptions": None,
         "static_state": [],
         "unreached_code": None,
+        "native_replay": None,
         "assigned_conditions": [],
         "cbmc_warnings": [],
         "notes": [],
@@ -109,6 +117,7 @@ class CbmcGate:
     failures: list[FailureReport] = field(default_factory=list)
     platform: str | None = None
     inputs: ProgramInputs | None = None
+    runs: dict[Mode, CbmcRun] = field(default_factory=dict)
     bodiless_functions: list[str] = field(default_factory=list)
     undeclared_functions: list[str] = field(default_factory=list)
     implicit_int: list[ImplicitInt] = field(default_factory=list)
@@ -166,6 +175,8 @@ class CbmcGate:
             static_state=self.details["static_state"],
             unmeasured_release=unmeasured,
             unreached_code=self.details["unreached_code"],
+            own_models=self.details["library_models"]["own"],
+            native_replay=self.details["native_replay"],
         )
         return StageResult(
             stage=STAGE,
@@ -193,6 +204,25 @@ class CbmcGate:
             else:
                 self.details["project_text"]["agreement"][source] = compared.value
 
+    def use_library_models(self, harness: UnitTable, editable: list[UnitTable]) -> None:
+        if self.inputs is None:
+            raise ValueError("the CBMC translation units were not prepared")
+        called, defined = called_library_functions(unit.symbols for unit in (harness, *editable))
+        in_the_harness = {call.describe(): call for call in refused_calls(harness.symbols, called)}
+        in_editable_units = {call.describe(): call for unit in editable for call in refused_calls(unit.symbols, called)}
+        refused = [call for _, call in sorted({**in_editable_units, **in_the_harness}.items())]
+        self.gap_reasons.extend(call.describe() for call in refused[:MAX_LISTED_ITEMS])
+        if len(refused) > MAX_LISTED_ITEMS:
+            self.gap_reasons.append(f"{len(refused) - MAX_LISTED_ITEMS} more library call(s) refused (details.library_models)")
+        self.diagnostics.extend(call.diagnostic(TOOL) for call in refused)
+        for reason in in_the_harness:
+            self.record_unit_problem(self.ctx.spec.verification.harness, reason)
+        self.details["library_models"]["refused"] = [call.detail() for call in refused]
+        models = library_models(called, defined, malloc_may_fail=self.ctx.spec.verification.malloc_may_fail)
+        if models is not None:
+            self.inputs = with_library_models(self.ctx, self.inputs, models.text)
+            self.details["library_models"]["own"] = list(models.functions)
+
     def stopped(self, problem: ToolProblem) -> StageResult:
         self.diagnostics.extend(problem.diagnostics)
         return self.fail_with(problem)
@@ -213,8 +243,10 @@ class CbmcGate:
             raise ValueError("the CBMC translation units were not prepared")
         run = execute_cbmc(self.ctx, mode, limits or self.limits, self.inputs.for_mode(mode), selected)
         self.invocations.append(run.invocation)
+        self.runs[mode] = run
         self.details["argv"][mode] = run.argv
         self.details["raw"][mode] = run.raw_ref
+        self.details["cost"][mode] = cost_figures(run.output)
         if not self.details.get("cbmc_version"):
             self.details["cbmc_version"] = program_version(run.output.program)
         self.platform = self.platform or run.output.platform
@@ -224,7 +256,7 @@ class CbmcGate:
         self, mode: Mode, selected: Sequence[str] = (), limits: Limits | None = None
     ) -> tuple[CbmcRun, ToolProblem | None]:
         run = self.execute(mode, selected, limits)
-        return run, tool_problem(run, limits or self.limits, self.ctx, expect="goals" if mode == "coverage" else "result")
+        return run, tool_problem(run, limits or self.limits, self.ctx, expect="goals" if mode in COVER_MODES else "result")
 
     def read_texts(self, inputs: ProgramInputs) -> None:
         texts = [Path(unit).read_text(encoding="utf-8") for unit in inputs.as_preprocessed]

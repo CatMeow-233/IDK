@@ -42,11 +42,11 @@ class ToolSteps:
     argv: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
-    def start(cls, ctx: BackendContext) -> ToolSteps:
+    def start(cls, ctx: BackendContext, limits: Limits | None = None) -> ToolSteps:
         runtime = os.path.realpath(leanc_runtime_dir())
         return cls(
             ctx=ctx,
-            limits=cbmc_limits(ctx),
+            limits=limits or cbmc_limits(ctx),
             mounts=ctx.mounts(extra_ro=[runtime]),
             cwd=Path(os.path.abspath(ctx.snapshot_dir)),
         )
@@ -76,7 +76,7 @@ class ToolSteps:
             verification = self.ctx.spec.verification
             timeout_s = verification.timeout_s if verification else self.limits.timeout_s
             return timed_out(
-                f"{what} timed out after {self.limits.timeout_s:g}s (verification.timeout_s={timeout_s:g}, "
+                f"{what} timed out after {proc.time_limit} (verification.timeout_s={timeout_s:g}, "
                 f"timeout scale {self.ctx.options.timeout_scale:g}); no verdict"
             )
         if proc.output_truncated:
