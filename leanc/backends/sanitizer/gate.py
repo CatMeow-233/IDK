@@ -6,7 +6,7 @@ import shlex
 import shutil
 import sys
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from leanc.backends.clang import MISSING_SOURCE_RULE
@@ -22,12 +22,12 @@ from leanc.backends.sanitizer.control_scan import (
 )
 from leanc.backends.sanitizer.driver_program import DriverProgram
 from leanc.backends.sanitizer.judge import (
-    IN_THE_OWN_BUILD,
     CaseStatus,
     CaseVerdict,
     ExecutedCase,
     judge_case,
 )
+from leanc.backends.sanitizer.own_build import IN_THE_OWN_BUILD, TIMES_AS_LONG_WITHOUT_OPTIMISATION
 from leanc.backends.sanitizer.ownership import attach_ownership_traces
 from leanc.backends.sanitizer.ownership_replay import OwnershipInputs
 from leanc.backends.sanitizer.plan import (
@@ -58,6 +58,7 @@ from leanc.foundation.status import Outcome, Status, outcome_to_status
 from leanc.foundation.text import safe_name
 from leanc.rules.findings import unique_id
 from leanc.specs.model import TestCase, TestsConfig
+from leanc.specs.unapplied_flags import may_optimise
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.cxx import compiler, compiler_missing, compiler_version
 
@@ -138,11 +139,15 @@ OWN_BUILD = _BuildKind(
 @dataclass(frozen=True)
 class _TestedProgram:
     binary: Path
-    cases_root: Path
     env: dict[str, str]
     memory_mb: int | None
     entries: list[dict]
     where: str = ""
+    times_as_long: int = 1
+
+    @property
+    def cases_root(self) -> Path:
+        return self.binary.parent / "cases"
 
 
 @dataclass
@@ -402,7 +407,7 @@ def _run_case(run: _SanitizerRun, layout: _Layout, program: _TestedProgram, inde
     stem = _case_stem(index, case)
     case_dir = program.cases_root / stem
     case_dir.mkdir()
-    timeout_s = ctx.timeout(case.timeout_s or tests.timeout_s)
+    timeout_s = program.times_as_long * ctx.timeout(case.timeout_s or tests.timeout_s)
     proc = ctx.run(
         [str(program.binary), *case.args],
         limits=_case_limits(timeout_s, program.memory_mb, tests),
@@ -497,18 +502,16 @@ def _failed_cases(run: _SanitizerRun) -> StageResult | None:
 
 
 def _run_own_build(run: _SanitizerRun, layout: _Layout) -> StageResult | None:
-    ctx, program = run.ctx, run.program
+    program = run.program
     proc = program.build_as_the_project_does()
     entries: list[dict] = []
     run.details[OWN_BUILD.detail_key] = {"argv": program.invocations[-1].argv, "cases": entries}
     stopped = _build_problem(run, layout, OWN_BUILD, proc, proc.stderr, program.own_binary)
     if stopped is not None:
         return stopped
-    plan = replace(run.plan, detect_leaks=False)
-    env = sanitizer_env(plan, ctx.spec.tests.memory_mb, run.details["symbolizer"])
-    has_a_shadow = program.own_build_has_the_runtime and plan.uses_shadow_runtime
-    memory_mb = None if has_a_shadow else ctx.spec.tests.memory_mb
-    _run_cases(run, layout, _TestedProgram(program.own_binary, layout.out_root / OWN_BUILD.detail_key, env, memory_mb, entries, IN_THE_OWN_BUILD))
+    env, memory_mb = program.environment_of_the_own_build(run.details["symbolizer"])
+    times_as_long = 1 if may_optimise(run.ctx.spec.compile.flags) else TIMES_AS_LONG_WITHOUT_OPTIMISATION
+    _run_cases(run, layout, _TestedProgram(program.own_binary, env, memory_mb, entries, IN_THE_OWN_BUILD, times_as_long))
     return _failed_cases(run)
 
 
@@ -557,7 +560,7 @@ def run_sanitizer_tests(ctx: BackendContext) -> StageResult:
         return stopped
     env = _runtime_environment(run)
     memory_mb = _address_space_limit_mb(plan, tests)
-    _run_cases(run, layout, _TestedProgram(layout.binary, layout.out_root / "cases", env, memory_mb, run.details["cases"]))
+    _run_cases(run, layout, _TestedProgram(layout.binary, env, memory_mb, run.details["cases"]))
     _attach_ownership_evidence(run, layout, env)
     problem = run.program.trust_problem(run.diagnostics)
     stopped = _failed_cases(run) or (run.result(*problem) if problem is not None else None)

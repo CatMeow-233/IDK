@@ -6,6 +6,7 @@ from own_build_support import translated_as
 
 from leanc.backends.cbmc import native_replay, run_cbmc
 from leanc.backends.cbmc.native_replay import BUILDS_DISAGREE, CHANGED_COPIES, NOT_OPTIMISED, SAME_INPUT_PASSES
+from leanc.backends.sanitizer.own_build import LACKS_AN_INSTRUCTION
 from leanc.foundation.status import Outcome
 
 OPTIMISED = ("-O2",)
@@ -72,6 +73,13 @@ def test_a_block_that_the_optimiser_removes_does_not_stop_the_runs_behind_it(tmp
     other = WITH_A_SCRATCH_BLOCK.replace("free(copy);\n    return value * 2;", "free(copy);\n    return value * 2 + (value == 7);")
     wrong = run_cbmc(translated_as(replay_project(tmp_path / "wrong", TWO_CALLS, WITH_A_SCRATCH_BLOCK, flags=OPTIMISED), other))
     assert wrong.outcome is Outcome.INCONCLUSIVE and BUILDS_DISAGREE in wrong.summary, wrong.summary
+
+
+def test_an_instruction_that_the_processor_lacks_is_named_as_a_cause(tmp_path, needs_toolchain):
+    unknown_instruction = SOURCE.replace("return value * 2;", '__asm__("ud2");\n    return value * 2;')
+    result = run_cbmc(translated_as(replay_project(tmp_path, SIMPLE, flags=OPTIMISED), unknown_instruction))
+    assert result.outcome is Outcome.INCONCLUSIVE and "ends before the end of the harness with signal 4" in result.summary, result.summary
+    assert result.summary.endswith(LACKS_AN_INSTRUCTION)
 
 
 UNSET_FLAG = """struct item { _Bool set; int number; };

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from itertools import zip_longest
 
+from leanc.backends.sanitizer.own_build import explanation_of_the_own_build
 from leanc.backends.sanitizer.plan import SANITIZER_EXIT_CODES
 from leanc.backends.sanitizer.runtime_reports import (
     TOOL_TITLES,
@@ -43,14 +44,7 @@ SHOWN_STDERR_CHARS = 400
 STDERR_LINE_SEPARATOR = " | "
 CUT_MARK = "..."
 STDOUT_EXPLANATION = "The program's standard output must equal tests.cases[].expect_stdout exactly."
-IN_THE_OWN_BUILD = " in the project's own build"
 OWN_BUILD_RULE_PREFIX = "own-build-"
-OWN_BUILD_EXPLANATION = (
-    " This program is built with language.standard, compile.flags and compile.defines as they are, without sanitizers and -fno-builtin; the same "
-    "case passes in the build with sanitizers. So the source leaves something open that no sanitizer reports (undefined or unspecified behaviour), "
-    "or the compiler translates it wrongly with these options: write the code in another way, or change the optimisation level in compile.flags. "
-    "tests.memory_mb limits the whole address space of this program, also memory that it reserves and does not use."
-)
 CPU_LIMIT_REASON = "CPU time limit"
 WALL_CLOCK_REASON = "wall-clock timeout"
 
@@ -176,7 +170,7 @@ class _CaseJudge:
 
     @property
     def explanation_of_the_build(self) -> str:
-        return OWN_BUILD_EXPLANATION if self.run.where else ""
+        return explanation_of_the_own_build(self.run.signal, timed_out=self.run.timed_out) if self.run.where else ""
 
     def oracle(self, rule: str, message: str, explanation: str, kind: FailureKind = "test-oracle") -> None:
         text = f"test case {self.run.case.name!r}{self.run.where}: {message}"

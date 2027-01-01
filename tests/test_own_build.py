@@ -8,11 +8,11 @@ from sanitizer_support import DRIVER, GOOD_SRC, make_project, make_spec
 
 from leanc.backends.clang import object_path, run_compile
 from leanc.backends.sanitizer import run_sanitizer_tests
-from leanc.backends.sanitizer.judge import IN_THE_OWN_BUILD, OWN_BUILD_EXPLANATION
+from leanc.backends.sanitizer.own_build import IN_THE_OWN_BUILD, LACKS_AN_INSTRUCTION, OWN_BUILD_EXPLANATION, TIMES_AS_LONG_WITHOUT_OPTIMISATION
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.model import Spec
-from leanc.toolchain.context import BackendContext, make_context
+from leanc.toolchain.context import BackendContext, VerifyOptions, make_context
 
 CASE = {"name": "case", "args": ["10"], "expect_stdout": "r=42\n"}
 WRONG_SOURCE = GOOD_SRC.replace("n + 32", "n + 31")
@@ -24,6 +24,11 @@ SANITIZER_DRIVER = DRIVER.replace("#include <stdio.h>", "#include <sanitizer/lsa
     "return r ==", "if (__lsan_do_recoverable_leak_check() != 0) return 2;\n    return r =="
 )
 ROOT_DRIVER = DRIVER.replace("#include <stdio.h>", "#include <math.h>\n#include <stdio.h>").replace("return r == 42", "return sqrt(r) == sqrt(42)")
+NAMED_DRIVER = DRIVER.replace("#include <stdio.h>", "#include <stdio.h>\n#include <string.h>").replace(
+    "return r ==", 'return strcmp(strrchr(argv[0], \'/\') + 1, "test_bin") == 0 && r =='
+)
+UNKNOWN_INSTRUCTION = GOOD_SRC.replace("return n", '__asm__("ud2");\n    return n')
+LEANC_HEADER_DRIVER = DRIVER.replace("#include <stdio.h>", '#include "leanc.h"\n#include <stdio.h>')
 LARGE_BLOCK_DRIVER = DRIVER.replace("return r ==", "char *large = malloc((size_t)2 << 30);\n    if (large == NULL) return 3;\n    free(large);\n    return r ==")
 
 
@@ -54,14 +59,30 @@ def test_a_wrong_translation_fails_the_tests_although_the_build_with_sanitizers_
     "source, tests, outcome, said",
     [
         (CRASHING_SOURCE, {}, Outcome.FAIL, "(terminated by SIGABRT), expected 0"),
+        (UNKNOWN_INSTRUCTION, {}, Outcome.FAIL, "(terminated by SIGILL), expected 0"),
         (ENDLESS_SOURCE, {"timeout_s": 1}, Outcome.TIMEOUT, "did not finish within 1s"),
     ],
-    ids=["crash", "no end"],
+    ids=["crash", "unknown instruction", "no end"],
 )
 def test_the_end_of_the_own_build_is_judged_like_that_of_the_other(source, tests, outcome, said, tmp_path, needs_clang, needs_bwrap):
-    result = run_sanitizer_tests(translated_as(context(tmp_path, **tests), source))
+    result = run_sanitizer_tests(translated_as(context(tmp_path, flags=("-O2",), **tests), source))
     assert result.outcome is outcome and f"case{IN_THE_OWN_BUILD}" in result.summary, result.summary
-    assert said in result.failures[0].description and result.failures[0].property_id.startswith("own-build-")
+    failure = result.failures[0]
+    assert said in failure.description and failure.property_id.startswith("own-build-")
+    assert OWN_BUILD_EXPLANATION in failure.explanation and ("tests.timeout_s" in failure.explanation) == (outcome is Outcome.TIMEOUT)
+    assert (LACKS_AN_INSTRUCTION in failure.explanation) == (source is UNKNOWN_INSTRUCTION)
+
+
+@pytest.mark.parametrize("flags, times", [((), TIMES_AS_LONG_WITHOUT_OPTIMISATION), (("-O0",), TIMES_AS_LONG_WITHOUT_OPTIMISATION), (("-O2",), 1)])
+def test_a_program_without_optimisation_gets_more_time_than_the_faster_one_with_sanitizers(flags, times, tmp_path, needs_clang, needs_bwrap):
+    result = run_sanitizer_tests(context(tmp_path, flags=flags, timeout_s=7))
+    assert result.outcome is Outcome.PASS and result.details["cases"][0]["timeout_s"] == 7, result.summary
+    assert own_cases(result)[0]["timeout_s"] == times * 7
+
+
+def test_the_program_has_the_same_name_in_both_builds(tmp_path, needs_clang, needs_bwrap):
+    result = run_sanitizer_tests(context(tmp_path, driver=NAMED_DRIVER))
+    assert result.outcome is Outcome.PASS, result.summary
 
 
 def test_the_own_build_links_the_objects_of_the_compile_gate(tmp_path, needs_clang, needs_bwrap):
@@ -104,13 +125,34 @@ def test_an_assertion_of_the_driver_counts_in_the_own_build_of_a_release(tmp_pat
     assert IN_THE_OWN_BUILD in results[1].summary
 
 
-@pytest.mark.parametrize("driver, has_the_runtime", [(ROOT_DRIVER, False), (SANITIZER_DRIVER, True)], ids=["math library", "sanitizer runtime"])
+@pytest.mark.parametrize(
+    "driver, has_the_runtime",
+    [(ROOT_DRIVER, False), (LEANC_HEADER_DRIVER, False), (SANITIZER_DRIVER, True)],
+    ids=["math library", "header of Lean C", "sanitizer runtime"],
+)
 def test_a_driver_that_needs_what_the_sanitizers_bring_still_passes(driver, has_the_runtime, tmp_path, needs_clang, needs_bwrap):
     result = run_sanitizer_tests(context(tmp_path / "right", driver=driver))
     assert result.outcome is Outcome.PASS, result.summary
     assert ("-fsanitize=address,undefined" in result.details["own_build"]["argv"]) == has_the_runtime
     wrong = run_sanitizer_tests(translated_as(context(tmp_path / "wrong", driver=driver), WRONG_SOURCE))
     assert wrong.outcome is Outcome.FAIL and IN_THE_OWN_BUILD in wrong.summary, wrong.summary
+
+
+@pytest.mark.parametrize("driver, memory_mb", [(DRIVER, 512), (SANITIZER_DRIVER, None)], ids=["alone", "sanitizer runtime"])
+def test_a_case_of_the_own_build_has_the_limits_of_its_program(driver, memory_mb, tmp_path, monkeypatch, needs_clang, needs_bwrap):
+    given = {}
+    run = BackendContext.run
+    monkeypatch.setattr(BackendContext, "run", lambda ctx, argv, **options: (given.update({argv[0]: options}), run(ctx, argv, **options))[1])
+    result = run_sanitizer_tests(context(tmp_path, driver=driver, memory_mb=512))
+    assert result.outcome is Outcome.PASS, result.summary
+    (own,) = [options for program, options in given.items() if program.endswith("own_build/test_bin")]
+    assert own["limits"].memory_mb == memory_mb and "detect_leaks=0" in own["env_extra"]["ASAN_OPTIONS"]
+
+
+def test_the_own_build_is_not_linked_ahead_of_the_objects_it_needs(tmp_path, needs_clang, needs_bwrap):
+    ready = context(tmp_path)
+    result = run_sanitizer_tests(make_context(ready.spec, tmp_path / "proj", tmp_path / "other", VerifyOptions(jobs=4)))
+    assert result.outcome is Outcome.PASS, result.summary
 
 
 def test_the_memory_limit_bounds_the_address_space_of_the_own_build(tmp_path, needs_clang, needs_bwrap):
@@ -121,7 +163,7 @@ def test_the_memory_limit_bounds_the_address_space_of_the_own_build(tmp_path, ne
     assert remedied.outcome is Outcome.PASS, remedied.summary
 
 
-@pytest.mark.parametrize("flag", ["-O2", "-O3", "-Os", "-march=native", "-fPIC", "-Werror", "--coverage", "-lresolv"])
+@pytest.mark.parametrize("flag", ["-O2", "-O3", "-Os", "-march=native", "-fPIC", "-Werror", "--coverage", "-lresolv", "-save-temps=obj"])
 def test_a_right_program_passes_with_the_options_of_a_project(flag, tmp_path, needs_clang, needs_bwrap):
     result = run_sanitizer_tests(context(tmp_path, flags=(flag,)))
     assert result.outcome is Outcome.PASS, result.summary

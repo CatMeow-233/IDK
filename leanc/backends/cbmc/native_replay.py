@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+import signal
 import sys
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -42,6 +43,7 @@ from leanc.backends.sanitizer.build import (
     SAVE_TEMPS_PREFIXES,
     instrumented_compile_flags,
 )
+from leanc.backends.sanitizer.own_build import BUILDS_DISAGREE, LACKS_AN_INSTRUCTION, SAME_INPUT_PASSES
 from leanc.backends.sanitizer.plan import find_llvm_symbolizer, sanitizer_env, sanitizer_plan
 from leanc.backends.sanitizer.runtime_reports import parse_sanitizer_findings
 from leanc.backends.syntax_trees import AST_DUMP_FLAGS
@@ -118,6 +120,7 @@ WITHIN_ONE_OBJECT = (OUTSIDE_THE_NAMED_ARRAY, OUTSIDE_THE_POINTED_ARRAY, TEXT_BE
 SIGNED_ARITHMETIC_RE = re.compile(r"arithmetic overflow on signed (?!.*type conversion)")
 FAILED_CHECK_RE = re.compile(r"LEANC-REPLAY-FAILED (?P<file>[^:]*):(?P<line>[0-9]*):(?P<text>.*)")
 ENDED_RE = re.compile(r"LEANC-REPLAY-ENDED (?P<how>(?:signal|exit status) [0-9]+)")
+ENDED_BY_SIGILL = f"LEANC-REPLAY-ENDED signal {signal.SIGILL:d}\n"
 
 FINISHED, CONTRADICTION, ASSUMPTION_FAILED, INPUT_MISSING = 60, 61, 62, 63
 ENDS_WITHOUT_A_FAILURE = frozenset({FINISHED, INPUT_MISSING})
@@ -150,11 +153,6 @@ NOT_OPTIMISED = "compile.flags asks for no optimisation"
 NO_FINISHED_RUN = "no run of the build with sanitizers came to the end of the harness"
 DISAGREE = "CBMC and the compiled program disagree: CBMC found no violation, but"
 UNREPORTED_UNDEFINED_BEHAVIOUR = "the compiled program has undefined behaviour that CBMC did not report:"
-BUILDS_DISAGREE = "the program as the project builds it (compile.flags as they are, no sanitizers) and the build with sanitizers disagree:"
-SAME_INPUT_PASSES = (
-    ", which the build with sanitizers passes with the same input: the source leaves something open that no sanitizer reports, or the compiler "
-    "translates it wrongly with these options; write the code in another way, or change the optimisation level in compile.flags"
-)
 UNDEFINED_BEHAVIOUR_TOOL = "ubsan"
 OTHER_BYTE_IN_A_BOOL = "not a valid value for type '_Bool'"
 BOOL_REMEDY = "; if the harness leaves this memory unset, assume that the byte is 0 or 1, or set the member with nondet_bool()"
@@ -341,7 +339,8 @@ class _Replay:
     def contradiction(self, inputs: str, stderr: str, program: str = PROGRAM_NAME) -> Diagnostic:
         finding = self.finding(stderr)
         if program == PROGRAM_OF_THE_PROJECT:
-            finding = replace(finding, conclusion=BUILDS_DISAGREE, remedy=SAME_INPUT_PASSES)
+            remedy = SAME_INPUT_PASSES + ("." + LACKS_AN_INSTRUCTION if stderr.startswith(ENDED_BY_SIGILL) else "")
+            finding = replace(finding, conclusion=BUILDS_DISAGREE, remedy=remedy)
         text = CONTRADICTION_TEXT.format(conclusion=finding.conclusion, inputs=inputs, finding=finding.located_text())
         location = finding.places[0] if len(finding.places) == 1 else None
         return Diagnostic(tool=TOOL, rule_id=RULE_ID, severity="error", message=text, location=location)

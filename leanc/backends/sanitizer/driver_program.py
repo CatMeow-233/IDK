@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, EDITABLE_DEPENDENCE_RULE_ID
@@ -13,12 +13,12 @@ from leanc.backends.sanitizer.build import (
     bindings_are_checked,
     build_command,
     link_map_path,
-    own_build_command,
 )
 from leanc.backends.sanitizer.driver_assertions import DRIVER_ASSERTIONS_RULE_ID, assertion_problem
 from leanc.backends.sanitizer.driver_object import DriverObject, driver_object
 from leanc.backends.sanitizer.link_evidence import driver_bindings, linker_script, parse_link_map
-from leanc.backends.sanitizer.plan import SanitizerPlan
+from leanc.backends.sanitizer.own_build import own_build_command
+from leanc.backends.sanitizer.plan import SanitizerPlan, sanitizer_env
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
@@ -30,7 +30,7 @@ __all__ = ["DRIVER_BINDINGS_RULE_ID", "DriverProgram"]
 DRIVER_BINDINGS_RULE_ID = "driver-bindings"
 LINK_STEP = "build"
 OWN_BUILD_STEP = "own build"
-OWN_BUILD_SUFFIX = "_own_build"
+OWN_BUILD_DIR = "own_build"
 NOT_CHECKED = "not checked: Lean C compares the driver's definitions with the link map only for C programs on Linux"
 NO_EVIDENCE = "it cannot be shown that the approved driver keeps its own definitions in the linked program"
 NO_LINK_MAP = (
@@ -68,6 +68,7 @@ class DriverProgram:
         language_driver = compiler(self.ctx)
         assert language_driver
         self.driver = driver_object(self.ctx, language_driver, self.rel)
+        self.own_binary.parent.mkdir(exist_ok=True)
 
     @property
     def argv(self) -> list[str]:
@@ -109,7 +110,7 @@ class DriverProgram:
 
     @property
     def own_binary(self) -> Path:
-        return self.binary.with_name(f"{self.binary.stem}{OWN_BUILD_SUFFIX}{self.binary.suffix}")
+        return self.binary.parent / OWN_BUILD_DIR / self.binary.name
 
     @property
     def own_build_argv(self) -> list[str]:
@@ -131,6 +132,11 @@ class DriverProgram:
         self.own_build_has_the_runtime = True
         driver = [*self.plan.compile_flags, INPUT_TYPE_BY_SUFFIX, os.path.realpath(self.driver.path)]
         return self.run(OWN_BUILD_STEP, own_build_command(self.ctx, self.own_binary, *driver), outputs=outputs)
+
+    def environment_of_the_own_build(self, symbolizer: str | None) -> tuple[dict[str, str], int | None]:
+        plan, memory_mb = replace(self.plan, detect_leaks=False), self.ctx.spec.tests.memory_mb
+        has_a_shadow = self.own_build_has_the_runtime and plan.uses_shadow_runtime
+        return sanitizer_env(plan, memory_mb, symbolizer), None if has_a_shadow else memory_mb
 
     def assertion_problem(self, diagnostics: list[Diagnostic]) -> tuple[Outcome, str] | None:
         problem = assertion_problem(self.ctx, self.driver.compiler, self.rel, self.driver.directory, self.run)
