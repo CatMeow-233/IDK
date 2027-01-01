@@ -80,9 +80,9 @@ static double some_real(void)
     }
 }
 
-void leanc_fill_reals(const char *name, void *to, size_t size, size_t count, int is_unsigned, int is_bool)
+void leanc_fill_reals(const char *name, void *to, size_t size, size_t count, int is_unsigned, int bits)
 {
-    (void)is_unsigned, (void)is_bool;
+    (void)is_unsigned, (void)bits;
     note_name(name);
     for (size_t i = 0; i < count; i++) {
         double value = some_real();
@@ -93,15 +93,15 @@ void leanc_fill_reals(const char *name, void *to, size_t size, size_t count, int
     }
 }
 
-void leanc_fill_integers(const char *name, void *to, size_t size, size_t count, int is_unsigned, int is_bool)
+void leanc_fill_integers(const char *name, void *to, size_t size, size_t count, int is_unsigned, int bits)
 {
     int ascends = below(4) == 0, ends_with_zero = count > 1 && below(2);
     unsigned unused = size < 8 ? 64 - 8 * (unsigned)size : 0;
     note_name(name);
     for (size_t i = 0; i < count; i++) {
         last_value = ascends && i ? last_value + below(3) : some_integer(size);
-        if (is_bool) last_value &= 1;
         if (ends_with_zero && i + 1 == count) last_value = 0;
+        if (bits < 64) last_value &= ((uint64_t)1 << bits) - 1;
         memcpy((char *)to + i * size, &last_value, size < 8 ? size : 8);
         if (is_unsigned) note(" %llu", (unsigned long long)(last_value << unused >> unused));
         else note(" %lld", (long long)((int64_t)(last_value << unused) >> unused));

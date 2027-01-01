@@ -59,6 +59,8 @@ WRONG = {
     "behind-a-clause-that-says-nothing": ("int f(const int *a, int n)", "requires 1 <= n <= 20 && \\valid_read(a + (0 .. n - 1)); assigns \\nothing; "
                                           "ensures (\\exists integer i; 0 <= i < n && n <= 8 && a[i] == a[0]) ==> \\result == 1; ensures \\result > 0;",
                                           "return n <= 8;", "", "", "reads as `\\result > 0`", None),
+    "members-of-some-bits": ("int f(const struct flags *p)", "requires \\valid_read(p) && p->kind == 3 && p->n > 0; assigns \\nothing; ensures \\result > 0;",
+                             "return p->n >> 1;", "struct flags { unsigned kind : 3; int n; };", "", "reads as `\\result > 0`", None),
     "smaller-one": ("int f(int a, int b)", "assigns \\nothing; ensures \\result == \\min(a, b);", "return a;", "", "", "makes the proved clause", None),
     "cells-of-a-struct": ("int f(const struct grid *g)", "requires \\valid_read(g); assigns \\nothing; ensures \\result == g->m[1][0];",
                           "return g->m[0][1];", GRID, "", "makes the proved clause", None),
@@ -98,6 +100,8 @@ RIGHT = {
                                    "    while ((unsigned)n >= m && i < 1) i++;\n    return i;", "", "", 1),
     "large-number-shifted": ("long f(long a)", "requires -1000000000000 <= a <= 1000000000000; assigns \\nothing; ensures \\result == ((a * 4294967296 * 16) >> 37);",
                              "return a >> 1;", "", "", 1),
+    "negative-constants": ("float f(int n)", "assigns \\nothing; ensures -1.5f <= \\result <= 1.5f; ensures \\result == \\max(-1.0, \\result);",
+                           "return n > 3 ? 1.0f : -1.0f;", "", "", 1),
     "sum-of-two-ranges": ("int f(unsigned char c, int a, long l)", "requires l <= 0; assigns \\nothing; ensures sum(c, 5) > l; ensures a > 0 ==> sum(a, 5) > l;",
                           "return 0;", SUM, "", 2),
     "difference-of-two-ranges": ("int f(unsigned char c, int a, unsigned u, long n)", "requires a <= 0 && n >= 128; assigns \\nothing; "
@@ -131,7 +135,8 @@ RIGHT = {
                         "", f"#include <stdlib.h>\n{SET}", 1),
     "types-of-parameters": ("int f(const items *restrict v, struct node *const n, enum color c, char *const *names, void *p, const int (*rows)[3], _Bool b)",
                             "requires b == 0 || b == 1; assigns \\nothing; ensures \\result == b;", "return b;",
-                            "typedef struct { int m[3][3]; const char *name; unsigned flag : 3; union { long a; float b; } u; } items;\n"
+                            "struct bits { int low : 5; const int fixed : 2; };\n"
+                            "typedef struct { int m[3][3]; const char *name; unsigned flag : 3; const struct bits some; union { long a; float b; } u; } items;\n"
                             "struct node { struct node *next; int (*call)(int); int tail[]; };\nenum color { RED, GREEN = 5 };", "", 1),
 }
 HIDDEN = "#include <stdio.h>\nstruct hidden;"
