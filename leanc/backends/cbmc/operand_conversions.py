@@ -312,7 +312,6 @@ class _Unit:
         ends = failing_ends(root)
         refuse_unprototyped_calls(root, view)
         refuse_function_pointers_of_another_type(root, view)
-        refuse_outliving_temporaries(root, view)
         refuse_folded_literals(root, view)
         refuse_hidden_quotients(root, view)
         code = EvaluatedCode.of(root, view, elements.integers)
@@ -402,10 +401,12 @@ class _Unit:
     def read_every_function(self, text: str, root: dict, tree: Unit, lengths: frozenset[str], followed: Collection[str] | None = None) -> ReadUnit:
         view = clang_view(text)
         try:
-            decayed = self.with_decayed_arrays(text, root, tree) if followed is None else (text, root, tree)
-            if isinstance(decayed, ToolProblem):
-                return ReadUnit(decayed, tree)
-            text, root, tree = decayed
+            if followed is None:
+                refuse_outliving_temporaries(root, view)
+                decayed = self.with_decayed_arrays(text, root, tree)
+                if isinstance(decayed, ToolProblem):
+                    return ReadUnit(decayed, tree)
+                text, root, tree = decayed
             view, elements = clang_view(text), ElementKinds(names_of_types(root), self.integers)
             inserted = self.insertions(root, view, elements, followed or ())
         except RefusedCode as refused:

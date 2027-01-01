@@ -3,12 +3,13 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from leanc.lang.clang_ast import FUNCTION_BODY_KIND, PLACE_KEY
-from leanc.rules.clang_nodes import CALL, Unit, called_function, nodes, type_text
+from leanc.lang.clang_ast import FUNCTION_BODY_KIND, PLACE_KEY, VAR_DECL
+from leanc.rules.clang_nodes import CALL, REFERENCE, Unit, called_function, nodes
 from leanc.rules.clang_tree import INT_BITS, IntegerType, MisreadCode, RefusedCode, Wrap, children, end_offset, shown_code, source_offset, spelled_type
 from leanc.rules.known_forms import ATOMIC_ACCESS, LOCKED_ACCESSES
 from leanc.rules.member_arrays import UNKNOWN_KIND, ElementKinds
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL
+from leanc.rules.skipped_declarations import CASES, LABEL
 from leanc.rules.typeof_types import names_of_types
 
 __all__ = ["atomic_accesses", "exact_atomics"]
@@ -16,10 +17,10 @@ __all__ = ["atomic_accesses", "exact_atomics"]
 EXCHANGE, COMPARE_EXCHANGE = "__atomic_exchange", "__atomic_compare_exchange"
 KEPT = "__VERIFIER_atomic_"
 PLACE, OLD = (f"{KEPT}{name}" for name in ("place", "old"))
+LABELS = {LABEL, *CASES}
 ATOMIC_CALLS = frozenset({*LOCKED_ACCESSES, "__atomic_clear", "__atomic_thread_fence", "__atomic_signal_fence", "__sync_synchronize"})
 BITS_OF_A_FLOAT = {"float": "unsigned int", "double": "unsigned long"}
 _SUM_RE = re.compile(r"__atomic_(?:fetch_(?:add|sub)|(?:add|sub)_fetch)|__sync_(?:fetch_and_(?:add|sub)|(?:add|sub)_and_fetch)_\d+")
-_NAME_OF_A_TYPE_RE = re.compile(r"[\w\s*]+")
 NAME_IN_USE = f"the text holds a name that starts with {KEPT}, like the names in the code that Lean C writes around an atomic built-in"
 UNKNOWN_TYPE = (
     "CBMC compares the values and the build compares the bytes when `{call}` names a float or a double, and Lean C cannot tell whether it does; "
@@ -31,22 +32,32 @@ def _around(node: dict, opening: str, closing: str) -> Wrap:
     return Wrap(source_offset(node), end_offset(node), opening, closing)
 
 
-def _front_of_the_statement(root: dict, call: dict) -> int:
-    statements = (statement for node in nodes(root) if node["kind"] == FUNCTION_BODY_KIND for statement in children(node))
-    around = (source_offset(statement) for statement in statements if source_offset(statement) <= source_offset(call) < end_offset(statement))
-    return max(around)
+def _holds(node: dict, call: dict) -> bool:
+    return source_offset(node) <= source_offset(call) < end_offset(node)
+
+
+def _front_of_the_statement(root: dict, call: dict, slot: dict) -> int | None:
+    blocks = (node for node in nodes(root) if node["kind"] == FUNCTION_BODY_KIND)
+    statement = max((found for block in blocks for found in children(block) if _holds(found, call)), key=source_offset, default=call)
+    while statement["kind"] in LABELS:
+        statement = children(statement)[-1]
+    parts, named = list(nodes(statement)), {node["referencedDecl"]["id"] for node in nodes(slot) if node["kind"] == REFERENCE}
+    may_be_skipped = any(node["kind"] in LABELS and _holds(node, call) for node in parts)
+    names_its_own = any(node["kind"] == VAR_DECL and node["id"] in named for node in parts)
+    return None if may_be_skipped or names_its_own else source_offset(statement)
 
 
 def _exchange(root: dict, call: dict, slot: dict, value: dict, result: dict, text: str) -> Iterator[Wrap]:
     spelled, at = " ".join(text.encode("utf-8")[source_offset(slot) : end_offset(slot)].decode("utf-8").split()), source_offset(call)
-    kind, place, old = type_text(slot), f"{PLACE}{at}", f"{OLD}{at}"
-    declared, stored = f"{place}; __typeof__(*{place}) {old}; ", f"__atomic_store({place}, &{old}, 5)"
-    if any(node["kind"] == COMPOUND_LITERAL for node in nodes(call)) and _NAME_OF_A_TYPE_RE.fullmatch(kind) is not None:
-        front = _front_of_the_statement(root, call)
-        yield Wrap(front, front, "", f"{kind} {declared}")
-        yield _around(call, "(", f", {stored})")
+    place, old = f"{PLACE}{at}", f"{OLD}{at}"
+    declared, stored = f"__typeof__(&({spelled})[0]) {place}; __typeof__(*{place}) {old}; ", f"__atomic_store({place}, &{old}, 5)"
+    holds_a_literal = any(node["kind"] == COMPOUND_LITERAL for node in nodes(call))
+    front = _front_of_the_statement(root, call, slot) if holds_a_literal else None
+    if front is None:
+        yield _around(call, f"({{ {declared}", f"; {stored}; }})")
     else:
-        yield _around(call, f"({{ __typeof__(&({spelled})[0]) {declared}", f"; {stored}; }})")
+        yield Wrap(front, front, "", f"; {declared}")
+        yield _around(call, "(", f", {stored})")
     yield _around(value, "(&*(", "))")
     yield _around(result, f"({place} = (", f"), &{old})")
 

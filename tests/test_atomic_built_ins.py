@@ -41,13 +41,23 @@ SAME_VALUES = (
     "int slot = 1069547520, value = a; float old = 0; __atomic_exchange(&slot, &value, &old, 5); (void)(1 / (slot == a && old == 1.5f));",
     "int slot = a, old = 0; float value = 1.5f; __atomic_exchange(&slot, &value, &old, 5); (void)(1 / (slot == 1069547520 && old == a));",
     "int slot = a, value = 5, old = 0; __atomic_exchange(&slot, &value, &old, step(&value)); (void)(1 / (slot == 6 && old == a));",
+    "struct pair slot = {a, 1}, value = {2, 3}, old = {0}; { struct pair { char one; }; __atomic_exchange(&slot, &value, &old, 5); } (void)(1 / (slot.two == 3 && old.one == a));",
+    "struct ring r = {{1, 2, 3}, 5}; int at = a >> 9, value = 9, old = 0; swap(&r.slots[at], &value, &old); (void)(1 / (r.slots[at] == 9 && old == 1 + at && r.head == 5));",
+)
+BESIDE_A_LITERAL = (
     "int *slot = &a, *old = 0; __atomic_exchange(&slot, &(int *){&(int){7}}, &old, 5); __atomic_exchange(&slot, &(int *){&(int){8}}, &old, 5); (void)(1 / (*slot == 8 && *old == 7));",
     "{ struct own { _Alignas(8) int one; int two; } slot = {a, 1}, old; __atomic_exchange(&slot, &(struct own){2, 3}, &old, 5); (void)(1 / (slot.two == 3 && old.one == a)); }",
-    "struct pair slot = {a, 1}, value = {2, 3}, old = {0}; { struct pair { char one; }; __atomic_exchange(&slot, &value, &old, 5); } (void)(1 / (slot.two == 3 && old.one == a));",
     "int *slot = 0, *old = 0, n = 0; again: switch (n) { case 0: case 1: __atomic_exchange(&slot, &(int *){&(int){n + 7}}, &old, 5); (void)(1 / (*slot == n + 7)); } if (n++ < 1) goto again; (void)(1 / (n == 2));",
     "int slot = a, old = 0; for (int i = 0, *at = &slot; i < 2; i++, __atomic_exchange(at, &(int){i}, &old, 5)) (void)i; (void)(1 / (slot == 2 && old == 1));",
+    "int s = a, t = 0; switch (a >> 9) { case 0: t = 1; break; case 1: case 2: __atomic_exchange(&s, &(int){1}, &t, 5); break; default: s = 0; } (void)(1 / (t == ((a >> 9) ? a : 1)));",
+    "int s = a, t = 0; if (a >> 9) goto done; s = a; done: __atomic_exchange(&s, &(int){1}, &t, 5); (void)(1 / (s == 1 && t == a));",
+    "int s = a, t = a; if (a >> 9) goto done; if (a == 1) done: __atomic_exchange(&s, &(int){1}, &t, 5); (void)(1 / (s == ((a >> 9) ? 1 : a) && t == a));",
+    "int (*slot)[2] = 0, (*old)[2] = 0; __atomic_exchange(&slot, &(int (*)[2]){&(int[2]){a, 1}}, &old, 5); (void)(1 / ((*slot)[0] == a && old == 0));",
+    "struct pair one = {a, 1}, *slot = 0, *old = &one; { struct pair *pair = &one; __atomic_exchange(&slot, &(struct pair *){pair}, &old, 5); } (void)(1 / (slot == &one && old == 0));",
+    "typedef long wide; wide slot = a, old = 0, *at = &slot; { typedef int wide; __atomic_exchange(at, &(long){(wide)3}, &old, 5); } (void)(1 / (slot == 3 && old == a));",
+    "int s = a, v = 1; if ((__atomic_exchange(&s, &v, &(int){0}, 5), s == 1)) v = 9; (void)(1 / (v == 9 && s == 1));",
+    "int s = a, v = 1, n = 0; for (int i = 0; i < 2; __atomic_exchange(&s, &v, &(int){0}, 5), i++) n += s; (void)(1 / (n == a + 1));",
     "int (*slot)(int *) = step, (*old)(int *) = 0; __atomic_exchange(&slot, &(int (*)(int *)){0}, &old, 5); (void)(1 / (slot == 0 && old == step));",
-    "struct ring r = {{1, 2, 3}, 5}; int at = a >> 9, value = 9, old = 0; swap(&r.slots[at], &value, &old); (void)(1 / (r.slots[at] == 9 && old == 1 + at && r.head == 5));",
 )
 LOOP = """#include "tally.h"
 int tally_below(const int *a, int n, int x)
@@ -88,10 +98,11 @@ def test_a_sum_of_an_atomic_built_in_wraps_as_in_the_build(tmp_path, names):
 
 
 @pytest.mark.usefixtures("needs_cbmc")
-def test_an_exchange_stores_and_compares_the_bytes_of_the_build_and_evaluates_its_arguments_once(tmp_path):
-    cases = [(Shape(code, ("int",)), (a,)) for code in SAME_VALUES for a in (300, 600)]
+@pytest.mark.parametrize(("codes", "misread"), [(SAME_VALUES, 6), (BESIDE_A_LITERAL, 0)], ids=["variables", "literals"])
+def test_an_exchange_stores_and_compares_the_bytes_of_the_build_and_evaluates_its_arguments_once(tmp_path, codes, misread):
+    cases = [(Shape(code, ("int",)), (a,)) for code in codes for a in (300, 600)]
     assert not any(ZERO in errors for errors in native_errors(tmp_path, cases, DECLARATIONS))
-    assert sum(ZERO in errors for errors in model_errors(tmp_path, cases[:10], DECLARATIONS, as_written=True)) == 6
+    assert sum(ZERO in errors for errors in model_errors(tmp_path, cases[:10], DECLARATIONS, as_written=True)) == misread
     found = model_errors(tmp_path, cases, DECLARATIONS, checks=())
     assert [(case[0].code, case[1], errors) for case, errors in zip(cases, found) if errors] == []
 
