@@ -335,7 +335,7 @@ def test_the_symbol_table_shows_a_union_that_is_not_set_apart(tmp_path, name, co
         assert bool(misread_unions(symbol_table(tmp_path, file), may_name_pointers=True)) is is_found
 
 
-@pytest.mark.parametrize("name, tag", zip(NAMED_AGAIN, ("box", "part")))
+@pytest.mark.parametrize("name, tag", list(zip(NAMED_AGAIN, ("box", "part"))))
 def test_a_type_that_an_expression_defines_is_not_named_again(tmp_path, name, tag):
     text = f'# 1 "src/impl.c"\n\nstruct text {{ char letters[100]; }};\nint main(void) {{ {NAMED_AGAIN[name]} return 0; }}\n'
     assert is_misread_at(checked_text(tmp_path, text, ()).text, 3, DEFINED_IN_PASSING.format(tag=tag, function="main"))
