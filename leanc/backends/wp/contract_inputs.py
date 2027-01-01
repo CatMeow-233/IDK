@@ -19,6 +19,7 @@ ARRAY_RE = re.compile(rf"(?P<element>[^()\[\]]+?) *{LENGTHS}")
 POINTER_RE = re.compile(rf"(?P<pointed>.*?) *(?:\*|\(\*\){LENGTHS})")
 SCALAR_RE = re.compile(r"(?:signed |unsigned )?(?:char|short|int|long|long long|__int128)|_Bool|float|double|long double|enum \w+")
 REAL_RE = re.compile(r"(?<![\w.])(?:\d+\.\d*|\.\d+|\d+(?=[eE]))(?:[eE][+-]?\d+)?(?![\w.])")
+BITS_TEXT = '{{ uint64_t value; leanc_fill_integers("{shown}", &value, sizeof value, 1, 1, {bits}); {place} = value; }}'
 CALL_TEXT = """\
 #include <stddef.h>
 #include "{header}"
@@ -40,12 +41,12 @@ INPUTS_TEXT = """\
 #include <stdint.h>
 #include <string.h>
 #include "{header}"
-void leanc_fill_integers(const char *name, void *to, size_t size, size_t count, int is_unsigned, int is_bool);
-void leanc_fill_reals(const char *name, void *to, size_t size, size_t count, int is_unsigned, int is_bool);
+void leanc_fill_integers(const char *name, void *to, size_t size, size_t count, int is_unsigned, int bits);
+void leanc_fill_reals(const char *name, void *to, size_t size, size_t count, int is_unsigned, int bits);
 void *leanc_block(const char *name, const char *type, size_t size, size_t *count);
 #define FILL(name, first, count) \\
     _Generic((first), float: leanc_fill_reals, double: leanc_fill_reals, long double: leanc_fill_reals, default: leanc_fill_integers) \\
-    (name, (void *)&(first), sizeof(first), count, (__typeof__(first))-1 > 0, (__typeof__(first))2 == 1)
+    (name, (void *)&(first), sizeof(first), count, (__typeof__(first))-1 > 0, (__typeof__(first))2 == 1 ? 1 : 64)
 const uint64_t leanc_integers[] = {{{integers}}};
 const size_t leanc_integer_count = sizeof leanc_integers / sizeof *leanc_integers;
 const double leanc_reals[] = {{{reals}}};
@@ -99,7 +100,7 @@ class _Filling:
         if pointer is not None:
             filled = self.pointer(place, self.resolved(pointer["pointed"] + (pointer["lengths"] or "")), shown, pointers + 1)
         else:
-            filled = self.members(place, self.records.get(spelled), shown, pointers)
+            filled = self.members(f"(*({spelled} *)&{place})", self.records.get(spelled), shown, pointers)
         return [f"for (size_t {index} = 0; {index} < {length}; {index}++) {{", *filled, "}"]
 
     def pointer(self, place: str, pointed: str, shown: str, pointers: int) -> list[str]:
@@ -119,8 +120,10 @@ class _Filling:
     def members(self, place: str, record: dict | None, shown: str, pointers: int) -> list[str]:
         named = [node for node in record[INNER_KEY] if node[KIND_KEY] == FIELD_DECL and node.get(NAME_KEY)] if record is not None else []
         filled = [
-            self.statements(f"{place}.{node[NAME_KEY]}", "1", _type(node), f"{shown}.{node[NAME_KEY]}", pointers)
-            for node in named if not node.get("isBitfield")
+            [BITS_TEXT.format(shown=f"{shown}.{node[NAME_KEY]}", bits=node[INNER_KEY][0]["value"], place=f"{place}.{node[NAME_KEY]}")]
+            if node.get("isBitfield")
+            else self.statements(f"{place}.{node[NAME_KEY]}", "1", _type(node), f"{shown}.{node[NAME_KEY]}", pointers)
+            for node in named if not (node.get("isBitfield") and QUALIFIER_RE.search(_type(node)))
         ]
         return [line for lines in (filled[:1] if record and record["tagUsed"] == "union" else filled) for line in lines]
 

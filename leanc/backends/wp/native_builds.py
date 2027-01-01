@@ -30,7 +30,7 @@ ENDS_ON_BOOLEAN_CELLS = "-no-warn-invalid-bool"
 TERMS = "is_finite|is_NaN|valid_string|valid_read_string"
 TERMS_FOR_INTEGERS = "min|max|abs"
 FLOATING_RE = re.compile(r"\b(?:float|double|real)\b")
-NEGATIVE_REAL_RE = re.compile(r"((?:[(,=<>&|?:!{]|\b(?:requires|ensures|assumes|invariant|assert)\b)\s*)-\s*(\d+\.\d*(?:[eE][-+]?\d+)?)")
+NEGATIVE_REAL_RE = re.compile(r"((?:[(,=<>&|?:!{]|\b(?:requires|ensures|assumes|invariant|assert)\b)\s*)-\s*(\d+\.\d*(?:[eE][-+]?\d+)?[fFlL]?)")
 WORDS_E_ACSL_LACKS = """\
 #define _Float32 float
 #define _Float32x double
