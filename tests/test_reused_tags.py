@@ -63,6 +63,7 @@ READ_ALIKE = {
     "declared again outside": (f"{OUTER} struct s; struct s;", "struct t { struct s *p; }; struct s o = {3}; struct t w = {&o}; return w.p->v;"),
     "a parameter alone": (f"{OUTER} static int look(struct s {{ int v; }} *p) {{ return p->v < 0; }}", "int o = -3; return look((void *)&o);"),
     "a parameter with the name of its type": (f"{OUTER} static int look(struct s {{ int v; }} *s) {{ return s->v < 0; }}", "int o = -3; return look((void *)&o);"),
+    "a later parameter": (f"{OUTER} static int look(struct s {{ int v; }} *p, struct s *q) {{ return q->v < 0; }}", "int o = -3; return look(0, (void *)&o);"),
     "a declaration without a body": (f"int other(struct s {{ int v; }} *); {OUTER}", "struct s o = {-3}; return o.v < 0;"),
     "a condition alone": (OUTER, f"int n = -3; struct s first = {{1}}; if ({INNER}) {{ return first.v; }} return 0;"),
     "an enumeration in a block": (OUTER, "enum e { A = 3 }; enum e *last = 0; return A + (last == 0);"),
