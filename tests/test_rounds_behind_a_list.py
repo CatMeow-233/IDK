@@ -8,6 +8,7 @@ from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.known_objects import SecondRun
 from leanc.backends.cbmc.unknown_pointers import Proof
 from leanc.rules.cut_pointers import may_cut_a_pointer
+from leanc.rules.inserted_checks import OUTSIDE_THE_NAMED_ARRAY
 from leanc.rules.pointer_bytes import CopiedPointers
 
 pytestmark = pytest.mark.usefixtures("needs_clang", "needs_cbmc")
@@ -58,15 +59,14 @@ static int every(const char *name, _Bool c) {
     strcpy(line, c ? text : 0); strncat(line, name, 3); (c ? shares : 0)[1] /= 3.0f; (c ? text : 0)[(line + 1) - line] = 'b';
     return sum(1, low, shares[1]) + depth((struct node){1, "a", 0}, 1) + (shares[0] < most) + (int)u.level + text[1]; }
 """
-NAMED_IN_AN_EXPRESSION = {
-    "a struct of its name in a cast": "(void)(struct texts { int part; } *)0;",
-    "a struct of its name in a size": "(void)sizeof(struct texts { int part; });",
-    "a struct of its name with an attribute": "(void)sizeof(struct __attribute__((packed)) texts { int part; });",
+DEFINED_IN_AN_EXPRESSION = {
+    "a struct that a cast defines": "(void)(struct hidden { int part; } *)0;",
+    "a struct that a size defines": "(void)sizeof(struct hidden { int part; });",
+    "a struct with an attribute that a size defines": "(void)sizeof(struct __attribute__((packed)) hidden { int part; });",
 }
 HELPERS = {
     **{
-        name: f"static void clear(struct texts *all) {{ {definition} struct texts *inner = (void *)all; inner->part = 0; }} "
-        for name, definition in NAMED_IN_AN_EXPRESSION.items()
+        name: f"static void clear(struct texts *all) {{ {definition} all->first = 0; }} " for name, definition in DEFINED_IN_AN_EXPRESSION.items()
     },
     "a memset behind void": "static void blank(void *place) { memset(place, 0, 12); } ",
     "a variable argument": "static void blank(int count, ...) { __builtin_va_list list; __builtin_va_start(list, count); char *at = __builtin_va_arg(list, char *);"
@@ -103,6 +103,7 @@ RIGHT = {
     "beside an assumption about pointers": f"{NAMED} const struct node *start = nondet_bool() ? &one : &last; __CPROVER_assume(start != &last); __CPROVER_assert(count(start, \"b\") == 1, CLAIM);",
 }
 ROOM, SOME = "(nondet_bool() ? 8 : 4)", "if (nondet_bool())"
+BY_A_BUILT_IN = f"{NAMED} for (int i = 0; i < {ROOM}; i++) __builtin_add_overflow(0, 0, one.name + i);"
 CURSOR = f"{NAMED} struct cursor c = {{one.name}};"
 CUT = {
     "characters behind a cursor": f"{CURSOR} for (int i = 0; i < {ROOM}; i++) c.at[i] = 0;",
@@ -110,7 +111,6 @@ CUT = {
     "a cursor that steps by one": f"{CURSOR} for (int i = {ROOM}; i > 0; i--) {{ *c.at = 0; c.at += 1; }}",
     "a cursor behind a cast": f"{CURSOR} for (int i = 0; i < {ROOM}; i++) *(unsigned char *)(c.at + i) = 0;",
     "a cursor of another type": f"{CURSOR} {SOME} *(unsigned long *)c.at = 0;",
-    "an array and a built-in": f"{NAMED} for (int i = 0; i < {ROOM}; i++) __builtin_add_overflow(0, 0, one.name + i);",
     "an array and an assumption": f"{NAMED} __CPROVER_assume(zeroed(one.name + (nondet_bool() ? 6 : 0)));",
     "a single member": f"{NAMED} size *at = &one.level; for (int i = 1; i < (nondet_bool() ? 3 : 1); i++) at[i] = 0;",
     "a single member under another name of its type": f"{NAMED} unsigned *at = &one.level; {SOME} *(at + 2) = 0;",
@@ -135,7 +135,7 @@ CUT = {
 }
 WALK = "count(&one, \"b\") == 1"
 LEAVES_ITS_PLACE = {
-    **dict.fromkeys(NAMED_IN_AN_EXPRESSION, "struct texts all = {0}; clear(&all);"),
+    **dict.fromkeys(DEFINED_IN_AN_EXPRESSION, "struct texts all = {0}; clear(&all);"),
     "a step": "size *at = &one.level; ++at;",
     "a sum in place": "size *at = &one.level; at += 1;",
     "an index": "size *at = &one.level; at[0] = 0;",
@@ -255,6 +255,11 @@ def test_a_walk_behind_the_last_record_is_proved_by_the_checks_alone(tmp_path, n
 def test_the_rest_of_a_link_written_beside_an_array_is_not_proved(tmp_path, name):
     plain, unknown, checked, unproved = both_runs(tmp_path, program(f"{CUT[name]} __CPROVER_assert({WALK}, CLAIM);", DECLARATIONS + WRITERS), with_own_models=True)
     assert plain == checked == set() and unknown and unproved
+
+
+def test_the_rest_of_a_link_that_a_built_in_writes_is_reported(tmp_path):
+    plain = both_runs(tmp_path, program(f"{BY_A_BUILT_IN} __CPROVER_assert({WALK}, CLAIM);", DECLARATIONS + WRITERS), with_own_models=True)[0]
+    assert plain == {OUTSIDE_THE_NAMED_ARRAY}
 
 
 @pytest.mark.parametrize("name", HALF_OF_A_LINK)

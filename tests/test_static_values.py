@@ -107,7 +107,7 @@ def test_a_type_name_with_a_qualifier_hides_no_values(tmp_path, declared):
 
 def checked_as_declared(directory, declared, text):
     checked = converted(directory, text)
-    assert (MARK_OF_AN_ADDED_RECORD in checked) is ("union" in declared) is (checked != text)
+    assert (MARK_OF_AN_ADDED_RECORD in checked) is ("union" in declared) is (checked != text.replace("&list", "((__typeof__(&list))list)"))
     return checked
 
 

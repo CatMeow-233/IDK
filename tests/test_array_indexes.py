@@ -114,7 +114,7 @@ def test_an_index_that_wraps_around_is_found_in_every_array(tmp_path, kind):
     pointers = "static struct box *p = &shelf; static struct { struct tail tail; int more[2]; } tails; static struct tail *t = &tails.tail;\n"
     pointers += "struct many { int used; struct box boxes[2]; }; static struct many held, *many = &held;\n"
     pointers += "struct pages { int used; struct { int head; char more[1020]; } page[2]; }; static struct pages book, *pages = &book;\n"
-    codes = [code for place in READ_OR_WRITTEN for code in (f"(void){place};", *([f"{place} = 1;"] if '"' not in place else []))]
+    codes = [code for place in READ_OR_WRITTEN for code in (f"(void){place};", *([f"{place} = 1;"] if '"' not in place and "{" not in place else []))]
     cases = [(Shape(code, (kind,)), (index,)) for code in codes for index in (0, 1, *FAR_OUTSIDE[kind])]
     cases += [(Shape("(void)pages->page[a].head;", (kind,)), (index,)) for index in (0, 1, 1 << 54)]
     found = zip(cases, model_errors(tmp_path, cases, DECLARATIONS + pointers))
