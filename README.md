@@ -35,13 +35,15 @@ No tool can tell whether you wrote down the right requirement. That stays your j
 
 You need Linux or WSL2 (the commands below are for Ubuntu 24.04) and Python 3.11 or newer.
 
+Run these commands in a copy of this repository:
+
 ```bash
-sudo apt-get install -y clang-18 libclang-rt-18-dev llvm-18 cbmc gcc bubblewrap
+sudo apt-get install -y clang-18 libclang-rt-18-dev llvm-18 cbmc gcc bubblewrap python3-venv
+python3 -m venv .venv            # needed because Ubuntu's own Python refuses pip install
+. .venv/bin/activate             # again in every new shell
 pip install -e ".[dev]"          # runtime deps: pydantic, PyYAML; dev: pytest
 leanc doctor                     # probes clang, analyzer, sanitizers, gcc, CBMC, goto-cc, goto-instrument, llvm-dwarfdump, CaDiCaL, bwrap sandbox + network isolation, LLM config
 ```
-
-Run these commands in a copy of this repository, and the last two in a Python virtual environment (`python3 -m venv`): Ubuntu's own Python refuses `pip install`.
 
 `leanc doctor` tries every tool and tells you how to repair what is missing. It exits with 30 when a required tool does not work. You need a working bubblewrap sandbox: without it the tests are not run, and the result is at most `UNKNOWN`.
 

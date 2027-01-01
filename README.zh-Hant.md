@@ -35,13 +35,15 @@ Lean C 永遠不會把較弱的結果回報成較強的結果。其餘都不是�
 
 需要 Linux 或 WSL2（以下指令以 Ubuntu 24.04 為例），以及 Python 3.11 以上。
 
+請在本儲存庫的副本中執行這些指令：
+
 ```bash
-sudo apt-get install -y clang-18 libclang-rt-18-dev llvm-18 cbmc gcc bubblewrap
+sudo apt-get install -y clang-18 libclang-rt-18-dev llvm-18 cbmc gcc bubblewrap python3-venv
+python3 -m venv .venv            # 需要虛擬環境，因為 Ubuntu 內建的 Python 拒絕 pip install
+. .venv/bin/activate             # 每個新的 shell 都要再執行一次
 pip install -e ".[dev]"          # 執行相依：pydantic、PyYAML；開發：pytest
 leanc doctor                     # 實測 clang、分析器、sanitizers、gcc、CBMC、goto-cc、goto-instrument、llvm-dwarfdump、CaDiCaL、bwrap 沙箱與網路隔離、LLM 設定
 ```
-
-請在本儲存庫的副本中執行這些指令；後兩條請在 Python 虛擬環境（`python3 -m venv`）中執行，因為 Ubuntu 內建的 Python 拒絕 `pip install`。
 
 `leanc doctor` 會實際試用每個工具，並告訴您缺少的東西怎樣補上；有必要的工具不能運作時以 30 結束。您需要能正常運作的 bubblewrap 沙箱：沒有它就不執行測試，結果最多只能是 `UNKNOWN`。
 
