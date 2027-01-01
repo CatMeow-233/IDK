@@ -1,0 +1,7 @@
+#include "w.h"
+uint64_t w_store(uint64_t size, uint32_t *low)
+{
+    uint32_t word = (uint32_t)size;
+    *low = word;
+    return word < 2 ? 1 : size;
+}
