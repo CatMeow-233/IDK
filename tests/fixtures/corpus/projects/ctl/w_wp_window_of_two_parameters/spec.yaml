@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: ctl-w-wp-window-of-two-parameters
+version: 1
+title: "Two addressed parameters of one type, pointers stored in a record and math.h"
+requirement: |
+  Store the first and the last cell of a window of a, both moved into the array, and tell whether the first value is above 1 or below -1.
+language: {name: c, standard: c17}
+target:
+  function: w_window
+  signature: "int w_window(struct window *out, const double *a, int n, int from, int to)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
