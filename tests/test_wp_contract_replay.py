@@ -21,6 +21,10 @@ CLEAR = (
     "/*@ requires n >= 0 && \\valid(p + (0 .. n - 1)); assigns p[0 .. n - 1]; */\n"
     "static void clear(int *p, int n) { int i; for (i = 0; i < n; i++) p[i] = 7; }"
 )
+COPY = (
+    "/*@ requires n >= 0 && \\valid(d + (0 .. n - 1)) && \\valid_read(s + (0 .. n - 1)) && \\separated(d + (0 .. n - 1), s + (0 .. n - 1)); "
+    "assigns d[0 .. n - 1]; */\nstatic void copy(int *d, const int *s, int n) { int i; for (i = 0; i < n; i++) d[i] = s[i]; }"
+)
 SAME = "/*@ requires \\valid(p); assigns \\nothing; ensures \\valid(\\result); */\nstatic int *same(int *p) { return p; }"
 SET = "/*@ requires \\valid(p); assigns *p; ensures *p == v; */\nstatic void set(int *p, int v) { *p = v; }"
 GRID = "struct grid { int m[2][2]; };"
@@ -57,8 +61,8 @@ WRONG = {
                              "reads as `0 < \\result < \\old(cap)`", "n = 1, cap = 4294967294"),
     "division": ("int f(int n, unsigned m)", "requires 0 < n < m; assigns \\nothing; ensures \\true;", "return 100 / (n >> 1);", "", "",
                  "stops with `UndefinedBehaviorSanitizer: division by zero` at src/impl.c:5", None),
-    "behind-a-clause-that-says-nothing": ("int f(const int *a, int n)", "requires 1 <= n <= 20 && \\valid_read(a + (0 .. n - 1)); assigns \\nothing; "
-                                          "ensures (\\exists integer i; 0 <= i < n && n <= 8 && a[i] == a[0]) ==> \\result == 1; ensures \\result > 0;",
+    "behind-a-clause-that-says-nothing": ("int f(const int *a, int n)", "requires 1 <= n <= 20 && \\valid_read(a + (0 .. n - 1)) "
+                                          "&& \\initialized(a + (0 .. n - 1)); assigns \\nothing; ensures (\\exists integer i; 0 <= i < n && n <= 8 && a[i] == a[0]) ==> \\result == 1; ensures \\result > 0;",
                                           "return n <= 8;", "", "", "reads as `\\result > 0`", None),
     "members-of-some-bits": ("int f(const struct flags *p)", "requires \\valid_read(p) && p->kind == 3 && p->n > 0; assigns \\nothing; ensures \\result > 0;",
                              "return p->n >> 1;", "struct flags { unsigned kind : 3; int n; };", "", "reads as `\\result > 0`", None),
@@ -124,7 +128,12 @@ RIGHT = {
     "sign-beside-a-typedef": ("int f(int n, size_t cap)", "assigns \\nothing; ensures \\result == 1 <==> n < cap;", "return n < 0 || (size_t)n < cap;", INTEGERS, "", 1),
     "cast-of-a-behavior": ("int f(int n, size_t cap)", "assigns \\nothing; behavior in: assumes (size_t)n < cap; ensures \\result == 1; "
                            "behavior out: assumes (size_t)n >= cap; ensures \\result == 0;", "return (size_t)n < cap;", INTEGERS, "", 2),
-    "sum-with-a-cast": ("int f(int n)", "assigns \\nothing; ensures (unsigned)n + 4096 >= 4096;", "return n;", "", "", 1),
+    "cast-of-another-clause": ("int f(int n, unsigned cap)", "assigns \\nothing; ensures \\result == 1 <==> n < cap; ensures (unsigned)n == n ==> n >= 0;",
+                               "return n < 0 || (unsigned)n < cap;", "", "", 2),
+    "cast-saved-before-the-call": ("int f(int n)", "assigns \\nothing; ensures \\result == n; ensures \\old((unsigned)n + 1) > 0;", "return n;", "", "", 2),
+    "separate-ranges": ("int f(int *a, int n)", "requires n >= 0 && \\valid(a + (0 .. n - 1)); assigns a[0 .. n - 1]; ensures \\result == n;",
+                        "copy(a, a + n / 2, n / 2);\n    return n;", "", COPY, 1),
+    "sum-with-a-cast": ("int f(int n)", "assigns \\nothing; ensures \\result == n;", "/*@ assert (unsigned)n + 4096 >= 4096; */\n    return n;", "", "", 1),
     "loop-that-runs-backwards": ("void f(int *a, unsigned n)", "requires n <= 9 && \\valid(a + (0 .. n - 1)); assigns a[0 .. n - 1]; ensures n > 0 ==> a[0] == 0;",
                                  "int i;\n    /*@ loop invariant i < n && \\forall integer k; i < k < n ==> a[k] == 0; loop assigns i, a[0 .. n - 1]; loop variant i + 1; */\n"
                                  "    for (i = (int)n - 1; i >= 0; i--) a[i] = 0;", "", "", 1),
@@ -191,8 +200,10 @@ MISREAD = {
                                "behavior high: assumes x > LIMIT; ensures \\result == 1;", "return x > LIMIT;", "#define LIMIT 0.1f"),
     "written-cast": ("int f(int a, unsigned u)", "assigns \\nothing; ensures \\result == 1 <==> a < u && (unsigned)a < 4294967296;",
                      "return a < 0 || (unsigned)a < u;", ""),
-    "cast-of-another-clause": ("int f(int n, unsigned cap)", "assigns \\nothing; ensures \\result == 1 <==> n < cap; ensures (unsigned)n == n ==> n >= 0;",
-                               "return n < 0 || (unsigned)n < cap;", ""),
+    "cast-in-a-conditional": ("int f(int a, int b)", "assigns \\nothing; ensures \\result == a; ensures (b > 0 ? (size_t)a : a - b) >= 0 || b <= 0;",
+                              "return a;", INTEGERS),
+    "cast-beside-a-comparison": ("int f(int n, unsigned cap)", "assigns \\nothing; ensures \\result == 1 <==> n < cap && (unsigned)n >= 0;",
+                                 "return n < 0 || (unsigned)n < cap;", ""),
     "cast-to-its-own-type": ("int f(unsigned a, int n)", "assigns \\nothing; ensures \\result == 1 <==> (unsigned)a > n;", "return n < 0 || a > (unsigned)n;", ""),
     "logic-function-of-two-types": ("int f(int a, unsigned u, unsigned long v)", "requires a <= u && v > 0; assigns \\nothing; ensures middle(a, u) < v; "
                                     "ensures middle(a, u) < 1;", "return 0;", MIDDLE),
@@ -306,6 +317,15 @@ def test_a_negative_number_that_became_a_large_one_is_told():
     assert may_be_misread(code.replace("{clause}", "k > -1"), set(), [], "", "")
     assert not may_be_misread(code.replace("{clause}", "k > (unsigned int)(-1)"), set(), [], "", "")
     assert not may_be_misread(code.replace("{clause}", "k > -1 && k < 4294967295"), set(), [], "", "")
+
+
+def test_a_cast_raises_a_doubt_only_about_its_own_clause():
+    unsure, sure = r"(u32)k\n< \\old(m)", r"\\old(n) < 3"
+    checks = (f'd.pred_txt = "{clause}"; d.kind = "Postcondition"; {E_ACSL_STATEMENT} __e_acsl_assert(__gen_e_acsl_and, &d);' for clause in (unsure, sure))
+    code = "typedef unsigned int u32;\n" + GENERATED.replace("{code}", "\n  ".join(checks))
+    told = [may_be_misread(code, set(), [clause], "", "") for clause in (r"(u32)k < \old(m)", r"\old(n) < 3", "")]
+    assert told == [True, False, False]
+    assert with_exact_arithmetic(code).count("(unsigned int)n") == with_exact_arithmetic(code).count("(__int128)n") == 1
 
 
 def test_a_cast_of_a_definition_is_told_only_for_logic_functions():

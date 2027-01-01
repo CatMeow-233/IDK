@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from dataclasses import dataclass
 
 from leanc.rules.acsl import find_annotations
 
@@ -22,10 +23,14 @@ WORDS_BEFORE_AN_OPERAND = {"\\old", "\\at", "unsigned", "signed", "char", "short
 GENERATED_PART_OF_A_NAME_RE = re.compile(rf"^{GENERATED_PREFIX}|_\d+$")
 OLD_VARIABLE_RE = re.compile(r"\\old\((\w+)\)")
 SAVED_VALUE_RE = re.compile(rf"({GENERATED_PREFIX}at(?:_\d+)?) = ([^;]*);")
+SAVED_NAME_RE = re.compile(rf"{GENERATED_PREFIX}at(?:_\d+)?\b")
 CLAUSE_RE = re.compile(r'\.pred_txt = "((?:[^"\\]|\\.)*)"')
 EVALUATED_TWICE = "<==>"
 ESCAPE_RE = re.compile(r"\\(.)")
 EVALUATES_A_CLAUSE_RE = re.compile(r'\.kind = "(?!RTE")')
+EVALUATION_RE = re.compile(rf".*?{EVALUATES_A_CLAUSE_RE.pattern}.*?__e_acsl_assert\([^;]*;|.+", re.DOTALL)
+CHOOSES_A_BEHAVIOR = "__e_acsl_contract_set_behavior_assumes("
+CHECKS_AN_INPUT = '.kind = "Precondition"'
 NEGATIVE_NUMBER_RE = re.compile(r"(?<!\))(?<!\)\()[-~]\(?\d")
 LARGE_UNSIGNED_NUMBER_RE = re.compile(r"\b\d{10,}(?=U)")
 STORED_RE = re.compile(r"__e_acsl_store_block(?=\(\(void \*\)\(& (\w+)\),)")
@@ -63,36 +68,56 @@ class _GeneratedCode:
                 self.types[name] = self.types[spelled]
         names = "|".join(self.types)
         cast = rf"(?<![\w)])\((?P<type>{names})\)"
-        argument = rf",\s*\((?:{names})\){GENERATED_PREFIX}\w+(?=,)"
+        argument = rf",\s*\((?:{names})\){GENERATED_PREFIX}\w+(?=[,)])"
         self.cast_re = re.compile(cast)
+        self.narrow_type_re = re.compile(rf"\b(?:{names}) (?={GENERATED_PREFIX}at(?:_\d+)?;)")
         self.inexact_re = re.compile(rf"(?P<text>{TEXT}|{argument})|{cast}|{INEXACT_OPERATOR}", re.DOTALL)
+
+
+@dataclass(frozen=True)
+class _Evaluation:
+    text: str
+    clauses: list[str]
+    written: Counter[tuple[str, str]]
+    unsure: set[str]
+    is_doubtful: bool
+
+    def keeps(self, cast: tuple[str, str]) -> bool:
+        return cast in self.written or cast[0] in self.unsure
 
 
 class _Function:
     def __init__(self, code: _GeneratedCode, function: str):
-        head, brace, self.body = function.partition(START_OF_A_FUNCTION)
+        head, brace, body = function.partition(START_OF_A_FUNCTION)
         self.code, self.head = code, head + brace
         self.declared = _without_texts(head).rpartition(";")[2]
         self.is_generated = GENERATED_FUNCTION_RE.search(self.declared) is not None
-        evaluated = "".join(_without_texts(part[0]) + ";" for part in STATEMENT_RE.finditer(self.body) if self.is_of_e_acsl(part))
-        self.saved = dict(SAVED_VALUE_RE.findall(evaluated))
-        conditions = ASSUMES_RE.findall(" ".join([*TEXT_RE.findall(head)[-1:], *TEXT_RE.findall(self.body)]))
-        spelled = [ESCAPE_RE.sub(lambda found: found[1].replace("n", " "), clause) for clause in CLAUSE_RE.findall(self.body)]
-        clauses = [OLD_VARIABLE_RE.sub(r"\1", clause) for clause in spelled]
-        definitions = [] if EVALUATES_A_CLAUSE_RE.search(self.body) else code.definitions
-        texts = [*definitions, *conditions, *clauses]
-        self.written = self.casts(*texts)
-        again = self.casts(*(text for text in texts if EVALUATED_TWICE in text))
-        found = self.casts(evaluated)
-        unmatched = {cast[0] for cast, times in self.written.items() if found[cast] not in (times, times + again[cast])}
-        self.unsure = unmatched & {cast[0] for cast in found}
-        written = " ".join(texts)
-        numbers_nobody_wrote = [number for number in LARGE_UNSIGNED_NUMBER_RE.findall(evaluated) if number not in written]
-        self.is_doubtful = bool(self.unsure) or bool(numbers_nobody_wrote and NEGATIVE_NUMBER_RE.search(written))
+        self.evaluates_a_clause = EVALUATES_A_CLAUSE_RE.search(body) is not None
+        self.conditions = ASSUMES_RE.findall(" ".join([*TEXT_RE.findall(head)[-1:], *TEXT_RE.findall(body)]))
+        self.saved = dict(SAVED_VALUE_RE.findall(self.statements(body)))
+        self.evaluations = [self.evaluation(found[0]) for found in EVALUATION_RE.finditer(body)]
 
     def is_of_e_acsl(self, part: re.Match) -> bool:
         is_evaluation = PART_OF_E_ACSL_RE.match(_without_texts(part[0])) or BEFORE_A_BLOCK_OF_E_ACSL_RE.match(part.string, part.end())
         return self.is_generated or is_evaluation is not None
+
+    def statements(self, body: str) -> str:
+        return "".join(_without_texts(part[0]) + ";" for part in STATEMENT_RE.finditer(body) if self.is_of_e_acsl(part))
+
+    def evaluation(self, text: str) -> _Evaluation:
+        clauses = [ESCAPE_RE.sub(lambda found: found[1].replace("n", " "), clause) for clause in CLAUSE_RE.findall(text)]
+        conditions = self.conditions if CHOOSES_A_BEHAVIOR in text else []
+        texts = [*([] if self.evaluates_a_clause else self.code.definitions), *conditions, *(OLD_VARIABLE_RE.sub(r"\1", clause) for clause in clauses)]
+        written = self.casts(*texts)
+        again = self.casts(*(text for text in texts if EVALUATED_TWICE in text))
+        statements = SAVED_VALUE_RE.sub("", self.statements(text))
+        statements += ";".join(self.saved.get(name, "") for name in sorted(set(SAVED_NAME_RE.findall(statements))))
+        found = self.casts(statements)
+        unmatched = {cast[0] for cast, times in written.items() if found[cast] not in (times, times + again[cast])}
+        unsure = unmatched & {cast[0] for cast in found}
+        spelled = " ".join(texts)
+        numbers_nobody_wrote = [number for number in LARGE_UNSIGNED_NUMBER_RE.findall(statements) if number not in spelled]
+        return _Evaluation(text, clauses, written, unsure, bool(unsure or numbers_nobody_wrote and NEGATIVE_NUMBER_RE.search(spelled)))
 
     def operand(self, code: str, start: int = 0) -> str:
         path = next((word[0] for word in NAME_RE.finditer(code, start) if word[0] not in self.code.words), "")
@@ -109,19 +134,21 @@ class _Function:
     def exact(self) -> str:
         values = f"{self.declared} {RESULT}" if self.is_generated else self.declared
 
-        def exact_part(found: re.Match) -> str:
-            if found["type"] is None:
-                return found["text"] or (" + leanc_zero " if found["sum"] else " * leanc_one ")
-            cast = self.cast(found)
-            return found[0] if cast in self.written or cast[0] in self.unsure else "(__int128)"
+        def exact_statement(part: re.Match, evaluation: _Evaluation) -> str:
+            readers = self.evaluations if SAVED_VALUE_RE.search(part[0] + ";") else [evaluation]
 
-        def exact_statement(part: re.Match) -> str:
+            def exact_part(found: re.Match) -> str:
+                if found["type"] is None:
+                    return found["text"] or (" + leanc_zero " if found["sum"] else " * leanc_one ")
+                return found[0] if any(reader.keeps(self.cast(found)) for reader in readers) else "(__int128)"
+
             return self.code.inexact_re.sub(exact_part, part[0]) if self.is_of_e_acsl(part) else part[0]
 
         def stored(found: re.Match) -> str:
             return "leanc_store_value" if re.search(rf"\b{found[1]}\b", values) else found[0]
 
-        return self.head + STORED_RE.sub(stored, STATEMENT_RE.sub(exact_statement, self.body))
+        exact = (STATEMENT_RE.sub(lambda part: exact_statement(part, evaluation), evaluation.text) for evaluation in self.evaluations)
+        return self.head + STORED_RE.sub(stored, self.code.narrow_type_re.sub("__int128 ", "".join(exact)))
 
 
 def with_exact_arithmetic(text: str) -> str:
@@ -140,7 +167,12 @@ def may_be_misread(text: str, lines_with_warnings: set[int], clauses: list[str],
         holds_the_clause = f'.file = "{file}";' in function and f".line = {line};" in function
         if not holds_the_clause and not GENERATED_FUNCTION_RE.search(function):
             continue
-        may_wrap = not EVALUATES_A_CLAUSE_RE.search(function) and MAY_WRAP_RE.search(function)
-        if may_wrap or _Function(code, function).is_doubtful or any(first <= warned <= last for warned in lines_with_warnings):
+        read = _Function(code, function)
+        for evaluation in read.evaluations:
+            decides_what_counts = CHECKS_AN_INPUT in evaluation.text or CHOOSES_A_BEHAVIOR in evaluation.text or not read.evaluates_a_clause
+            if evaluation.is_doubtful and (decides_what_counts or not {*clauses}.isdisjoint(evaluation.clauses)):
+                return True
+        may_wrap = not read.evaluates_a_clause and MAY_WRAP_RE.search(function)
+        if may_wrap or any(first <= warned <= last for warned in lines_with_warnings):
             return True
     return False
