@@ -8,9 +8,9 @@ from leanc.backends.wp.verdict import Verdict
 from leanc.foundation.redact import redacted_excerpt
 from leanc.foundation.status import Outcome
 from leanc.toolchain.context import leanc_wp_dir
-from leanc.toolchain.framac import INSTALL_HINT
+from leanc.toolchain.framac import INSTALL_HINT, FramaC
 
-__all__ = ["compile_corrections", "corrections_module"]
+__all__ = ["compile_corrections", "compiler_argv", "corrections_module", "write_source"]
 
 CORRECTIONS_SOURCE = "leanc_corrections.ml"
 FRAMA_C_WP_PACKAGE = "frama-c-wp.core"
@@ -20,13 +20,21 @@ def corrections_module(gate: WpGate) -> Path:
     return (gate.work / "corrections" / CORRECTIONS_SOURCE).with_suffix(".cmxs")
 
 
-def compile_corrections(gate: WpGate) -> Verdict | None:
-    module = corrections_module(gate)
-    source = module.with_suffix(".ml")
-    source.parent.mkdir(parents=True, exist_ok=True)
+def write_source(directory: Path) -> Path:
+    source = directory / CORRECTIONS_SOURCE
+    directory.mkdir(parents=True, exist_ok=True)
     source.write_bytes((leanc_wp_dir() / CORRECTIONS_SOURCE).read_bytes())
-    ocamlfind = os.path.join(gate.fc.bin_dir, "ocamlfind")
-    argv = [ocamlfind, "ocamlopt", "-shared", "-package", FRAMA_C_WP_PACKAGE, "-o", module.name, source.name]
+    return source
+
+
+def compiler_argv(fc: FramaC, source: Path) -> list[str]:
+    ocamlfind = os.path.join(fc.bin_dir, "ocamlfind")
+    return [ocamlfind, "ocamlopt", "-shared", "-package", FRAMA_C_WP_PACKAGE, "-o", source.with_suffix(".cmxs").name, source.name]
+
+
+def compile_corrections(gate: WpGate) -> Verdict | None:
+    source = write_source(corrections_module(gate).parent)
+    argv = compiler_argv(gate.fc, source)
     proc = gate.invoke("corrections", "ocamlfind", argv, gate.limits, {"TMPDIR": str(source.parent)}, cwd=source.parent)
     if proc.ok:
         return None

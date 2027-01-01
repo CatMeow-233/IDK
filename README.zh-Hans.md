@@ -360,7 +360,7 @@ sandbox: auto         # auto | none
 | C++20 | `clang++`（clang-18 自带） | `language: {name: cpp, standard: c++20}` | 没有可用的 C++ model checker，因此最佳结果是 `UNKNOWN` |
 | Inductive profile（opt-in，C） | 除 `cbmc` 外不需要别的：Ubuntu 24.04 的软件包就是 CBMC 5.95.1（唯一经过测试的版本），并附带 `goto-cc` 与 `goto-instrument` | 受保护的 `inductive.harness`、可编辑的 `inductive.contracts`、`inductive.functions`（含 `target.function`），关卡 `inductive` 与 `cbmc` 并列 | `cbmc` 也通过时为 `VERIFIED_INDUCTIVE`（exit 0）；永远不会产生 `PROVED`；证明无法下结论时为 `UNKNOWN`，此时修复只能改契约文件 |
 
-`leanc doctor` 会报告上述每个工具。缺少某个工具时，相关测试会被跳过，而不是失败（缺少 `goto-cc` 或 `goto-instrument`，或者 CBMC 版本不是 5.95.1，会让使用真实工具的 inductive 测试失败，而不是跳过）。
+`leanc doctor` 会报告上述每个工具。Frama-C 那一行只有在 `wp` 关卡真能运行时才显示正常：版本 33 或更新、有 `why3`，并且 OCaml 编译器能编译 Lean C 对 WP 的修正。缺少某个工具时，相关测试会被跳过，而不是失败（缺少 `goto-cc` 或 `goto-instrument`，或者 CBMC 版本不是 5.95.1，会让使用真实工具的 inductive 测试失败，而不是跳过）。
 
 ## 示例
 

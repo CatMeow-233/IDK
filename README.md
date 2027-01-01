@@ -360,7 +360,7 @@ The project config cannot weaken checks, bounds, gates or approval, and it canno
 | C++20 | `clang++` (part of clang-18) | `language: {name: cpp, standard: c++20}` | no C++ model checker is available, so the best result is `UNKNOWN` |
 | Inductive profile (opt-in, C) | nothing beyond `cbmc`: Ubuntu 24.04's package is CBMC 5.95.1, the only tested release, and ships `goto-cc` and `goto-instrument` | protected `inductive.harness`, editable `inductive.contracts`, `inductive.functions` (including `target.function`), gate `inductive` next to `cbmc` | `VERIFIED_INDUCTIVE` (exit 0) when `cbmc` passes too; never `PROVED`; an inconclusive proof is `UNKNOWN`, and repair may then change only the contracts file |
 
-`leanc doctor` reports each of these tools. When a tool is missing, its tests are skipped rather than failed (a missing `goto-cc` or `goto-instrument`, or a CBMC release other than 5.95.1, fails the real-tool inductive tests instead of skipping them).
+`leanc doctor` reports each of these tools. The Frama-C row is ok only where the `wp` gate can run: release 33 or newer, `why3`, and an OCaml compiler that builds Lean C's corrections of WP. When a tool is missing, its tests are skipped rather than failed (a missing `goto-cc` or `goto-instrument`, or a CBMC release other than 5.95.1, fails the real-tool inductive tests instead of skipping them).
 
 ## Examples
 

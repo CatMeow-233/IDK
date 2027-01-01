@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
-from types import SimpleNamespace
+from pathlib import Path
 
 import pytest
 from cbmc_replay_support import write_executable
@@ -17,10 +17,11 @@ from leanc.foundation.status import Outcome
 from leanc.pipeline import doctor
 from leanc.specs.model import WPConfig
 from leanc.toolchain.cprover import TESTED_BOUNDED_CBMC, unmeasured_bounded_release
-from leanc.toolchain.framac import TESTED_FRAMAC, unmeasured_framac_release
+from leanc.toolchain.framac import INSTALL_HINT, TESTED_FRAMAC, FramaC, unmeasured_framac_release
 
 MEASURED_FRAMAC_VERSION = "33.0 (Arsenic)"
 OTHER_FRAMAC_VERSION = "29.0 (Copper)"
+NEWER_FRAMAC_VERSION = "34.0 (Selenium)"
 OTHER_CBMC_VERSION = release_line("cbmc", "6.4.1")
 CBMC_CASES = [(MEASURED_CBMC_VERSION, False), (OTHER_CBMC_VERSION, True), (None, True)]
 
@@ -76,14 +77,40 @@ def test_a_wp_proof_with_another_frama_c_release_says_so(tmp_path, version, name
     assert (unmeasured_framac_release(version) in statements) is named
 
 
+def _installation(directory: Path, version: str, compiler: str | None) -> FramaC:
+    frama_c = write_executable(directory / "frama-c", f"echo '{version}'")
+    if compiler is not None:
+        write_executable(directory / "ocamlfind", compiler)
+    return FramaC(frama_c=frama_c, real=frama_c, bin_dir=str(directory), prefix=str(directory), why3="/x/why3")
+
+
 def test_the_doctor_rows_warn_about_other_releases_and_stay_ok(tmp_path, monkeypatch):
     cbmc = write_executable(
         tmp_path / "cbmc", f"[ \"$1\" = --version ] && echo '{OTHER_CBMC_VERSION}' || echo '\"cProverStatus\": \"success\"'"
     )
-    frama_c = write_executable(tmp_path / "frama-c", f"echo '{OTHER_FRAMAC_VERSION}'")
-    monkeypatch.setattr(doctor, "find_framac", lambda: SimpleNamespace(frama_c=frama_c, why3="/x/why3"))
+    monkeypatch.setattr(doctor, "find_framac", lambda: _installation(tmp_path, NEWER_FRAMAC_VERSION, "exit 0"))
     for row, text in (
         (doctor._cbmc_check(cbmc, tmp_path), unmeasured_bounded_release(OTHER_CBMC_VERSION)),
-        (doctor._framac_check(), unmeasured_framac_release(OTHER_FRAMAC_VERSION)),
+        (doctor._framac_check(), unmeasured_framac_release(NEWER_FRAMAC_VERSION)),
     ):
         assert row.ok and row.fix == "" and row.detail.endswith(f"; warning: {text}")
+
+
+@pytest.mark.parametrize(
+    "version, compiler, reason",
+    [
+        (OTHER_FRAMAC_VERSION, "exit 0", "; the wp gate needs Frama-C 33 or newer"),
+        (MEASURED_FRAMAC_VERSION, None, "ocamlfind next to frama-c cannot compile Lean C's corrections of WP: "),
+        (MEASURED_FRAMAC_VERSION, "echo 'no package frama-c-wp.core' >&2; exit 2", "corrections of WP: no package frama-c-wp.core"),
+    ],
+    ids=["too old", "no compiler", "compiler fails"],
+)
+def test_the_doctor_row_of_frama_c_fails_where_the_wp_gate_would(tmp_path, monkeypatch, version, compiler, reason):
+    monkeypatch.setattr(doctor, "find_framac", lambda: _installation(tmp_path, version, compiler))
+    row = doctor._framac_check()
+    assert not row.ok and not row.required and reason in row.detail and row.fix == INSTALL_HINT
+
+
+def test_the_doctor_compiles_the_corrections_of_wp_with_the_installed_frama_c(needs_framac):
+    row = doctor._framac_check()
+    assert row.ok and "; corrections of WP ok" in row.detail
