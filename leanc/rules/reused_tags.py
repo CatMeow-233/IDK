@@ -3,8 +3,9 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL
+from leanc.lang.clang_ast import FUNCTION_BODY_KIND, FUNCTION_DECL, VAR_DECL
 from leanc.rules.c_text import without_certain_literals, without_directives
+from leanc.rules.clang_nodes import REFERENCE
 from leanc.rules.clang_tree import ENUM_DECL, RECORD_DECL, MisreadCode, children, end_of_the_name, end_offset, nodes, source_offset
 from leanc.rules.initialisers import without_digraphs
 
@@ -42,10 +43,12 @@ def _spellings_of(tag: str) -> str:
 
 def _refuse_tags_defined_in_passing(function: dict, body: dict, code: str) -> None:
     shown = {node["loc"].get("offset") for node in nodes(body) if node["kind"] in (ENUM_DECL, RECORD_DECL)}
+    variables = {source_offset(node) if node["kind"] == REFERENCE else node["loc"].get("offset") for node in nodes(body) if node["kind"] in (REFERENCE, VAR_DECL)}
     for definition in _DEFINED_TAG_RE.finditer(code, end_of_the_name(function), end_offset(body)):
         place, tag = definition.start(), definition[1]
-        named_again = re.compile(rf"{_IN_FRONT_OF_A_TAG}{_spellings_of(tag)}(?!{_LETTER})")
-        if place not in shown and named_again.search(code, max(definition.end(), source_offset(body)), end_offset(body)):
+        named_again = re.compile(rf"{_IN_FRONT_OF_A_TAG}({_spellings_of(tag)})(?!{_LETTER})")
+        behind = max(code.find("}", definition.end()), source_offset(body))
+        if place not in shown and any(use.start(1) not in variables for use in named_again.finditer(code, behind, end_offset(body))):
             raise MisreadCode(DEFINED_IN_PASSING.format(tag=tag.encode("latin-1").decode("utf-8"), function=function["name"]), place)
 
 
