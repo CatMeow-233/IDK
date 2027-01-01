@@ -54,7 +54,28 @@ verify 运行之后，关卡对每个可编辑源文件用 clang 编译该单元
 
 对齐用探针结构（`struct { char lead; T member; }`）比较：在 `#pragma pack()` 之后把它们附加到两个工具的预处理文本末尾；项目文件在文件作用域声明的每个 struct、union、enum 标签和每个完整对象类型的 typedef 各有一个，名称出现在项目文本中的每个系统 struct 或 union 也各有一个。两个工具都列出的系统记录同样比较；只有一个工具列出的系统记录则忽略（clang 与 CBMC 读取的编译器自带头文件不同：`<stdatomic.h>` 只对 clang 声明 `struct atomic_flag`）。系统类型只有在项目文本写出其名称时才有对齐探针：`<pthread.h>` 的 `__pthread_unwind_buf_t` 在 clang 中对齐为 16、在 CBMC 中为 8，因此写出该名称的程序为 `ERROR`，只包含 `<pthread.h>` 的程序则不是。
 
-每个差异都是一条 `record-layout` 诊断。这个步骤只会拿掉“通过”：关卡原本会通过时改为 `ERROR`（`TOOL_ERROR`），摘要即布局问题。同一次运行中 CBMC 找到的反例照常报告（`COUNTEREXAMPLE_FOUND`），因其他原因为 `INCONCLUSIVE` 的运行仍为 `INCONCLUSIVE`；此时布局问题记在 `details["record_layout_problem"]`、一条备注以及（有差异时）诊断中。布局有差异时，CBMC 是按它自己的布局算出该反例的，编译出的程序中未必会发生，与没有本步骤时相同。同样以 `ERROR` 取代通过：clang 的记录布局清单与其调试信息列出的记录不相同的单元（定义在表达式内的 struct 或 union：`sizeof(struct { int a; char b; })`、`offsetof(struct { char c; long d; }, d)`、`&(struct { int x; int y; }){1, 2}`，或编译期断言宏的 `sizeof(struct { int : -!!(e); })`；定义在参数列表内的；定义在单元从未调用的 `static` 或 `inline` 函数内的，例如函数体含有 `union { float f; unsigned u; } pun;` 而未被使用的 `static inline` 辅助函数；系统头文件也算：clang 的 intrinsics 头文件在 `static inline` 辅助函数内定义 `struct __loadu_pd` 这类记录，因此包含 `<xmmintrin.h>` 或 `<emmintrin.h>` 的单元无法通过（已测得：调用 `_mm_add_epi32` 的单元没有本步骤时通过关卡，有本步骤时为 `ERROR`），而包含 `<immintrin.h>` 的单元虽有同样的记录，有无本步骤都是 `INCONCLUSIVE`，因为 CBMC 把该头文件的辅助函数所调用的 `__builtin_ia32_*` 函数报告为未声明；测过的 35 个 C 与 POSIX 头文件没有这种记录；clang 的清单不说明某个记录为何没有调试条目，所以关卡无法把这些诚实的情况与 CBMC 会列出的情况分开；对别处定义的记录使用复合字面量或类型转换不受影响；还有 `-fblocks` 下的块指针类型，clang 会为它列出自己生成的描述记录；这种程序原本就是 `INCONCLUSIVE`（关卡为检查隐式 `int` 而运行的 `gcc -fsyntax-only` 不接受块语法，给出 `implicit-int-unchecked` 诊断），现在仍是 `INCONCLUSIVE`）、列出记录的那次编译失败而普通编译成功的单元（常量表达式依赖写在右大括号之后的属性：`struct wire { char kind; int length; } __attribute__((packed)); _Static_assert(sizeof(struct wire) == 5, "");` 在列出记录的编译中失败，因为该记录在那里是 8 字节；把属性写在标签之前（`struct __attribute__((packed)) wire { ... }`）或使用 `#pragma pack` 则没有这个影响）、预处理后的文本写出 `__va_list_tag` 或 `__NSConstantString_tag` 的单元（这是 clang 自己声明的两个记录的标签；清单无法分辨程序以这种标签定义的记录与 clang 自己的记录，没有这条拒绝时，类型转换内这样的记录会通过关卡；`<stdarg.h>` 与 `va_list` 不会写出这两个标签）、只有一个工具列出的项目记录（未使用的局部 struct、无名 struct 类型的未使用静态对象）、本步骤无法归属到单一 CBMC 记录的记录（一个单元内同一标签有两个记录，而其中一个的标签写在关键字的下一行：CBMC 报告关键字所在的行，clang 报告标签所在的行；没有 typedef 名称、也不是按值成员的无名记录，它与另一个同种类、同成员名称的无名记录同在一行，或该行没有这样的 CBMC 记录，而且有另一种布局的无名记录与它成员名称相同：例如在一张 `double value` 的查找表旁边的第三张 `static const struct { const char *name; int value; } t[]`，或 `<stdlib.h>` 之后的 `struct { int quot; int rem; }`，因为 `div_t` 和 `ldiv_t` 的成员名称相同，或宏在同一行为几个大小不同的类型 `T` 展开出的 `static struct { T value; int set; } name;`）、项目文件中探针无法拼写的类型名称（含有字母、数字、下划线以外的字符：`w$cell`）或 CBMC 所分析的文本中没有的类型名称、调试信息中的 `_Atomic` struct、union 或复数类型（作为成员、typedef、程序使用的对象或指针目标：clang 会把这类类型填充并对齐到无锁大小，3 字节的 struct 变成 4 字节，CBMC 不会，而调试信息不记载填充后的大小；两个工具布局相同的 `_Atomic struct { int a; }` 同样被拒绝）、`compile.flags` 中的 `-emit-llvm`（目标文件成为没有调试信息节的 LLVM bitcode；`-flto` 和 `-fembed-bitcode` 只在这次编译中被关闭）、会改写调试信息中名称的 `compile.flags`（`-fdebug-prefix-map=`、`-ffile-prefix-map=`、`-fdebug-compilation-dir=`、`-ffile-compilation-dir=`、`-gcodeview`）、clang 预处理文本中不符合「行号、可选的双引号文件名（不含控制字符，转义只能是 `\\` 和 `\"`）、标志数字」形状的行标记、本步骤无法归属的调试信息（编译目录不是本次运行的快照、单元以另一个文件命名、记录位于没有任何行标记提到的文件、编译预处理文本所得的记录与编译源文件所得的不同、读取器无法完整读懂的输出或布局清单（记录清单在某个条目中间结束，或缺少 clang 在每个 x86-64 单元中自己声明的两个记录之一）、目标文件不是 64 位 x86-64 ELF（`llvm-dwarfdump` 必须打印出 `file format elf64-x86-64` 与 8 字节的地址；`-m32` 与 `-m16` 产生 `elf32-i386`，而 CBMC 以 64 位目标建模；这项判断不使用记录清单，因为源代码中的字符串可以在清单里多写出一个条目）、没有目标文件）、CBMC 在探针文本上运行失败（例如项目文本写出只有 clang 的头文件才补全的类型），以及缺少 `llvm-dwarfdump`、其 LLVM 主版本与 clang 不同或读不出 clang 的版本（用 `LEANC_LLVM_DWARFDUMP` 指定该程序）。
+每个差异都是一条 `record-layout` 诊断。这个步骤只会拿掉“通过”：关卡原本会通过时改为 `ERROR`（`TOOL_ERROR`），摘要即布局问题。同一次运行中 CBMC 找到的反例照常报告（`COUNTEREXAMPLE_FOUND`），因其他原因为 `INCONCLUSIVE` 的运行仍为 `INCONCLUSIVE`；此时布局问题记在 `details["record_layout_problem"]`、一条备注以及（有差异时）诊断中。布局有差异时，CBMC 是按它自己的布局算出该反例的，编译出的程序中未必会发生，与没有本步骤时相同。同样以 `ERROR` 取代通过：
+
+- clang 的记录布局清单与其调试信息列出的记录不相同的单元（定义在表达式内的 struct 或 union：`sizeof(struct { int a; char b; })`、`offsetof(struct { char c; long d; }, d)`、`&(struct { int x; int y; }){1, 2}`，或编译期断言宏的 `sizeof(struct { int : -!!(e); })`；
+  - 定义在参数列表内的；
+  - 定义在单元从未调用的 `static` 或 `inline` 函数内的，例如函数体含有 `union { float f; unsigned u; } pun;` 而未被使用的 `static inline` 辅助函数；
+  - 系统头文件也算：clang 的 intrinsics 头文件在 `static inline` 辅助函数内定义 `struct __loadu_pd` 这类记录，因此包含 `<xmmintrin.h>` 或 `<emmintrin.h>` 的单元无法通过（已测得：调用 `_mm_add_epi32` 的单元没有本步骤时通过关卡，有本步骤时为 `ERROR`），而包含 `<immintrin.h>` 的单元虽有同样的记录，有无本步骤都是 `INCONCLUSIVE`，因为 CBMC 把该头文件的辅助函数所调用的 `__builtin_ia32_*` 函数报告为未声明；
+  - 测过的 35 个 C 与 POSIX 头文件没有这种记录；
+  - clang 的清单不说明某个记录为何没有调试条目，所以关卡无法把这些诚实的情况与 CBMC 会列出的情况分开；
+  - 对别处定义的记录使用复合字面量或类型转换不受影响；
+  - 还有 `-fblocks` 下的块指针类型，clang 会为它列出自己生成的描述记录；这种程序原本就是 `INCONCLUSIVE`（关卡为检查隐式 `int` 而运行的 `gcc -fsyntax-only` 不接受块语法，给出 `implicit-int-unchecked` 诊断），现在仍是 `INCONCLUSIVE`）、
+- 列出记录的那次编译失败而普通编译成功的单元（常量表达式依赖写在右大括号之后的属性：`struct wire { char kind; int length; } __attribute__((packed)); _Static_assert(sizeof(struct wire) == 5, "");` 在列出记录的编译中失败，因为该记录在那里是 8 字节；把属性写在标签之前（`struct __attribute__((packed)) wire { ... }`）或使用 `#pragma pack` 则没有这个影响）、
+- 预处理后的文本写出 `__va_list_tag` 或 `__NSConstantString_tag` 的单元（这是 clang 自己声明的两个记录的标签；清单无法分辨程序以这种标签定义的记录与 clang 自己的记录，没有这条拒绝时，类型转换内这样的记录会通过关卡；`<stdarg.h>` 与 `va_list` 不会写出这两个标签）、
+- 只有一个工具列出的项目记录（未使用的局部 struct、无名 struct 类型的未使用静态对象）、
+- 本步骤无法归属到单一 CBMC 记录的记录（一个单元内同一标签有两个记录，而其中一个的标签写在关键字的下一行：CBMC 报告关键字所在的行，clang 报告标签所在的行；没有 typedef 名称、也不是按值成员的无名记录，它与另一个同种类、同成员名称的无名记录同在一行，或该行没有这样的 CBMC 记录，而且有另一种布局的无名记录与它成员名称相同：例如在一张 `double value` 的查找表旁边的第三张 `static const struct { const char *name; int value; } t[]`，或 `<stdlib.h>` 之后的 `struct { int quot; int rem; }`，因为 `div_t` 和 `ldiv_t` 的成员名称相同，或宏在同一行为几个大小不同的类型 `T` 展开出的 `static struct { T value; int set; } name;`）、
+- 项目文件中探针无法拼写的类型名称（含有字母、数字、下划线以外的字符：`w$cell`）或 CBMC 所分析的文本中没有的类型名称、
+- 调试信息中的 `_Atomic` struct、union 或复数类型（作为成员、typedef、程序使用的对象或指针目标：clang 会把这类类型填充并对齐到无锁大小，3 字节的 struct 变成 4 字节，CBMC 不会，而调试信息不记载填充后的大小；两个工具布局相同的 `_Atomic struct { int a; }` 同样被拒绝）、
+- `compile.flags` 中的 `-emit-llvm`（目标文件成为没有调试信息节的 LLVM bitcode；`-flto` 和 `-fembed-bitcode` 只在这次编译中被关闭）、
+- 会改写调试信息中名称的 `compile.flags`（`-fdebug-prefix-map=`、`-ffile-prefix-map=`、`-fdebug-compilation-dir=`、`-ffile-compilation-dir=`、`-gcodeview`）、
+- clang 预处理文本中不符合「行号、可选的双引号文件名（不含控制字符，转义只能是 `\\` 和 `\"`）、标志数字」形状的行标记、
+- 本步骤无法归属的调试信息（编译目录不是本次运行的快照、单元以另一个文件命名、记录位于没有任何行标记提到的文件、编译预处理文本所得的记录与编译源文件所得的不同、读取器无法完整读懂的输出或布局清单（记录清单在某个条目中间结束，或缺少 clang 在每个 x86-64 单元中自己声明的两个记录之一）、目标文件不是 64 位 x86-64 ELF（`llvm-dwarfdump` 必须打印出 `file format elf64-x86-64` 与 8 字节的地址；`-m32` 与 `-m16` 产生 `elf32-i386`，而 CBMC 以 64 位目标建模；这项判断不使用记录清单，因为源代码中的字符串可以在清单里多写出一个条目）、没有目标文件）、
+- CBMC 在探针文本上运行失败（例如项目文本写出只有 clang 的头文件才补全的类型），
+- 以及缺少 `llvm-dwarfdump`、其 LLVM 主版本与 clang 不同或读不出 clang 的版本（用 `LEANC_LLVM_DWARFDUMP` 指定该程序）。
 
 本步骤的某次工具运行超过关卡的时间限制时，以 `TIMEOUT`（而不是 `ERROR`）取代通过。本步骤不比较：harness 单元；对变量要求的对齐（对象的 `__alignof__`）；块作用域记录以及没有 typedef 名称的无名记录的对齐（其大小与成员会比较）；在项目文件中没有文件作用域名称的类型（`va_list`、向量类型，以及只出现在表达式内、只出现在程序仅测量其大小的对象中、或只作为单元声明但从未定义的函数的返回类型（`sizeof(mk())`）的 `_Atomic` struct 类型）；被某个 `compile.flags` 条目改变大小、且没有任何被比较的记录或 typedef 带有的类型（这样的条目由 `compile.flags` 检查拒绝）；受保护头文件只对 CBMC 声明、且与另一个记录同在一行的记录（配对假设两个工具读到相同的声明；[上面的程序文本比较](gate-cbmc.zh-Hans.md#程序文本cbmc)会拒绝这样的单元）；大小、偏移和对齐以外的任何差异。凡是程序文本写出这些类型的大小或对齐之处，由[下一行](#大小常量cbmc)比较。`wp` 和 `lean` 关卡没有这项检查，且这项比较只在 Linux x86-64 上测量过
 
@@ -74,7 +95,23 @@ CBMC 5.95.1 把每个枚举操作数都当作 `int` 计算；没有负的枚举�
 
 Lean C 读取 clang 对每个单元（可编辑源文件、harness、inductive harness）文本的语法树，在每个枚举操作数、这类枚举常量的每次使用和位域的每个这种值外加上到构建所用整数类型的转换。CBMC 读取转换后的副本（`build/cbmc/verify_converted/`、`build/cbmc/vacuity_converted/`）。用 clang 未优化的代码做两次比较来检查副本：它必须与原文本产生相同的代码；把每个枚举类型都改为有符号后，代码也必须相同。无法证明时关卡不能通过（`ERROR` 并带 `operand-types` 诊断，指明被拒绝代码的文件与行，或代码不同的函数；或 `TIMEOUT`）；反例仍会报告，并同时指出这个问题，因为编译出的程序可能没有该反例。记录布局、这类操作数、`compile.flags` 条目与大小常量同时使一次运行不能通过时，摘要会逐一列出。
 
-以下情况会被拒绝：枚举类型有一个 `int` 与 `unsigned int` 都放不下的枚举常量；枚举类型写明了底层类型（`enum e : unsigned`）；两个同名（tag 相同）的枚举类型符号或大小不同；`-fshort-enums` 且使用了任何枚举类型；符号会影响结果的枚举操作数出现在 `typeof`、`_Generic`、数组大小、内建函数或内联汇编中（请在该处转换为 `unsigned int`）；枚举类型、带位域的 struct 或 union，定义在类型转换、`sizeof`、复合字面量或参数列表之内，例如 `(enum { OFF, ON })x`（请先单独定义该类型）；转换为含有数组或指针的 union，例如 `(union message)text`（请写成 `(union message){.text = text}`）；含有数组或指针的 union 中，指定了对齐而大小不是该对齐倍数的成员，与更长的成员写在同一个声明中的指针，以及该 union 为 packed 时本身是位域的成员（请把位域放进一个 `struct`；其他情况请让每个成员各有自己的声明）；对 `register` 枚举对象或与 `int` 等宽的枚举位域使用 `<<=`、`>>=`，或使用以其他宽度计算的复合赋值，例如 `+= 1L`（请写 `x = x >> 1`）；排在放不进 `int` 的枚举常量之后的枚举常量被用作数组大小或指定初始化的下标，或它的名称还指别的东西（请先声明放得进 `int` 的枚举常量）；可变长度数组的大小中的转换、调用、赋值或复合字面量（请先在变量中算出大小）；对位域使用 CBMC 以声明类型计算的复合赋值，而这可能存入别的值或隐藏 `int` 的溢出（`s.level /= n`、`int n` 时的 `s.level += n`、31 位位域的 `+= 1`；请写 `s.level = s.level + n`；小字面量、`c == 'x'` 这类比较、较小的无符号操作数、`|=`、`&=`、`^=` 可以使用）；位域的名称出现在 `typeof`、数组大小或 `offsetof` 中（整个操作数就是一个成员的 `typeof`，例如 `typeof(p->len)`，可以使用，因为 clang 对位域会拒绝它）；union 与其他值共用大括号的初始值（`union { unsigned char b[4]; unsigned all; } u = {1, 9}` 在 CBMC 中让 `u.b[1]` 为零；`{0}`、`{{1, 9}}`、`{.all = 9}` 与 `.u.all = 9` 可以使用，但该列表不得对同一元素指定两次），后面的值可能取代字符串一部分的初始值（对整个字符串、指针或数值指定两次可以使用），或没有指定符的字符串紧跟在指定的字符之后的初始值（`{.tag[1] = 'x', "ab"}`：clang 把 `"ab"` 存入 `tag`，CBMC 存入下一个成员）；以及 clang 无法编译的文本。
+以下情况会被拒绝：
+
+- 枚举类型有一个 `int` 与 `unsigned int` 都放不下的枚举常量；
+- 枚举类型写明了底层类型（`enum e : unsigned`）；
+- 两个同名（tag 相同）的枚举类型符号或大小不同；
+- `-fshort-enums` 且使用了任何枚举类型；
+- 符号会影响结果的枚举操作数出现在 `typeof`、`_Generic`、数组大小、内建函数或内联汇编中（请在该处转换为 `unsigned int`）；
+- 枚举类型、带位域的 struct 或 union，定义在类型转换、`sizeof`、复合字面量或参数列表之内，例如 `(enum { OFF, ON })x`（请先单独定义该类型）；
+- 转换为含有数组或指针的 union，例如 `(union message)text`（请写成 `(union message){.text = text}`）；
+- 含有数组或指针的 union 中，指定了对齐而大小不是该对齐倍数的成员，与更长的成员写在同一个声明中的指针，以及该 union 为 packed 时本身是位域的成员（请把位域放进一个 `struct`；其他情况请让每个成员各有自己的声明）；
+- 对 `register` 枚举对象或与 `int` 等宽的枚举位域使用 `<<=`、`>>=`，或使用以其他宽度计算的复合赋值，例如 `+= 1L`（请写 `x = x >> 1`）；
+- 排在放不进 `int` 的枚举常量之后的枚举常量被用作数组大小或指定初始化的下标，或它的名称还指别的东西（请先声明放得进 `int` 的枚举常量）；
+- 可变长度数组的大小中的转换、调用、赋值或复合字面量（请先在变量中算出大小）；
+- 对位域使用 CBMC 以声明类型计算的复合赋值，而这可能存入别的值或隐藏 `int` 的溢出（`s.level /= n`、`int n` 时的 `s.level += n`、31 位位域的 `+= 1`；请写 `s.level = s.level + n`；小字面量、`c == 'x'` 这类比较、较小的无符号操作数、`|=`、`&=`、`^=` 可以使用）；
+- 位域的名称出现在 `typeof`、数组大小或 `offsetof` 中（整个操作数就是一个成员的 `typeof`，例如 `typeof(p->len)`，可以使用，因为 clang 对位域会拒绝它）；
+- union 与其他值共用大括号的初始值（`union { unsigned char b[4]; unsigned all; } u = {1, 9}` 在 CBMC 中让 `u.b[1]` 为零；`{0}`、`{{1, 9}}`、`{.all = 9}` 与 `.u.all = 9` 可以使用，但该列表不得对同一元素指定两次），后面的值可能取代字符串一部分的初始值（对整个字符串、指针或数值指定两次可以使用），或没有指定符的字符串紧跟在指定的字符之后的初始值（`{.tag[1] = 'x', "ab"}`：clang 把 `"ab"` 存入 `tag`，CBMC 存入下一个成员）；
+- 以及 clang 无法编译的文本。
 
 可选检查看到的是构建的运算：`mode` 可以为 0 时 `unsigned-overflow` 会报告 `mode - 1`，`a` 可以小于 `b` 时会报告 `a - b`；`conversion` 会报告 `flags & ~FLAG`，因为 `~FLAG` 是负数；这与 `unsigned int` 操作数的情况相同。请写 `(int)mode - 1`、`(int)a - (int)b` 和 `flags & ~(unsigned)FLAG`。同一步骤还会写明初始化 `_Bool` 位域的值的转换：CBMC 只保留该值的最低位，因此 `struct view v = {data, n, data};`（其中 `bool present : 1`）曾使 `present` 为假。对这类位域使用复合赋值会被拒绝，除非其值始终为 0 或 1：`v.seen |= i == 0` 可以接受，`v.seen |= flags & 4` 请写成 `v.seen = v.seen | (flags & 4)`。
 
@@ -124,7 +161,26 @@ CBMC 曾保留这种指针的旧位移，把值写进错误的元素（这样排
 
 只写入指针一部分的 `memcpy`、`memmove` 或 `memset`（`memcpy(&to, &from, sizeof *to)`、`memset(&log->last, 0, sizeof *log->last)`）会报告为错误，指针由 `typedef` 或 `__typeof__` 命名、或长度计算的是另一个同名类型时也一样。未检测：在字节数写错的循环里、经由 `int`（类型转换，或比旁边的指针小的 union 成员）、经由类型转换存入并在指针中间结束的结构体、在结构体内以字节计算的地址（`memset((char *)entry + 4, 0, 8)`）、把数字或字节复制到由指针移动得到的位置（`memcpy(entry + 1, bytes, 4)`，那里也可能是记录之后的数据），或由另一个文件中的复制函数只写入指针的一部分。
 
-所有检查都成立时，由第二次运行给出判定（`cbmc` 关卡：`details.raw.pointers`）；有一项失败时，程序不通过验证，并指出行号；这次运行达到 `timeout_s` 或 `memory_mb` 时，关卡会如实说明（`TIMEOUT` 或 `ERROR`；第一次运行已有反例时是一条 note，该反例可能不是构建的行为）：这时还没有对该指针作出判断。第二次运行可能比第一次久得多（向搜索树插入四个键时测得：2 秒与 100 秒），也可能需要更多内存；未到达代码的列表与原生重放使用不含这些检查的程序。`inductive` 关卡还会在循环之前检查其契约所经由的指针。仍然拒绝：只由条件选定的指针（按字节比较也算），在地址可能离开其所命名的位置、因而可能写坏半个链接的程序中这样的查找（程序使用存在内存里、指向结构体内数组的指针，如 `cursor->at[i] = 0`，或把最后一个数组长度为 `[]`、`[0]` 或 `[1]` 的结构体放在其他数据之前；移动单个成员的地址、把它变成指向另一类型的指针或交给库函数；把这样的地址存进结构体、数组或静态变量，或交给经由函数指针的调用，同时又移动某个同类型的指针（`ages[n / 2]`）；经由指针把一种数据当作另一种使用，例如把结构体叠在文本上，或在同一个 union 中放两个不同类型的指针（`const char *` 与 `const struct node *` 也算）；在同一个 union 中把文本放在指针旁边；在假设中经由指针写入；以 packed 压紧含有指针的结构体；在同一个文件里让结构体与另一个类型同名；或以 Lean C 不知道会留在原处的其他方式写入，例如把同一个堆块当作两种结构体使用；任何文件中有一处就足够，信息会指出原因（`details.links_may_be_cut`）；请在写完旁边的字节之后再设置链接，复制固定数目的字节，或直接以下标访问该数组；程序自己的函数若只读写该成员，例如 `read_number(text, &c->age)` 中的 `*out = value;`、`memset(&n->count, 0, sizeof n->count)`，以及成员是结构体时的 `memcpy(&n->rec, rec, sizeof *rec)`，都没有问题，但把地址连同长度再交出去的函数不行，例如包着 `memcpy` 的 `fill(&n->count, &five, sizeof five)`），其中包括以记录的成员作链接、再以 `offsetof`（`container_of`）走回记录的链表，只要其顺序取决于开放的输入（从不属于任何记录的链接走回去会写坏另一个链接的一半；请以指向记录本身的指针 `struct job *next;` 相连），以及把文本放在记录之后 `p->key = (char *)(p + 1)` 的哈希表（请写成最后一个成员 `char key[];`，或给它自己的块），逐字节复制到没有初始值的变量（`const char *name;`）、再交给 `printf`、`snprintf` 或同类函数使用的指针（请写成 `const char *name = 0;`），分成两个 32 位的一半来复制、而 CBMC 记着错误元素的指针，以及 `inductive` 关卡中，经由复制过、而 CBMC 记着错误位移的指针读取的循环契约。
+所有检查都成立时，由第二次运行给出判定（`cbmc` 关卡：`details.raw.pointers`）；有一项失败时，程序不通过验证，并指出行号；这次运行达到 `timeout_s` 或 `memory_mb` 时，关卡会如实说明（`TIMEOUT` 或 `ERROR`；第一次运行已有反例时是一条 note，该反例可能不是构建的行为）：这时还没有对该指针作出判断。第二次运行可能比第一次久得多（向搜索树插入四个键时测得：2 秒与 100 秒），也可能需要更多内存；未到达代码的列表与原生重放使用不含这些检查的程序。`inductive` 关卡还会在循环之前检查其契约所经由的指针。仍然拒绝：
+
+- 只由条件选定的指针（按字节比较也算），
+- 在地址可能离开其所命名的位置、因而可能写坏半个链接的程序中这样的查找（程序使用存在内存里、指向结构体内数组的指针，如 `cursor->at[i] = 0`，或把最后一个数组长度为 `[]`、`[0]` 或 `[1]` 的结构体放在其他数据之前；
+  - 移动单个成员的地址、把它变成指向另一类型的指针或交给库函数；
+  - 把这样的地址存进结构体、数组或静态变量，或交给经由函数指针的调用，同时又移动某个同类型的指针（`ages[n / 2]`）；
+  - 经由指针把一种数据当作另一种使用，例如把结构体叠在文本上，或在同一个 union 中放两个不同类型的指针（`const char *` 与 `const struct node *` 也算）；
+  - 在同一个 union 中把文本放在指针旁边；
+  - 在假设中经由指针写入；
+  - 以 packed 压紧含有指针的结构体；
+  - 在同一个文件里让结构体与另一个类型同名；
+  - 或以 Lean C 不知道会留在原处的其他方式写入，例如把同一个堆块当作两种结构体使用；
+  - 任何文件中有一处就足够，信息会指出原因（`details.links_may_be_cut`）；
+  - 请在写完旁边的字节之后再设置链接，复制固定数目的字节，或直接以下标访问该数组；
+  - 程序自己的函数若只读写该成员，例如 `read_number(text, &c->age)` 中的 `*out = value;`、`memset(&n->count, 0, sizeof n->count)`，以及成员是结构体时的 `memcpy(&n->rec, rec, sizeof *rec)`，都没有问题，但把地址连同长度再交出去的函数不行，例如包着 `memcpy` 的 `fill(&n->count, &five, sizeof five)`），
+
+  其中包括以记录的成员作链接、再以 `offsetof`（`container_of`）走回记录的链表，只要其顺序取决于开放的输入（从不属于任何记录的链接走回去会写坏另一个链接的一半；请以指向记录本身的指针 `struct job *next;` 相连），以及把文本放在记录之后 `p->key = (char *)(p + 1)` 的哈希表（请写成最后一个成员 `char key[];`，或给它自己的块），
+- 逐字节复制到没有初始值的变量（`const char *name;`）、再交给 `printf`、`snprintf` 或同类函数使用的指针（请写成 `const char *name = 0;`），
+- 分成两个 32 位的一半来复制、而 CBMC 记着错误元素的指针，
+- 以及 `inductive` 关卡中，经由复制过、而 CBMC 记着错误位移的指针读取的循环契约。
 
 只经由 `double` 到达某处的指针，CBMC 仍然不认识，因此这样的代码也被拒绝；请把指针当作指针复制，在含有 `double` 的 union 中请把指针声明在它前面。程序在存入指针之前就从 `calloc` 块中读取的指针（在空表中查找），对 CBMC 也是 `NULL`。在大小运行时才知道的块中，这只到程序写入一个不是常量的值为止；程序在同一位置写入第二个值时则完全不成立：这时这样的程序可能以 `UNKNOWN` 结束或耗尽内存；请让 harness 以常量大小调用 `calloc`
 

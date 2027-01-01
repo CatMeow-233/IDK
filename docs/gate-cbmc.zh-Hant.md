@@ -135,7 +135,24 @@ gcc 缺失、當掉，或失敗時沒有帶原始碼位置的錯誤，為 `TOOL_
 
 ### CBMC 漏掉的檢查
 
-CBMC 5.95.1 會漏掉其檢查類別所承諾的一部分錯誤；Lean C 對每個運算子與算術型別與 clang 的 sanitizer 逐一比對，並把缺少的檢查加入 CBMC 讀取的文字。在每個規格中：離開成員陣列或二維陣列一列、但仍在物件內的索引（`table.cell[-1]`、`grid[r][-1]`、`p->cell[4]`；經由指標時，struct 的最後一個陣列只有在長度為 `[]`、`[0]` 或 `[1]` 時才可以比宣告的長），向量之外的索引，由 0 往下迴繞的 `size_t` 索引（CBMC 把它當作負數而接受：`n` 為 0 時的 `own[n - 1]`），落在陣列外的位址 `&t[i]`，函式庫函式讀寫超出其引數所來自的成員陣列或一列的末端（`strcpy(p->nick, name)`、`memcpy(p->key, s, n)`、`strlen(p->code)`，表格已滿時的 `strcpy(p->names[n], name)`；經由 `?:`、區域指標 `char *at = p->nick;`、參數（`set(p->nick, name)`）或函式傳回值（`strcpy(place(p), name)`）也一樣，程式存在 struct、陣列或靜態變數中，或經由函式指標傳遞的指標（`strcat(cursor->at, name)`、`strcpy(team->first->name, name)`）也一樣，而這種程式把 `strcat` 或 `strncat` 本身當作函式指標使用時會被拒絕（`ERROR`，`operand-types`），由 struct、一列（`&names[i]`）或單一成員的位址，或以 `offsetof` 做出的字元指標可能到達 `strcat` 或 `strncat` 時也一樣：請直接寫陣列本身，`p->name` 或 `names[i]`；struct 的最後一個陣列長度為 `[]`、`[0]` 或 `[1]` 而該 struct 之後還有其他資料時，對它的 `strcat` 與 `strncat`，以及同一次呼叫中編號相差 16 的兩個陣列引數，也會被拒絕；而若某個陣列由另一個存起來的指標所標記的陣列末端開始，或與一個較短的已存陣列（union 的兩個成員）由同一處開始，經由存起來的指標對它做的正確 `strcat` 也會被回報，對函式由其參數（第一個成員）轉成的 struct 所做的（`owner_of(p->name)->city`）也一樣：請在該呼叫中直接寫出陣列名稱；CBMC 對這種程式約需多六成的時間；memcpy 與 memset 也以成員為準，因此要以一次呼叫清除多個成員時，請寫 `(char *)p + offsetof(struct s, first)`；同一表格的整列可以一起搬移；像 `container_of` 那樣由成員算回的 struct 指標代表整個 struct），這樣的指標在其陣列之外讀寫的元素（`at[i]`、`*at++ = c`、`item->price`，也包括 `&item->price`；指向一列的指標可以走過整個表格；存在記憶體中或經過 struct 指標的指標在此不追蹤：要找出那樣的越界，請在 harness 中斷言下一個成員），浮點數除以 `-0.0`，CBMC 丟棄其值的運算式（只有 `default` 的 `switch`、`return (void)t[i];`、傳給 `__builtin_prefetch` 的位址：預取超出陣列末端也會被回報，因為該位址在 C 中未定義），以及位元組既非 0 也非 1 的 `_Bool`（union 的成員，或在轉換 `_Bool *` 的原始檔中的 `_Bool`；`*(_Bool *)&byte`；在宣告為 `inline` 而不帶 `static` 的函式中，只要任一原始檔或 harness 轉換它就檢查；如果其他型別的位元組可能進入 `_Bool`，就檢查程式中的每個 `_Bool`，包括結構成員：`memcpy(&message, wire, sizeof message)`、`(const struct frame *)bytes`、經由 `void *` 寫入位元組的函式。harness 若讓這樣的旗標保持任意值，請用 `nondet_bool()` 給值；只把結構當作位元組讀取，或經由 `void *` 只傳遞同一種結構的程式碼不需要）。
+CBMC 5.95.1 會漏掉其檢查類別所承諾的一部分錯誤；Lean C 對每個運算子與算術型別與 clang 的 sanitizer 逐一比對，並把缺少的檢查加入 CBMC 讀取的文字。在每個規格中：
+
+- 離開成員陣列或二維陣列一列、但仍在物件內的索引（`table.cell[-1]`、`grid[r][-1]`、`p->cell[4]`；經由指標時，struct 的最後一個陣列只有在長度為 `[]`、`[0]` 或 `[1]` 時才可以比宣告的長），
+- 向量之外的索引，
+- 由 0 往下迴繞的 `size_t` 索引（CBMC 把它當作負數而接受：`n` 為 0 時的 `own[n - 1]`），
+- 落在陣列外的位址 `&t[i]`，
+- 函式庫函式讀寫超出其引數所來自的成員陣列或一列的末端（`strcpy(p->nick, name)`、`memcpy(p->key, s, n)`、`strlen(p->code)`，表格已滿時的 `strcpy(p->names[n], name)`；
+  - 經由 `?:`、區域指標 `char *at = p->nick;`、參數（`set(p->nick, name)`）或函式傳回值（`strcpy(place(p), name)`）也一樣，程式存在 struct、陣列或靜態變數中，或經由函式指標傳遞的指標（`strcat(cursor->at, name)`、`strcpy(team->first->name, name)`）也一樣，而這種程式把 `strcat` 或 `strncat` 本身當作函式指標使用時會被拒絕（`ERROR`，`operand-types`），由 struct、一列（`&names[i]`）或單一成員的位址，或以 `offsetof` 做出的字元指標可能到達 `strcat` 或 `strncat` 時也一樣：請直接寫陣列本身，`p->name` 或 `names[i]`；
+  - struct 的最後一個陣列長度為 `[]`、`[0]` 或 `[1]` 而該 struct 之後還有其他資料時，對它的 `strcat` 與 `strncat`，以及同一次呼叫中編號相差 16 的兩個陣列引數，也會被拒絕；
+  - 而若某個陣列由另一個存起來的指標所標記的陣列末端開始，或與一個較短的已存陣列（union 的兩個成員）由同一處開始，經由存起來的指標對它做的正確 `strcat` 也會被回報，對函式由其參數（第一個成員）轉成的 struct 所做的（`owner_of(p->name)->city`）也一樣：請在該呼叫中直接寫出陣列名稱；
+  - CBMC 對這種程式約需多六成的時間；
+  - memcpy 與 memset 也以成員為準，因此要以一次呼叫清除多個成員時，請寫 `(char *)p + offsetof(struct s, first)`；
+  - 同一表格的整列可以一起搬移；
+  - 像 `container_of` 那樣由成員算回的 struct 指標代表整個 struct），
+- 這樣的指標在其陣列之外讀寫的元素（`at[i]`、`*at++ = c`、`item->price`，也包括 `&item->price`；指向一列的指標可以走過整個表格；存在記憶體中或經過 struct 指標的指標在此不追蹤：要找出那樣的越界，請在 harness 中斷言下一個成員），
+- 浮點數除以 `-0.0`，
+- CBMC 丟棄其值的運算式（只有 `default` 的 `switch`、`return (void)t[i];`、傳給 `__builtin_prefetch` 的位址：預取超出陣列末端也會被回報，因為該位址在 C 中未定義），
+- 以及位元組既非 0 也非 1 的 `_Bool`（union 的成員，或在轉換 `_Bool *` 的原始檔中的 `_Bool`；`*(_Bool *)&byte`；在宣告為 `inline` 而不帶 `static` 的函式中，只要任一原始檔或 harness 轉換它就檢查；如果其他型別的位元組可能進入 `_Bool`，就檢查程式中的每個 `_Bool`，包括結構成員：`memcpy(&message, wire, sizeof message)`、`(const struct frame *)bytes`、經由 `void *` 寫入位元組的函式。harness 若讓這樣的旗標保持任意值，請用 `nondet_bool()` 給值；只把結構當作位元組讀取，或經由 `void *` 只傳遞同一種結構的程式碼不需要）。
 
 程式會執行到的標頭檔或 harness 中的組合語言敘述使關卡為 `UNKNOWN`（`cbmc-limit`），因為 CBMC 略去它的作用；文字為空的屏障、`pause`、`nop` 與記憶體柵欄可以接受，沒有人呼叫的函式也可以。規格要求該類別時：`unsigned-overflow`：無號數的 `-x`（CBMC 自己的檢查對 0 以外的每個 `x` 都通過；`-1u` 也是迴繞，請寫 `UINT_MAX` 或 `~0u`）；`conversion`：放不進位元欄位的值、由位元欄位讀入較小型別的值、轉換為列舉型別的值、窄無號物件的 `++` 與 `--`；`nan`：0 乘以無限大；`float-overflow`：變成無限大 `float` 的 `double`；`enum-range`：經由指標讀取的列舉成員。
 

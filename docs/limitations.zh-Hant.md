@@ -64,7 +64,22 @@
 - WP（Frama-C）以自帶的 C 函式庫標頭檔取代 clang 編譯的系統標頭檔，而函式庫巨集展開成的內容與函式庫所宣告的型別都不參與比較，專案寫到的列舉常數與列舉型別除外。兩邊都定義的約 2,250 個整數常數中，有 38 個在 Frama-C 33.0 的標頭檔與 glibc 2.39 中的值不同，例如 `SOMAXCONN`（128 與 4096）、`NGROUPS_MAX`（8 與 65536）、`IOV_MAX`（255 與 1024）、`LOGIN_NAME_MAX`（8 與 256）、`CRNCYSTR`（262144 與 262159）、`IEXTEN`，以及 `RLIMIT_*`、`RTLD_*` 與 `NL_*` 名稱。索引取決於其中之一的程式，可能在原生執行時越界寫入卻仍為 `PROVED`（以 `SOMAXCONN` 測得）。兩邊都宣告的 170 個型別名稱中，有 13 個整數型別的寬度或有無號不同：`clock_t`、`ino_t`、`dev_t`、`nlink_t`、`blkcnt_t`、`blksize_t`、`suseconds_t`、`key_t`、`char32_t`、`fexcept_t`、`regoff_t`、`reg_errcode_t` 與 `nl_item`（`clock_t` 在 Frama-C 中是 32 位元無號型別，在 glibc 中是 64 位元有號型別）。
 
   依賴其中之一的程式，不論是直接寫出名稱、經由 `tv_usec` 之類的成員，還是經由函式的回傳值，都可能在原生執行時越界寫入卻仍為 `PROVED`（以 `clock_t` 與 `ino_t` 測得）。沒有以 `sizeof`、`_Alignof` 或 `offsetof` 寫出的大小也不比較。
-- 比以前更嚴格：有些原本可以是 `PROVED` 的誠實規格現在是 `TOOL_ERROR`。已測量：受保護標頭檔只在 `#ifdef __GNUC__` 或 `__clang__` 下定義屬性或 `__builtin_expect`，且程式碼用到它（Frama-C 的前處理器兩者都不定義；這裡沒有 `cbmc` 關卡那樣的編譯結果比較）；按 `__FRAMAC__` 選擇的分支；專案程式碼中的 `__FILE__`、`__TIME__` 或 `#pragma region`；在嚴格的 `-std=c17` 下，標頭檔自帶 `#ifndef M_PI` 或 `#ifndef PATH_MAX` 定義（此時只有 Frama-C 的函式庫定義該巨集）；在引入用到該名稱的系統標頭檔之前，`#define` 了 `min`、`max`、`abs`、`NULL` 或 `__STDC_LIMIT_MACROS` 之類的名稱；`compile.defines` 中有系統標頭檔會讀取的名稱，例如 `_FORTIFY_SOURCE`、`_REENTRANT` 或 `__STDC_LIMIT_MACROS`；專案檔案中的 `#pragma pop_macro`；在把列舉用作型別的原始檔中，只在 Frama-C 的標頭檔裡才是列舉常數的函式庫常數（`FE_TONEAREST`；請寫 `(int)FE_TONEAREST`）；在 Frama-C 的標頭檔中是另一個值的函式庫列舉常數（`IPPROTO_MAX`、`PTHREAD_MUTEX_DEFAULT`、`CODESET`、`RADIXCHAR`、`THOUSEP`、`FTW_DP`、`FTW_NS`、`FTW_SL`），以及 glibc 給了它負常數時的 `reg_errcode_t`；在列舉只用來定義常數的原始檔中，契約只在巨集把 `enum` 一詞拼接出來之後、或經由只有 Frama-C 的標頭檔才宣告的型別名（`c17` 下的 `idtype_t`）提到列舉型別；文字取決於編譯器的契約，例如用到按編譯器定義的巨集；不是 UTF-8 的字串字面量；Frama-C 以不同大小宣告的函式庫型別的 `sizeof`（`va_list`、`FILE`、`fpos_t`、`struct stat`、`ino_t`、`dev_t`、`nlink_t`、`blkcnt_t`、`clock_t`、`jmp_buf`、`sigset_t`、`siginfo_t`、`struct sigaction`、`struct msghdr`、`struct sockaddr_in`、`struct termios`、`struct rusage`、`struct utsname`、`struct group`、`pthread_mutex_t`、`pthread_cond_t`、`pthread_attr_t`、`sem_t`、`regex_t`、`fenv_t`、`max_align_t`）、帶 `mode` 屬性的型別與變長陣列的 `sizeof`；以及使用 `<stdatomic.h>` 操作的原始檔（其巨集只在兩個函式庫之一中寫出 `sizeof`）。
+- 比以前更嚴格：有些原本可以是 `PROVED` 的誠實規格現在是 `TOOL_ERROR`。已測量：
+
+  - 受保護標頭檔只在 `#ifdef __GNUC__` 或 `__clang__` 下定義屬性或 `__builtin_expect`，且程式碼用到它（Frama-C 的前處理器兩者都不定義；這裡沒有 `cbmc` 關卡那樣的編譯結果比較）；
+  - 按 `__FRAMAC__` 選擇的分支；
+  - 專案程式碼中的 `__FILE__`、`__TIME__` 或 `#pragma region`；
+  - 在嚴格的 `-std=c17` 下，標頭檔自帶 `#ifndef M_PI` 或 `#ifndef PATH_MAX` 定義（此時只有 Frama-C 的函式庫定義該巨集）；
+  - 在引入用到該名稱的系統標頭檔之前，`#define` 了 `min`、`max`、`abs`、`NULL` 或 `__STDC_LIMIT_MACROS` 之類的名稱；
+  - `compile.defines` 中有系統標頭檔會讀取的名稱，例如 `_FORTIFY_SOURCE`、`_REENTRANT` 或 `__STDC_LIMIT_MACROS`；
+  - 專案檔案中的 `#pragma pop_macro`；
+  - 在把列舉用作型別的原始檔中，只在 Frama-C 的標頭檔裡才是列舉常數的函式庫常數（`FE_TONEAREST`；請寫 `(int)FE_TONEAREST`）；
+  - 在 Frama-C 的標頭檔中是另一個值的函式庫列舉常數（`IPPROTO_MAX`、`PTHREAD_MUTEX_DEFAULT`、`CODESET`、`RADIXCHAR`、`THOUSEP`、`FTW_DP`、`FTW_NS`、`FTW_SL`），以及 glibc 給了它負常數時的 `reg_errcode_t`；
+  - 在列舉只用來定義常數的原始檔中，契約只在巨集把 `enum` 一詞拼接出來之後、或經由只有 Frama-C 的標頭檔才宣告的型別名（`c17` 下的 `idtype_t`）提到列舉型別；
+  - 文字取決於編譯器的契約，例如用到按編譯器定義的巨集；
+  - 不是 UTF-8 的字串字面量；
+  - Frama-C 以不同大小宣告的函式庫型別的 `sizeof`（`va_list`、`FILE`、`fpos_t`、`struct stat`、`ino_t`、`dev_t`、`nlink_t`、`blkcnt_t`、`clock_t`、`jmp_buf`、`sigset_t`、`siginfo_t`、`struct sigaction`、`struct msghdr`、`struct sockaddr_in`、`struct termios`、`struct rusage`、`struct utsname`、`struct group`、`pthread_mutex_t`、`pthread_cond_t`、`pthread_attr_t`、`sem_t`、`regex_t`、`fenv_t`、`max_align_t`）、帶 `mode` 屬性的型別與變長陣列的 `sizeof`；
+  - 以及使用 `<stdatomic.h>` 操作的原始檔（其巨集只在兩個函式庫之一中寫出 `sizeof`）。
 - Frama-C 的前處理命令只在 Frama-C 33.0 上量測過；不替換 `%args` 的版本會讓 gcc 因這個字面參數而失敗（`ERROR`）。
 
 ## 標頭檔、巨集與編譯器選項

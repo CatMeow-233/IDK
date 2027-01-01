@@ -38,7 +38,24 @@ opt-in 的 `inductive` 關卡用於迴圈太長、無法展開的函式。您為
 
 ### inductive harness
 
-`inductive.harness` 受保護。它的 `main()`（只定義一次，且在該檔案中）以 `LEANC_ASSUME` 在任意狀態上假設狀態不變量，直接呼叫 claimed 函式，在呼叫之後斷言，並至少含有一個 `LEANC_REACH`。Lean C 對自己的副本插樁，以下每一項都是 `ERROR`：某條路徑在 harness 的一次 claimed 呼叫之後又到達第二次 claimed 呼叫（由插入的斷言逐路徑檢查，因此沒有 claimed 函式會從另一個函式的結束狀態開始）；在 claimed 呼叫之後出現 `LEANC_ASSUME` 或 `__VERIFIER_assume`（同一函式內靜態檢查，並逐路徑檢查），或在假設中呼叫 claimed 函式；出現字串 `__VERIFIER_assume` 或 `__CPROVER_assume`（以 asm label 或 alias 屬性給函式取這個名稱）；claimed 函式以直接呼叫以外的方式使用，或從未被呼叫；在函式本體中參考 `main`；在進入 claimed 函式之前執行了可編輯原始碼中的任何函式（假設中的可編輯 predicate、setup 呼叫、claimed 呼叫的引數：每個可編輯函式都會被插入入口檢查）；`main()` 中除了唯一一個位於最後的頂層 `return` 以外的 `return`，或 `main()` 中的 `goto`；`main()` 中從最後一個 `LEANC_ASSUME`（沒有就從開頭）到第一次 claimed 呼叫結束之間的 `=`、複合指定、`++` 或 `--`，一般宣告 `T x = ...;` 的 `=` 除外；harness 翻譯單元或其標頭中使用 `exit`、`abort`、`_Exit`、`quick_exit`、`longjmp`、`raise`、`err`、`errx`、`verr`、`verrx` 或其他會結束或跳出路徑的名稱，即使只是作為函式指標值；harness 翻譯單元或其標頭中任何被 gcc 標記為沒有型別說明符的宣告，或 gcc 無法剖析的文字（[隱式 int 那一列](gate-cbmc.zh-Hant.md#隱式-int-宣告移位位數cbmc)的 gcc 檢查）；會指定的條件（見[該列](gate-cbmc.zh-Hant.md#會指定的-harness-條件)）；harness 翻譯單元或其標頭中出現 CBMC 專用詞表中的詞（見 [inductive 建置一列](#inductive-建置)）；`leanc_` 名稱；讀取 inductive 執行會保留其初始值的可編輯物件（const，或含 const 成分）；`#include` 可編輯原始檔；有無 `-DLEANC_VACUITY_CHECK` 的兩次前處理結果除 `LEANC_REACH` 展開外還有差異。
+`inductive.harness` 受保護。它的 `main()`（只定義一次，且在該檔案中）以 `LEANC_ASSUME` 在任意狀態上假設狀態不變量，直接呼叫 claimed 函式，在呼叫之後斷言，並至少含有一個 `LEANC_REACH`。Lean C 對自己的副本插樁，以下每一項都是 `ERROR`：
+
+- 某條路徑在 harness 的一次 claimed 呼叫之後又到達第二次 claimed 呼叫（由插入的斷言逐路徑檢查，因此沒有 claimed 函式會從另一個函式的結束狀態開始）；
+- 在 claimed 呼叫之後出現 `LEANC_ASSUME` 或 `__VERIFIER_assume`（同一函式內靜態檢查，並逐路徑檢查），或在假設中呼叫 claimed 函式；
+- 出現字串 `__VERIFIER_assume` 或 `__CPROVER_assume`（以 asm label 或 alias 屬性給函式取這個名稱）；
+- claimed 函式以直接呼叫以外的方式使用，或從未被呼叫；
+- 在函式本體中參考 `main`；
+- 在進入 claimed 函式之前執行了可編輯原始碼中的任何函式（假設中的可編輯 predicate、setup 呼叫、claimed 呼叫的引數：每個可編輯函式都會被插入入口檢查）；
+- `main()` 中除了唯一一個位於最後的頂層 `return` 以外的 `return`，或 `main()` 中的 `goto`；
+- `main()` 中從最後一個 `LEANC_ASSUME`（沒有就從開頭）到第一次 claimed 呼叫結束之間的 `=`、複合指定、`++` 或 `--`，一般宣告 `T x = ...;` 的 `=` 除外；
+- harness 翻譯單元或其標頭中使用 `exit`、`abort`、`_Exit`、`quick_exit`、`longjmp`、`raise`、`err`、`errx`、`verr`、`verrx` 或其他會結束或跳出路徑的名稱，即使只是作為函式指標值；
+- harness 翻譯單元或其標頭中任何被 gcc 標記為沒有型別說明符的宣告，或 gcc 無法剖析的文字（[隱式 int 那一列](gate-cbmc.zh-Hant.md#隱式-int-宣告移位位數cbmc)的 gcc 檢查）；
+- 會指定的條件（見[該列](gate-cbmc.zh-Hant.md#會指定的-harness-條件)）；
+- harness 翻譯單元或其標頭中出現 CBMC 專用詞表中的詞（見 [inductive 建置一列](#inductive-建置)）；
+- `leanc_` 名稱；
+- 讀取 inductive 執行會保留其初始值的可編輯物件（const，或含 const 成分）；
+- `#include` 可編輯原始檔；
+- 有無 `-DLEANC_VACUITY_CHECK` 的兩次前處理結果除 `LEANC_REACH` 展開外還有差異。
 
 不偵測：harness 的其他程式碼也會縮小涵蓋的狀態（宣告的初始值、最後一個 `LEANC_ASSUME` 之前的寫入、第一次 claimed 呼叫之後的寫入、包住斷言的分支、helper 函式；除 `__CPROVER_assume` 外，對 CBMC 內建函式的呼叫不會被列為假設，而 `__CPROVER_allocated_memory(0, 4096)` 會讓 CBMC 接受空指標解參考，這是在單一檔案上測得的），因此批准者必須審查整個 harness
 

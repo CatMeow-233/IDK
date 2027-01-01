@@ -38,7 +38,24 @@ opt-in 的 `inductive` 关卡用于循环太长、无法展开的函数。您为
 
 ### inductive harness
 
-`inductive.harness` 受保护。它的 `main()`（只定义一次，且在该文件中）以 `LEANC_ASSUME` 在任意状态上假设状态不变量，直接调用 claimed 函数，在调用之后断言，并至少含有一个 `LEANC_REACH`。Lean C 对自己的副本插桩，以下每一项都是 `ERROR`：某条路径在 harness 的一次 claimed 调用之后又到达第二次 claimed 调用（由插入的断言逐路径检查，因此没有 claimed 函数会从另一个函数的结束状态开始）；在 claimed 调用之后出现 `LEANC_ASSUME` 或 `__VERIFIER_assume`（同一函数内静态检查，并逐路径检查），或在假设中调用 claimed 函数；出现字符串 `__VERIFIER_assume` 或 `__CPROVER_assume`（以 asm label 或 alias 属性给函数取这个名称）；claimed 函数以直接调用以外的方式使用，或从未被调用；在函数体中引用 `main`；在进入 claimed 函数之前运行了可编辑源文件中的任何函数（假设中的可编辑 predicate、setup 调用、claimed 调用的参数：每个可编辑函数都会被插入入口检查）；`main()` 中除了唯一一个位于最后的顶层 `return` 以外的 `return`，或 `main()` 中的 `goto`；`main()` 中从最后一个 `LEANC_ASSUME`（没有就从开头）到第一次 claimed 调用结束之间的 `=`、复合赋值、`++` 或 `--`，一般声明 `T x = ...;` 的 `=` 除外；harness 翻译单元或其头文件中使用 `exit`、`abort`、`_Exit`、`quick_exit`、`longjmp`、`raise`、`err`、`errx`、`verr`、`verrx` 或其他会结束或跳出路径的名称，即使只是作为函数指针值；harness 翻译单元或其头文件中任何被 gcc 标记为没有类型说明符的声明，或 gcc 无法解析的文本（[隐式 int 那一行](gate-cbmc.zh-Hans.md#隐式-int-声明移位位数cbmc)的 gcc 检查）；会赋值的条件（见[该行](gate-cbmc.zh-Hans.md#会赋值的-harness-条件)）；harness 翻译单元或其头文件中出现 CBMC 专用词表中的词（见 [inductive 构建一行](#inductive-构建)）；`leanc_` 名称；读取 inductive 运行会保留其初始值的可编辑对象（const，或含 const 成分）；`#include` 可编辑源文件；有无 `-DLEANC_VACUITY_CHECK` 的两次预处理结果除 `LEANC_REACH` 展开外还有差异。
+`inductive.harness` 受保护。它的 `main()`（只定义一次，且在该文件中）以 `LEANC_ASSUME` 在任意状态上假设状态不变量，直接调用 claimed 函数，在调用之后断言，并至少含有一个 `LEANC_REACH`。Lean C 对自己的副本插桩，以下每一项都是 `ERROR`：
+
+- 某条路径在 harness 的一次 claimed 调用之后又到达第二次 claimed 调用（由插入的断言逐路径检查，因此没有 claimed 函数会从另一个函数的结束状态开始）；
+- 在 claimed 调用之后出现 `LEANC_ASSUME` 或 `__VERIFIER_assume`（同一函数内静态检查，并逐路径检查），或在假设中调用 claimed 函数；
+- 出现字符串 `__VERIFIER_assume` 或 `__CPROVER_assume`（以 asm label 或 alias 属性给函数取这个名称）；
+- claimed 函数以直接调用以外的方式使用，或从未被调用；
+- 在函数体中引用 `main`；
+- 在进入 claimed 函数之前运行了可编辑源文件中的任何函数（假设中的可编辑 predicate、setup 调用、claimed 调用的参数：每个可编辑函数都会被插入入口检查）；
+- `main()` 中除了唯一一个位于最后的顶层 `return` 以外的 `return`，或 `main()` 中的 `goto`；
+- `main()` 中从最后一个 `LEANC_ASSUME`（没有就从开头）到第一次 claimed 调用结束之间的 `=`、复合赋值、`++` 或 `--`，一般声明 `T x = ...;` 的 `=` 除外；
+- harness 翻译单元或其头文件中使用 `exit`、`abort`、`_Exit`、`quick_exit`、`longjmp`、`raise`、`err`、`errx`、`verr`、`verrx` 或其他会结束或跳出路径的名称，即使只是作为函数指针值；
+- harness 翻译单元或其头文件中任何被 gcc 标记为没有类型说明符的声明，或 gcc 无法解析的文本（[隐式 int 那一行](gate-cbmc.zh-Hans.md#隐式-int-声明移位位数cbmc)的 gcc 检查）；
+- 会赋值的条件（见[该行](gate-cbmc.zh-Hans.md#会赋值的-harness-条件)）；
+- harness 翻译单元或其头文件中出现 CBMC 专用词表中的词（见 [inductive 构建一行](#inductive-构建)）；
+- `leanc_` 名称；
+- 读取 inductive 运行会保留其初始值的可编辑对象（const，或含 const 成分）；
+- `#include` 可编辑源文件；
+- 有无 `-DLEANC_VACUITY_CHECK` 的两次预处理结果除 `LEANC_REACH` 展开外还有差异。
 
 不检测：harness 的其他代码也会缩小被覆盖的状态（声明的初始值、最后一个 `LEANC_ASSUME` 之前的写入、第一次 claimed 调用之后的写入、包住断言的分支、helper 函数；除 `__CPROVER_assume` 外，对 CBMC 内建函数的调用不会被列为假设，而 `__CPROVER_allocated_memory(0, 4096)` 会让 CBMC 接受空指针解引用，这是在单个文件上测得的），因此批准者必须审查整个 harness
 

@@ -64,7 +64,22 @@
 - WP（Frama-C）以自带的 C 库头文件代替 clang 编译的系统头文件，而库宏展开成的内容与库所声明的类型都不参与比较，项目写到的枚举常量与枚举类型除外。两边都定义的约 2,250 个整数常量中，有 38 个在 Frama-C 33.0 的头文件与 glibc 2.39 中的值不同，例如 `SOMAXCONN`（128 与 4096）、`NGROUPS_MAX`（8 与 65536）、`IOV_MAX`（255 与 1024）、`LOGIN_NAME_MAX`（8 与 256）、`CRNCYSTR`（262144 与 262159）、`IEXTEN`，以及 `RLIMIT_*`、`RTLD_*` 与 `NL_*` 名称。索引取决于其中之一的程序，可能在原生执行时越界写入却仍为 `PROVED`（以 `SOMAXCONN` 测得）。两边都声明的 170 个类型名称中，有 13 个整数类型的宽度或有无符号不同：`clock_t`、`ino_t`、`dev_t`、`nlink_t`、`blkcnt_t`、`blksize_t`、`suseconds_t`、`key_t`、`char32_t`、`fexcept_t`、`regoff_t`、`reg_errcode_t` 与 `nl_item`（`clock_t` 在 Frama-C 中是 32 位无符号类型，在 glibc 中是 64 位有符号类型）。
 
   依赖其中之一的程序，不论是直接写出名称、经由 `tv_usec` 之类的成员，还是经由函数的返回值，都可能在原生执行时越界写入却仍为 `PROVED`（以 `clock_t` 与 `ino_t` 测得）。没有以 `sizeof`、`_Alignof` 或 `offsetof` 写出的大小也不比较。
-- 比以前更严格：有些原本可以是 `PROVED` 的诚实规格现在是 `TOOL_ERROR`。已测量：受保护头文件只在 `#ifdef __GNUC__` 或 `__clang__` 下定义属性或 `__builtin_expect`，且代码用到它（Frama-C 的预处理器两者都不定义；这里没有 `cbmc` 关卡那样的编译结果比较）；按 `__FRAMAC__` 选择的分支；项目代码中的 `__FILE__`、`__TIME__` 或 `#pragma region`；在严格的 `-std=c17` 下，头文件自带 `#ifndef M_PI` 或 `#ifndef PATH_MAX` 定义（此时只有 Frama-C 的库定义该宏）；在包含用到该名称的系统头文件之前，`#define` 了 `min`、`max`、`abs`、`NULL` 或 `__STDC_LIMIT_MACROS` 之类的名称；`compile.defines` 中有系统头文件会读取的名称，例如 `_FORTIFY_SOURCE`、`_REENTRANT` 或 `__STDC_LIMIT_MACROS`；项目文件中的 `#pragma pop_macro`；在把枚举用作类型的源文件中，只在 Frama-C 的头文件里才是枚举常量的库常量（`FE_TONEAREST`；请写 `(int)FE_TONEAREST`）；在 Frama-C 的头文件中是另一个值的库枚举常量（`IPPROTO_MAX`、`PTHREAD_MUTEX_DEFAULT`、`CODESET`、`RADIXCHAR`、`THOUSEP`、`FTW_DP`、`FTW_NS`、`FTW_SL`），以及 glibc 给了它负常量时的 `reg_errcode_t`；在枚举只用来定义常量的源文件中，契约只在宏把 `enum` 一词拼接出来之后、或经由只有 Frama-C 的头文件才声明的类型名（`c17` 下的 `idtype_t`）提到枚举类型；文本取决于编译器的契约，例如用到按编译器定义的宏；不是 UTF-8 的字符串字面量；Frama-C 以不同大小声明的库类型的 `sizeof`（`va_list`、`FILE`、`fpos_t`、`struct stat`、`ino_t`、`dev_t`、`nlink_t`、`blkcnt_t`、`clock_t`、`jmp_buf`、`sigset_t`、`siginfo_t`、`struct sigaction`、`struct msghdr`、`struct sockaddr_in`、`struct termios`、`struct rusage`、`struct utsname`、`struct group`、`pthread_mutex_t`、`pthread_cond_t`、`pthread_attr_t`、`sem_t`、`regex_t`、`fenv_t`、`max_align_t`）、带 `mode` 属性的类型与变长数组的 `sizeof`；以及使用 `<stdatomic.h>` 操作的源文件（其宏只在两个库之一中写出 `sizeof`）。
+- 比以前更严格：有些原本可以是 `PROVED` 的诚实规格现在是 `TOOL_ERROR`。已测量：
+
+  - 受保护头文件只在 `#ifdef __GNUC__` 或 `__clang__` 下定义属性或 `__builtin_expect`，且代码用到它（Frama-C 的预处理器两者都不定义；这里没有 `cbmc` 关卡那样的编译结果比较）；
+  - 按 `__FRAMAC__` 选择的分支；
+  - 项目代码中的 `__FILE__`、`__TIME__` 或 `#pragma region`；
+  - 在严格的 `-std=c17` 下，头文件自带 `#ifndef M_PI` 或 `#ifndef PATH_MAX` 定义（此时只有 Frama-C 的库定义该宏）；
+  - 在包含用到该名称的系统头文件之前，`#define` 了 `min`、`max`、`abs`、`NULL` 或 `__STDC_LIMIT_MACROS` 之类的名称；
+  - `compile.defines` 中有系统头文件会读取的名称，例如 `_FORTIFY_SOURCE`、`_REENTRANT` 或 `__STDC_LIMIT_MACROS`；
+  - 项目文件中的 `#pragma pop_macro`；
+  - 在把枚举用作类型的源文件中，只在 Frama-C 的头文件里才是枚举常量的库常量（`FE_TONEAREST`；请写 `(int)FE_TONEAREST`）；
+  - 在 Frama-C 的头文件中是另一个值的库枚举常量（`IPPROTO_MAX`、`PTHREAD_MUTEX_DEFAULT`、`CODESET`、`RADIXCHAR`、`THOUSEP`、`FTW_DP`、`FTW_NS`、`FTW_SL`），以及 glibc 给了它负常量时的 `reg_errcode_t`；
+  - 在枚举只用来定义常量的源文件中，契约只在宏把 `enum` 一词拼接出来之后、或经由只有 Frama-C 的头文件才声明的类型名（`c17` 下的 `idtype_t`）提到枚举类型；
+  - 文本取决于编译器的契约，例如用到按编译器定义的宏；
+  - 不是 UTF-8 的字符串字面量；
+  - Frama-C 以不同大小声明的库类型的 `sizeof`（`va_list`、`FILE`、`fpos_t`、`struct stat`、`ino_t`、`dev_t`、`nlink_t`、`blkcnt_t`、`clock_t`、`jmp_buf`、`sigset_t`、`siginfo_t`、`struct sigaction`、`struct msghdr`、`struct sockaddr_in`、`struct termios`、`struct rusage`、`struct utsname`、`struct group`、`pthread_mutex_t`、`pthread_cond_t`、`pthread_attr_t`、`sem_t`、`regex_t`、`fenv_t`、`max_align_t`）、带 `mode` 属性的类型与变长数组的 `sizeof`；
+  - 以及使用 `<stdatomic.h>` 操作的源文件（其宏只在两个库之一中写出 `sizeof`）。
 - Frama-C 的预处理命令只在 Frama-C 33.0 上测量过；不替换 `%args` 的版本会让 gcc 因这个字面参数而失败（`ERROR`）。
 
 ## 头文件、宏与编译器选项

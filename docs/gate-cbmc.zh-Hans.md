@@ -135,7 +135,24 @@ gcc 缺失、崩溃，或失败时没有带源码位置的错误，为 `TOOL_ERR
 
 ### CBMC 漏掉的检查
 
-CBMC 5.95.1 会漏掉其检查类别所承诺的一部分错误；Lean C 对每个运算符与算术类型与 clang 的 sanitizer 逐一比对，并把缺少的检查加入 CBMC 读取的文本。在每个规格中：离开成员数组或二维数组一行、但仍在对象内的下标（`table.cell[-1]`、`grid[r][-1]`、`p->cell[4]`；经由指针时，struct 的最后一个数组只有在长度为 `[]`、`[0]` 或 `[1]` 时才可以比声明的长），向量之外的下标，由 0 往下回绕的 `size_t` 下标（CBMC 把它当作负数而接受：`n` 为 0 时的 `own[n - 1]`），落在数组外的地址 `&t[i]`，库函数读写超出其实参所来自的成员数组或一行的末端（`strcpy(p->nick, name)`、`memcpy(p->key, s, n)`、`strlen(p->code)`，表格已满时的 `strcpy(p->names[n], name)`；经由 `?:`、局部指针 `char *at = p->nick;`、形参（`set(p->nick, name)`）或函数返回值（`strcpy(place(p), name)`）也一样，程序存在 struct、数组或静态变量中，或经由函数指针传递的指针（`strcat(cursor->at, name)`、`strcpy(team->first->name, name)`）也一样，而这种程序把 `strcat` 或 `strncat` 本身当作函数指针使用时会被拒绝（`ERROR`，`operand-types`），由 struct、一行（`&names[i]`）或单一成员的地址，或以 `offsetof` 做出的字符指针可能到达 `strcat` 或 `strncat` 时也一样：请直接写数组本身，`p->name` 或 `names[i]`；struct 的最后一个数组长度为 `[]`、`[0]` 或 `[1]` 而该 struct 之后还有其他数据时，对它的 `strcat` 与 `strncat`，以及同一次调用中编号相差 16 的两个数组参数，也会被拒绝；而若某个数组由另一个存起来的指针所标记的数组末端开始，或与一个较短的已存数组（union 的两个成员）由同一处开始，经由存起来的指针对它做的正确 `strcat` 也会被报告，对函数由其参数（第一个成员）转成的 struct 所做的（`owner_of(p->name)->city`）也一样：请在该调用中直接写出数组名称；CBMC 对这种程序约需多六成的时间；memcpy 与 memset 也以成员为准，因此要以一次调用清除多个成员时，请写 `(char *)p + offsetof(struct s, first)`；同一表格的整行可以一起移动；像 `container_of` 那样由成员算回的 struct 指针代表整个 struct），这样的指针在其数组之外读写的元素（`at[i]`、`*at++ = c`、`item->price`，也包括 `&item->price`；指向一行的指针可以走过整个表格；存在内存中或经过 struct 指针的指针在此不跟踪：要发现那样的越界，请在 harness 中断言下一个成员），浮点数除以 `-0.0`，CBMC 丢弃其值的表达式（只有 `default` 的 `switch`、`return (void)t[i];`、传给 `__builtin_prefetch` 的地址：预取超出数组末端也会被报告，因为该地址在 C 中未定义），以及字节既非 0 也非 1 的 `_Bool`（union 的成员，或在转换 `_Bool *` 的源文件中的 `_Bool`；`*(_Bool *)&byte`；在声明为 `inline` 而不带 `static` 的函数中，只要任一源文件或 harness 转换它就检查；如果其他类型的字节可能进入 `_Bool`，就检查程序中的每个 `_Bool`，包括结构体成员：`memcpy(&message, wire, sizeof message)`、`(const struct frame *)bytes`、经由 `void *` 写入字节的函数。harness 若让这样的标志保持任意值，请用 `nondet_bool()` 赋值；只把结构体当作字节读取，或经由 `void *` 只传递同一种结构体的代码不需要）。
+CBMC 5.95.1 会漏掉其检查类别所承诺的一部分错误；Lean C 对每个运算符与算术类型与 clang 的 sanitizer 逐一比对，并把缺少的检查加入 CBMC 读取的文本。在每个规格中：
+
+- 离开成员数组或二维数组一行、但仍在对象内的下标（`table.cell[-1]`、`grid[r][-1]`、`p->cell[4]`；经由指针时，struct 的最后一个数组只有在长度为 `[]`、`[0]` 或 `[1]` 时才可以比声明的长），
+- 向量之外的下标，
+- 由 0 往下回绕的 `size_t` 下标（CBMC 把它当作负数而接受：`n` 为 0 时的 `own[n - 1]`），
+- 落在数组外的地址 `&t[i]`，
+- 库函数读写超出其实参所来自的成员数组或一行的末端（`strcpy(p->nick, name)`、`memcpy(p->key, s, n)`、`strlen(p->code)`，表格已满时的 `strcpy(p->names[n], name)`；
+  - 经由 `?:`、局部指针 `char *at = p->nick;`、形参（`set(p->nick, name)`）或函数返回值（`strcpy(place(p), name)`）也一样，程序存在 struct、数组或静态变量中，或经由函数指针传递的指针（`strcat(cursor->at, name)`、`strcpy(team->first->name, name)`）也一样，而这种程序把 `strcat` 或 `strncat` 本身当作函数指针使用时会被拒绝（`ERROR`，`operand-types`），由 struct、一行（`&names[i]`）或单一成员的地址，或以 `offsetof` 做出的字符指针可能到达 `strcat` 或 `strncat` 时也一样：请直接写数组本身，`p->name` 或 `names[i]`；
+  - struct 的最后一个数组长度为 `[]`、`[0]` 或 `[1]` 而该 struct 之后还有其他数据时，对它的 `strcat` 与 `strncat`，以及同一次调用中编号相差 16 的两个数组参数，也会被拒绝；
+  - 而若某个数组由另一个存起来的指针所标记的数组末端开始，或与一个较短的已存数组（union 的两个成员）由同一处开始，经由存起来的指针对它做的正确 `strcat` 也会被报告，对函数由其参数（第一个成员）转成的 struct 所做的（`owner_of(p->name)->city`）也一样：请在该调用中直接写出数组名称；
+  - CBMC 对这种程序约需多六成的时间；
+  - memcpy 与 memset 也以成员为准，因此要以一次调用清除多个成员时，请写 `(char *)p + offsetof(struct s, first)`；
+  - 同一表格的整行可以一起移动；
+  - 像 `container_of` 那样由成员算回的 struct 指针代表整个 struct），
+- 这样的指针在其数组之外读写的元素（`at[i]`、`*at++ = c`、`item->price`，也包括 `&item->price`；指向一行的指针可以走过整个表格；存在内存中或经过 struct 指针的指针在此不跟踪：要发现那样的越界，请在 harness 中断言下一个成员），
+- 浮点数除以 `-0.0`，
+- CBMC 丢弃其值的表达式（只有 `default` 的 `switch`、`return (void)t[i];`、传给 `__builtin_prefetch` 的地址：预取超出数组末端也会被报告，因为该地址在 C 中未定义），
+- 以及字节既非 0 也非 1 的 `_Bool`（union 的成员，或在转换 `_Bool *` 的源文件中的 `_Bool`；`*(_Bool *)&byte`；在声明为 `inline` 而不带 `static` 的函数中，只要任一源文件或 harness 转换它就检查；如果其他类型的字节可能进入 `_Bool`，就检查程序中的每个 `_Bool`，包括结构体成员：`memcpy(&message, wire, sizeof message)`、`(const struct frame *)bytes`、经由 `void *` 写入字节的函数。harness 若让这样的标志保持任意值，请用 `nondet_bool()` 赋值；只把结构体当作字节读取，或经由 `void *` 只传递同一种结构体的代码不需要）。
 
 程序会执行到的头文件或 harness 中的汇编语句使关卡为 `UNKNOWN`（`cbmc-limit`），因为 CBMC 略去它的作用；文本为空的屏障、`pause`、`nop` 与内存栅栏可以接受，没有人调用的函数也可以。规格要求该类别时：`unsigned-overflow`：无符号数的 `-x`（CBMC 自己的检查对 0 以外的每个 `x` 都通过；`-1u` 也是回绕，请写 `UINT_MAX` 或 `~0u`）；`conversion`：放不进位域的值、由位域读入较小类型的值、转换为枚举类型的值、窄无符号对象的 `++` 与 `--`；`nan`：0 乘以无穷大；`float-overflow`：变成无穷大 `float` 的 `double`；`enum-range`：经由指针读取的枚举成员。
 
