@@ -23,12 +23,13 @@ enum replay_exit {
     REPLAY_ALLOCATION_FAILED = 66,
     REPLAY_NO_RESULT = 67,
     REPLAY_NOT_STARTED = 68,
-    REPLAY_IMPOSSIBLE_BOOL = 69
+    REPLAY_IMPOSSIBLE_BOOL = 69,
+    REPLAY_OTHER_BLOCKS = 70
 };
 enum input_kind { INPUT_BYTES = 0, INPUT_UNKNOWN = 1, INPUT_NULL_POINTER = 2 };
 enum leaf_kind { LEAF_SIGNED = 's', LEAF_BOOL = 'b', LEAF_FLOAT = 'f', LEAF_POINTER = 'p', LEAF_CONTINUED = '.' };
-enum { KEEPS_RUNS = 1, REPLAYS_EVERY_PATH = 2, NOT_ENDED_HERE = -1 };
-enum { ALLOCATION_ID = 0, MAX_PATHS = 32, MAX_IDS = 4096, MAX_SEEN = 64, COPIES_AT_RANDOM = 256, MAX_RUNS_CUT_SHORT = 3 };
+enum { KEEPS_RUNS = 1, REPLAYS_EVERY_PATH = 2, BLOCKS_MAY_BE_REMOVED = 4, NOT_ENDED_HERE = -1 };
+enum { ALLOCATION_ID = 0, OF_THE_HARNESS = 4, MAX_PATHS = 1024, MAX_IDS = 4096, MAX_SEEN = 64, COPIES_AT_RANDOM = 256, MAX_RUNS_CUT_SHORT = 3 };
 enum { MAX_REQUEST_BYTES = 32 << 20, MAX_LOG_BYTES = 1 << 20, MAX_SHOWN_BYTES = 8192, MAX_CHANGED_BYTES = 1 << 16 };
 enum { MAX_NUMBERS = 128, MAX_KEPT_TEXT = 4 << 20, MOST_TEXT_OF_THE_NUMBERS = 128 * MAX_NUMBERS };
 enum { LARGEST_MOVED = 1 << 17, STEP_ON_THE_STACK = 48, LEFT_ON_THE_STACK = 1 << 16 };
@@ -43,6 +44,7 @@ static const unsigned char WAYS[] = {
 };
 static const uint64_t NOT_A_NUMBER = 0x7FF8000000000000u;
 static const uint64_t END_OF_A_RUN = (uint64_t)1 << (SIGCHLD - 1);
+static const size_t ANY_SIZE = SIZE_MAX, NO_BLOCK = SIZE_MAX - 1;
 
 struct request {
     uint64_t seed;
@@ -114,6 +116,10 @@ static const unsigned char *position;
 static int is_copy;
 static int learns = 1;
 static int filled_an_allocation;
+static uint32_t asked_by;
+static int may_have_other_blocks;
+static int takes_the_last_block;
+static size_t given_size;
 static uint64_t random_state;
 static uint64_t changed_leaf;
 static uint64_t change_one_in;
@@ -310,19 +316,53 @@ static struct input input_like_a_recorded_one(uint32_t id)
     return found;
 }
 
-static struct input next_input(uint32_t id)
+static int fits(const struct input *block, size_t size)
+{
+    int has_the_size = size == ANY_SIZE || block->header.kind != INPUT_BYTES || block->header.size == size;
+    return size != NO_BLOCK && has_the_size;
+}
+
+static void pass_over_removed_blocks(size_t asked_size)
+{
+    struct input block;
+    const unsigned char *at = position, *given = NULL;
+    while (at != current->end && (given == NULL || takes_the_last_block)) {
+        const unsigned char *next = read_input(at, &block);
+        if (block.header.id != ALLOCATION_ID || block.header.kind & OF_THE_HARNESS) {
+            break;
+        }
+        if (fits(&block, asked_size)) {
+            given = at;
+        } else {
+            may_have_other_blocks |= block.header.kind == INPUT_NULL_POINTER || fits(&block, given_size);
+        }
+        at = next;
+    }
+    position = given != NULL ? given : at;
+    given_size = asked_size;
+}
+
+static struct input recorded_input(uint32_t id, size_t size)
 {
     struct input found;
-    if (is_copy) {
-        return input_like_a_recorded_one(id);
+    int blocks_may_be_removed = (request.options & BLOCKS_MAY_BE_REMOVED) != 0;
+    if (blocks_may_be_removed) {
+        pass_over_removed_blocks(id == ALLOCATION_ID && asked_by != OF_THE_HARNESS ? size : NO_BLOCK);
     }
     if (position == current->end) {
         end_run(REPLAY_INPUT_MISSING);
     }
     position = read_input(position, &found);
-    if (found.header.id != id) {
+    if (found.header.id != id || (blocks_may_be_removed && (found.header.kind & OF_THE_HARNESS) != asked_by)) {
         end_run(REPLAY_OTHER_INPUT);
     }
+    return found;
+}
+
+static struct input next_input(uint32_t id, size_t size)
+{
+    struct input found = is_copy ? input_like_a_recorded_one(id) : recorded_input(id, size);
+    found.header.kind &= ~(uint32_t)OF_THE_HARNESS;
     return found;
 }
 
@@ -412,7 +452,7 @@ static void take_changed_bytes(const struct input *input, unsigned char *target,
 
 static void log_input(const struct input *input, const void *bytes, uint64_t size)
 {
-    struct input_header header = {input->header.id, bytes == NULL ? input->header.kind : INPUT_BYTES, size};
+    struct input_header header = {input->header.id, (bytes == NULL ? input->header.kind : INPUT_BYTES) | asked_by, size};
     unsigned char *at = shared->log + shared->logged;
     if (size > MAX_LOG_BYTES || 2 * size + sizeof header > MAX_LOG_BYTES - shared->logged) {
         shared->log_is_cut = 1;
@@ -488,7 +528,7 @@ double lean_c_looked_at_float(unsigned place, double value)
 
 void leanc_replay_input(unsigned id, void *target, unsigned long size)
 {
-    take_bytes(next_input(id), target, size);
+    take_bytes(next_input(id, size), target, size);
 }
 
 static void *succeeded(void *result)
@@ -510,7 +550,7 @@ static int fails(const struct input *input)
 
 void *__wrap_malloc(size_t size)
 {
-    struct input input = next_input(ALLOCATION_ID);
+    struct input input = next_input(ALLOCATION_ID, size);
     void *result;
     if (fails(&input)) {
         return NULL;
@@ -523,7 +563,7 @@ void *__wrap_malloc(size_t size)
 
 static int next_allocation_fails(void)
 {
-    struct input input = next_input(ALLOCATION_ID);
+    struct input input = next_input(ALLOCATION_ID, ANY_SIZE);
     input.header.kind = input.header.kind == INPUT_NULL_POINTER ? INPUT_NULL_POINTER : INPUT_UNKNOWN;
     log_input(&input, NULL, 0);
     return input.header.kind == INPUT_NULL_POINTER;
@@ -537,6 +577,30 @@ void *__wrap_calloc(size_t count, size_t size)
 void *__wrap_realloc(void *old, size_t size)
 {
     return next_allocation_fails() ? NULL : succeeded(__real_realloc(old, size));
+}
+
+static void *given_to_the_harness(void *block)
+{
+    asked_by = 0;
+    return block;
+}
+
+void *leanc_harness_malloc(size_t size)
+{
+    asked_by = OF_THE_HARNESS;
+    return given_to_the_harness(__wrap_malloc(size));
+}
+
+void *leanc_harness_calloc(size_t count, size_t size)
+{
+    asked_by = OF_THE_HARNESS;
+    return given_to_the_harness(__wrap_calloc(count, size));
+}
+
+void *leanc_harness_realloc(void *old, size_t size)
+{
+    asked_by = OF_THE_HARNESS;
+    return given_to_the_harness(__wrap_realloc(old, size));
 }
 
 static void assume(_Bool holds)
@@ -668,13 +732,20 @@ static _Noreturn void run_the_program(const struct path *path)
     __sanitizer_set_death_callback(end_at_a_sanitizer_death);
     current = path;
     position = path->start;
+    given_size = NO_BLOCK;
     reports_left = learns ? MAX_REPORTS : 0;
     if (request.place == 0) {
         run_main();
     } else {
         run_at_another_place();
     }
-    end_run(is_copy || position == path->end ? REPLAY_FINISHED : REPLAY_INPUT_LEFT);
+    if (request.options & BLOCKS_MAY_BE_REMOVED) {
+        pass_over_removed_blocks(NO_BLOCK);
+    }
+    if (!is_copy && position != path->end) {
+        end_run(REPLAY_INPUT_LEFT);
+    }
+    end_run(may_have_other_blocks ? REPLAY_OTHER_BLOCKS : REPLAY_FINISHED);
 }
 
 static int is_a_fault(int number)
@@ -751,7 +822,7 @@ static void write_down(const struct numbers *numbers)
 static void write_down_the_run(void)
 {
     size_t most_text = MOST_TEXT_OF_THE_NUMBERS + 2 * shared->logged;
-    if (!(request.options & KEEPS_RUNS) || shared->looks.count == 0 || shared->log_is_cut || kept_length + most_text > MAX_KEPT_TEXT) {
+    if (!(request.options & KEEPS_RUNS) || shared->log_is_cut || kept_length + most_text > MAX_KEPT_TEXT) {
         return;
     }
     kept_length = (size_t)(append(kept_runs + kept_length, is_copy ? "\nc" : "\n") - kept_runs);
@@ -862,6 +933,11 @@ static int prepared(void)
 static int replayed_path(const struct path *path, uint64_t end)
 {
     int code = replayed(path, end);
+    if (request.options & BLOCKS_MAY_BE_REMOVED && code != REPLAY_FINISHED && code != REPLAY_CONTRADICTION) {
+        takes_the_last_block = 1;
+        code = replayed(path, end) == REPLAY_CONTRADICTION ? REPLAY_CONTRADICTION : code;
+        takes_the_last_block = 0;
+    }
     show_the_ending(code, 0);
     if (code == REPLAY_FINISHED) {
         write_down_the_run();

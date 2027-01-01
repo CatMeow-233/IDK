@@ -31,6 +31,7 @@ from leanc.toolchain.cxx import compiler, compiler_missing, compiler_version
 STAGE = "compile"
 TOOL = "clang"
 MISSING_SOURCE_RULE = "missing-source"
+OBJECTS_DIR = "obj"
 BLOCKING_POLICY = "block"
 
 DIAGNOSTIC_FLAGS: tuple[str, ...] = (
@@ -44,17 +45,13 @@ def define_args(defines: list[str]) -> list[str]:
     return [d if d.startswith("-D") else f"-D{d}" for d in defines]
 
 
-def preprocess_argv(compiler_path: str, ctx: BackendContext, rel: str) -> list[str]:
+def own_flags(ctx: BackendContext) -> list[str]:
     spec = ctx.spec
-    return [
-        compiler_path,
-        f"-std={spec.language.standard}",
-        *spec.compile.flags,
-        *define_args(spec.compile.defines),
-        *ctx.include_args(),
-        "-E",
-        rel,
-    ]
+    return [f"-std={spec.language.standard}", *spec.compile.flags, *define_args(spec.compile.defines), *ctx.include_args()]
+
+
+def preprocess_argv(compiler_path: str, ctx: BackendContext, rel: str) -> list[str]:
+    return [compiler_path, *own_flags(ctx), "-E", rel]
 
 
 def sandbox_visible_path(path: Path) -> str:
@@ -65,13 +62,9 @@ def compile_command(ctx: BackendContext, source_rel: str, obj_path: Path) -> lis
     language_compiler = compiler(ctx)
     if not language_compiler:
         raise ValueError("no C compiler available (ctx.tools.clang is None)")
-    spec = ctx.spec
     return [
         language_compiler,
-        f"-std={spec.language.standard}",
-        *spec.compile.flags,
-        *define_args(spec.compile.defines),
-        *ctx.include_args(),
+        *own_flags(ctx),
         *DIAGNOSTIC_FLAGS,
         "-c",
         source_rel,
@@ -122,6 +115,21 @@ def object_name(rel: str) -> str:
     return rel[:-2] + ".o" if rel.endswith(".c") else rel + ".o"
 
 
+def object_path(ctx: BackendContext, rel: str) -> Path:
+    path = ctx.build_dir / OBJECTS_DIR / object_name(rel)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def own_objects(ctx: BackendContext) -> list[str]:
+    return [sandbox_visible_path(object_path(ctx, rel)) for rel in ctx.spec.sources.editable]
+
+
+def compiles_of_missing_objects(ctx: BackendContext) -> list[list[str]]:
+    paths = {rel: object_path(ctx, rel) for rel in ctx.spec.sources.editable}
+    return [[*compile_command(ctx, rel, path), "-w"] for rel, path in paths.items() if not path.is_file()]
+
+
 def _no_error_points_at_source(errors: list[Diagnostic]) -> bool:
     return not any(d.location is not None and d.location.file for d in errors)
 
@@ -138,7 +146,6 @@ def _first_error_text(diagnostics: list[Diagnostic]) -> str:
 class _CompileRun:
     ctx: BackendContext
     snapshot: Path
-    obj_root: Path
     raw_root: Path
     limits: Limits
     policy: str
@@ -154,16 +161,11 @@ class _CompileRun:
     warning_count: int = 0
     compiled: int = 0
 
-    def object_path(self, rel: str) -> Path:
-        obj = self.obj_root / object_name(rel)
-        obj.parent.mkdir(parents=True, exist_ok=True)
-        return obj
-
     def options(self, obj: Path) -> dict[str, Any]:
         return {"limits": self.limits, "cwd": self.snapshot, "outputs": (str(obj),)}
 
     def start_ahead(self, rel: str) -> None:
-        obj = self.object_path(rel)
+        obj = object_path(self.ctx, rel)
         self.ctx.ahead(compile_command(self.ctx, rel, obj), **self.options(obj))
 
     def compile_source(self, index: int, rel: str) -> None:
@@ -172,7 +174,7 @@ class _CompileRun:
         if not (self.snapshot / rel).is_file():
             self._record_missing_source(rel, entry)
             return
-        obj = self.object_path(rel)
+        obj = object_path(self.ctx, rel)
         argv = compile_command(self.ctx, rel, obj)
         proc = self.ctx.run(argv, **self.options(obj))
         self.invocations.append(proc.to_invocation(TOOL, self.ctx.run_dir, self.ctx.log_name(STAGE, rel)))
@@ -318,14 +320,11 @@ def _compiler_problem(ctx: BackendContext) -> str | None:
 
 
 def _prepare_run(ctx: BackendContext, details: dict) -> _CompileRun:
-    obj_root = ctx.build_dir / "obj"
     raw_root = ctx.raw_dir / "compile"
-    obj_root.mkdir(parents=True, exist_ok=True)
     raw_root.mkdir(parents=True, exist_ok=True)
     return _CompileRun(
         ctx=ctx,
         snapshot=Path(sandbox_visible_path(ctx.snapshot_dir)),
-        obj_root=obj_root,
         raw_root=raw_root,
         limits=Limits(timeout_s=ctx.timeout(ctx.spec.compile.timeout_s)),
         policy=ctx.spec.compile.warnings_policy,

@@ -58,7 +58,7 @@ def test_every_program_of_a_run_links_the_object_integrity_read(needs_clang, nee
     read = driver.path.read_bytes()
     result = run_sanitizer_tests(ctx)
     assert result.outcome is Outcome.PASS and driver.path.read_bytes() == read, result.summary
-    assert [run.tool for run in result.invocations] == ["clang", "sanitizer-test", "clang"]
+    assert [run.tool for run in result.invocations] == ["clang", "sanitizer-test", "clang", "clang", "sanitizer-test"]
     assert "src/f.c" in result.invocations[0].argv and result.details["build"]["warnings"] == 1
     assert result.details["driver_bindings"]["definitions"] > 0
     vectors = _program(ctx)

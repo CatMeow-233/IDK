@@ -9,22 +9,20 @@ from pathlib import Path
 import pytest
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, EDITABLE_DEPENDENCE_RULE_ID
-from leanc.backends.lean import (
-    CHECKER_SOURCE,
-    STANDARD_AXIOMS,
-    checker_request,
-    parse_lean_messages,
-)
+from leanc.backends.lean import CHECKER_SOURCE, STANDARD_AXIOMS, checker_request, parse_lean_messages, run_lean
 from leanc.backends.lean import gate as lean_gate
 from leanc.backends.sanitizer.driver_program import DriverProgram
+from leanc.backends.sanitizer.own_build import IN_THE_OWN_BUILD, OWN_BUILD_EXPLANATION
 from leanc.foundation.status import Outcome, Status
 from leanc.lang.lean_lexer import LeanSource
 from leanc.repair.policy import RULES, check_candidate, check_generated
 from leanc.rules.lean_rules import lean_layout, lean_source_violations
 from leanc.specs.loader import load_spec
+from leanc.toolchain.context import VerifyOptions, make_context
 from leanc.toolchain.lean import INSTALL_HINT, find_lean
 
 from lean_support import CHECKER_IMPORT_LINES, GOOD_PROOFS, SPEC_LEAN, gate, make_spec, project, theorem, unproved
+from own_build_support import translated_as
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
@@ -234,18 +232,26 @@ def clamp_project(tmp_path, needs_lean, needs_clang):
 
 
 def test_example_with_full_proofs_passes_with_vectors(clamp_project):
-    spec = load_spec(clamp_project / "spec.yaml")
-    res, _ = gate(clamp_project, spec)
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
     assert res.outcome is Outcome.PASS, res.summary
     assert res.details["vectors"]["status"] == "pass" and res.details["vectors"]["count"] == 1331
     assert res.details["vectors"]["driver_bindings"]["replaced"] == {}
+    assert res.details["vectors"]["own_build"]["run"]["exit_code"] == 0 and IN_THE_OWN_BUILD in res.summary
     assert "1331 differential test vector(s)" in res.details["assumptions"][0]
-    assert "not a proof of the C code" in res.details["assumptions"][0]
+    assert "with sanitizers and in the project's own build (not a proof of the C code)" in res.details["assumptions"][0]
+
+
+def _with_another_result(source: str) -> str:
+    return source.replace("if (r > hi) {", "if (r >= hi && hi > 1000) {\n        r = hi - 1;\n    }\n    if (r > hi) {")
 
 
 def _change_a_result(project: Path) -> None:
     src = project / "src" / "clamp.c"
-    src.write_text(src.read_text().replace("if (r > hi) {", "if (r >= hi && hi > 1000) {\n        r = hi - 1;\n    }\n    if (r > hi) {"))
+    src.write_text(_with_another_result(src.read_text()))
+
+
+def _never_returns(source: str) -> str:
+    return "#include <stdlib.h>\n" + source.replace("if (r > hi) {", "if (r == hi) {\n        abort();\n    }\n    if (r > hi) {")
 
 
 def _let_the_vector_driver_read_the_source(project: Path) -> None:
@@ -255,8 +261,7 @@ def _let_the_vector_driver_read_the_source(project: Path) -> None:
 
 def test_vector_mismatch_is_fail(clamp_project):
     _change_a_result(clamp_project)
-    spec = load_spec(clamp_project / "spec.yaml")
-    res, _ = gate(clamp_project, spec)
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
     assert res.outcome is Outcome.FAIL and res.status is Status.RUNTIME_TEST_FAILED
     mism = [f for f in res.failures if f.tool == "lean-vectors"]
     assert mism and all(f.kind == "test-oracle" and f.property_id == "vector-mismatch" for f in mism)
@@ -265,11 +270,27 @@ def test_vector_mismatch_is_fail(clamp_project):
     assert all(t["proved"] for t in res.details["theorems"])
 
 
+@pytest.mark.parametrize("change, rule", [(_with_another_result, "vector-mismatch"), (_never_returns, "exit-code")], ids=["value", "end"])
+def test_the_vectors_also_run_in_the_own_build_of_the_project(change, rule, clamp_project):
+    ctx = make_context(load_spec(clamp_project / "spec.yaml"), clamp_project, clamp_project / ".leanc" / "run", VerifyOptions())
+    res = run_lean(translated_as(ctx, change((clamp_project / "src" / "clamp.c").read_text())))
+    assert (res.outcome, res.status) == (Outcome.FAIL, Status.RUNTIME_TEST_FAILED) and IN_THE_OWN_BUILD in res.summary, res.summary
+    assert res.failures[0].property_id == rule and IN_THE_OWN_BUILD in res.failures[0].description
+    assert OWN_BUILD_EXPLANATION in res.failures[0].explanation and res.failures[0].raw_ref.endswith("vectors-own-run.txt")
+    assert res.details["vectors"]["run"]["exit_code"] == 0 != res.details["vectors"]["own_build"]["run"]["exit_code"]
+
+
+def test_each_run_of_the_vectors_has_a_directory_of_its_own(clamp_project):
+    drv = clamp_project / "tests" / "clamp_vectors.c"
+    drv.write_text(drv.read_text().replace("    long bad = 0;\n", '    long bad = fopen("notes.txt", "wx") == NULL;\n'))
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
+    assert res.outcome is Outcome.PASS and "notes.txt" in drv.read_text(), res.summary
+
+
 def test_driver_must_report_vector_count(clamp_project):
     drv = clamp_project / "tests" / "clamp_vectors.c"
     drv.write_text(drv.read_text().replace('printf("LEANC-VECTORS-CHECKED %ld\\n", checked);', ""))
-    spec = load_spec(clamp_project / "spec.yaml")
-    res, _ = gate(clamp_project, spec)
+    res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
     assert res.outcome is Outcome.ERROR and "LEANC-VECTORS-CHECKED" in res.summary
 
 

@@ -9,7 +9,7 @@ import pytest
 from native_replay_support import BIASED_HEADER, BIASED_SOURCE, OWN_END, SIMPLE, replay_project, replayed
 
 from leanc.backends.cbmc import gate as cbmc_gate
-from leanc.backends.cbmc import native_replay, replay_request, run_cbmc
+from leanc.backends.cbmc import native_replay, run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.native_replay import NO_RESULT, NOT_STARTED, NOT_TAKEN_OVER, STOPPED_BECAUSE
@@ -84,7 +84,7 @@ UNREACHED = {"files": {"src/p.c": {"functions": ["unused"], "lines": []}}}
 
 @pytest.mark.parametrize(
     ("cut_at_bytes", "covering_runs", "inputs"),
-    [(16 << 20, {"paths"}, 5), (1 << 20, {"paths"}, 2), (1024, {"paths", "coverage"}, 1)],
+    [(16 << 20, {"paths", "conditions"}, 5), (1 << 19, {"paths"}, 2), (1024, {"paths", "coverage"}, 1)],
     ids=["whole", "cut in the paths", "cut before the goals"],
 )
 def test_the_printed_paths_do_not_cost_the_list_of_unreached_code(
@@ -163,9 +163,10 @@ def test_a_run_ends_at_the_memory_limit(tmp_path, monkeypatch, needs_toolchain):
 
 
 def test_more_inputs_than_the_limit_are_not_started(tmp_path, monkeypatch, needs_toolchain):
-    monkeypatch.setattr(replay_request, "MAX_PATHS", 1)
+    monkeypatch.setattr(native_replay, "MAX_PATHS", 1)
+    monkeypatch.setattr(native_replay, "MAX_FURTHER_PATHS", 1)
     result = passed(run_cbmc(replay_project(tmp_path, SIMPLE)))
-    assert replayed(result)["not_completed"][NOT_STARTED] == replayed(result)["inputs"] - 1 > 0
+    assert replayed(result)["not_completed"][NOT_STARTED] == replayed(result)["inputs"] - 2 > 0
 
 
 def test_no_input_is_started_when_the_time_is_up(tmp_path, monkeypatch, needs_toolchain):

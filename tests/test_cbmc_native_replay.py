@@ -13,6 +13,7 @@ from native_replay_support import (
     HARNESS_START,
     OWN_END,
     SIMPLE,
+    ask_for_blocks_only,
     replay_project,
     replayed,
     statement,
@@ -21,6 +22,7 @@ from native_replay_support import (
 from leanc.backends.cbmc import native_replay, operand_conversions, replay_harness, run_cbmc
 from leanc.backends.cbmc.assumptions import NATIVE_REPLAY_IS_EVIDENCE, NOTHING_REPLAYED
 from leanc.backends.cbmc.native_replay import (
+    CHANGED_COPIES,
     CONTRADICTION,
     DISAGREE,
     FINISHED,
@@ -32,7 +34,7 @@ from leanc.backends.cbmc.native_replay import (
 )
 from leanc.backends.cbmc.replay_harness import declared_for_replay, read_harness
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, InputKind, Place, ValueKind, replay_inputs
-from leanc.backends.cbmc.replay_request import MAX_PATHS, MAX_REQUEST_BYTES, MOST_NUMBERS_OF_A_RUN
+from leanc.backends.cbmc.replay_request import MAX_FURTHER_PATHS, MAX_PATHS, MAX_REQUEST_BYTES, MAX_RUNS_CUT_SHORT, MOST_NUMBERS_OF_A_RUN
 from leanc.backends.cbmc.vacuity_divergence import ReachSite
 from leanc.foundation.models import StageResult
 from leanc.foundation.runner import WALL_SECONDS_PER_CPU_SECOND
@@ -136,6 +138,7 @@ def test_one_changed_byte_of_an_input_is_noticed_where_no_other_input_reaches_th
         return replace(read, data=read.data.replace(*OTHER_LETTER))
 
     monkeypatch.setattr(native_replay, "replay_inputs", changed)
+    ask_for_blocks_only(monkeypatch)
     found = contradiction(run_cbmc(replay_project(tmp_path, EVERY_SOURCE)), "CBMC reaches the LEANC_REACH at harness/h.c:")
     assert "only with values that the compiled program does not have" in found and "stops at an assumption before it" in found
 
@@ -312,7 +315,7 @@ int main(void)
 def test_the_range_checks_that_only_cbmc_reads_do_not_change_the_inputs(tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, CONVERTED_FROM_A_FLOATING_VALUE))
     assert result.outcome is Outcome.PASS, result.summary
-    assert replayed(result)["inputs"] > 0 and replayed(result)["not_completed"] == {}
+    assert replayed(result)["inputs"] > 1 and set(replayed(result)["not_completed"]) == {STOPPED_BECAUSE[62]}
 
 
 COMPARED_WITH_THE_LIBRARY = """int main(void)
@@ -350,14 +353,14 @@ def test_a_copy_of_any_size_is_replayed_to_the_end(tmp_path, needs_toolchain):
     result = run_cbmc(replay_project(tmp_path, "#include <string.h>\n" + COPIED_BY_THE_LIBRARY))
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["library_models"]["own"] == ["memcpy"]
-    assert replayed(result)["inputs"] > 0 and replayed(result)["not_completed"] == {}
+    assert replayed(result)["inputs"] > 1 and set(replayed(result)["not_completed"]) == {STOPPED_BECAUSE[62]}
 
 
 def test_a_program_that_never_ends_natively_is_not_completed(tmp_path, monkeypatch, needs_toolchain):
     monkeypatch.setattr(native_replay, "RUN_LIMIT_S", 1.0)
     source = '#include "p.h"\nint twice(int value)\n{\n    while (BIAS != 0) { }\n    return value * 2;\n}\n'
-    result = run_cbmc(replay_project(tmp_path, OWN_END + SIMPLE, source, BIASED_HEADER))
-    assert result.outcome is Outcome.PASS, result.summary
+    result = run_cbmc(replay_project(tmp_path, OWN_END + SIMPLE, source, BIASED_HEADER, flags=("-O1",)))
+    assert result.outcome is Outcome.PASS and replayed(result)["own_build"] == {"not_run": native_replay.NO_FINISHED_RUN}, result.summary
     assert NO_RESULT in replayed(result)["not_completed"] and NOTHING_REPLAYED in statement(result)
 
 
@@ -471,14 +474,17 @@ def test_the_runtime_and_the_gate_name_the_same_codes():
     assert (codes.pop("FINISHED"), codes.pop("CONTRADICTION")) == (FINISHED, CONTRADICTION)
     assert (codes["NO_RESULT"], codes["NOT_STARTED"]) == (native_replay.NO_RESULT_CODE, native_replay.NOT_STARTED_CODE)
     assert set(codes.values()) == set(STOPPED_BECAUSE)
-    assert f"MAX_RUNS_CUT_SHORT = {native_replay.MAX_RUNS_CUT_SHORT} }};" in runtime
+    assert f"MAX_RUNS_CUT_SHORT = {MAX_RUNS_CUT_SHORT} }};" in runtime
     assert f"WALL_TIME_PER_CPU_TIME = {WALL_SECONDS_PER_CPU_SECOND}, " in runtime
-    assert f"MAX_PATHS = {MAX_PATHS}, " in runtime and MAX_REQUEST_BYTES == 32 << 20 and "MAX_REQUEST_BYTES = 32 << 20" in runtime
+    assert int(re.search(r"\bMAX_PATHS = (\d+),", runtime)[1]) >= MAX_PATHS + CHANGED_COPIES + MAX_FURTHER_PATHS
+    assert MAX_REQUEST_BYTES == 32 << 20 and "MAX_REQUEST_BYTES = 32 << 20" in runtime
     assert f"MAX_NUMBERS = {MOST_NUMBERS_OF_A_RUN}, " in runtime
     leaves = {name: value for name, value in re.findall(r"LEAF_(\w+) = '(.)'", runtime)}
     assert leaves == {kind.name: kind.value for kind in ValueKind if kind is not ValueKind.UNSIGNED}
     kinds = ", ".join(f"INPUT_{kind.name} = {kind.value}" for kind in InputKind)
     assert f"enum input_kind {{ {kinds} }};" in runtime and f"ALLOCATION_ID = {ALLOCATION_ID}," in runtime
+    renamed = re.findall(r"^#pragma redefine_extname (\w+) leanc_harness_\1$", declared_for_replay(""), re.MULTILINE)
+    assert ("-Wl,--wrap=main", *(f"-Wl,--wrap={name}" for name in renamed)) == native_replay.WRAP_FLAGS
 
 
 HARNESS_SHAPES = """# 1 "harness/h.c"

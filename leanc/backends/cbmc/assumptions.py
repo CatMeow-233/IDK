@@ -57,6 +57,13 @@ NATIVE_REPLAY_IS_EVIDENCE = (
     "without a failed check or a sanitizer report in the compiled program (evidence for these inputs, not a proof that CBMC and "
     "the compiled program agree)"
 )
+REPLAY_BUILD = "; this program is built with sanitizers and without built-in library functions, which changes what the optimiser does"
+REPEATED_IN_THE_OWN_BUILD = (
+    "; with the editable sources compiled exactly as the project does (compile.flags as they are, no sanitizers), {finished} of the {inputs} "
+    "different inputs that ran to the end did so again"
+)
+RUNS_NOT_KEPT = "; {runs} more runs came to the end, but their inputs are too large to be kept, so they are not repeated there"
+NOT_REPEATED_IN_THE_OWN_BUILD = "; not repeated with the editable sources compiled exactly as the project does ({why})"
 ADDRESS_READ_AS_A_NUMBER = (
     "CBMC does not notice when the program reads an address as a number: it takes the place inside the object for it, often 0, the compiled "
     "program the address. these numbers share their bytes with a pointer in a union, so check in the code before each of them that a number was "
@@ -213,6 +220,14 @@ def _not_completed(label: str, runs: dict) -> str:
     return f"; {label}: {reasons}" if reasons else ""
 
 
+def _builds_of_the_replay(own_build: dict) -> str:
+    if "not_run" in own_build:
+        return REPLAY_BUILD + NOT_REPEATED_IN_THE_OWN_BUILD.format(why=own_build["not_run"])
+    not_kept = RUNS_NOT_KEPT.format(runs=own_build["runs_not_kept"]) if own_build["runs_not_kept"] else ""
+    repeated = REPEATED_IN_THE_OWN_BUILD.format(finished=_finished(own_build), inputs=own_build["inputs"])
+    return f"{REPLAY_BUILD}{repeated}{_not_completed('not completed there', own_build)}{not_kept}"
+
+
 def native_replay_statement(replay: dict) -> str:
     if "not_run" in replay:
         return f"{NATIVE_REPLAY_LABEL}: not done, {NOTHING_REPLAYED} ({replay['not_run']})"
@@ -225,7 +240,7 @@ def native_replay_statement(replay: dict) -> str:
     stopped = _not_completed("not completed", replay) + _not_completed("changed copies not completed", copies)
     not_reached = ", ".join(replay.get("probes_not_reached", []))
     probes = f"; no run came to the LEANC_REACH at {not_reached}" if not_reached else ""
-    return f"{NATIVE_REPLAY_LABEL}: {counts}, {evidence}{probes}{stopped}"
+    return f"{NATIVE_REPLAY_LABEL}: {counts}, {evidence}{_builds_of_the_replay(replay['own_build'])}{probes}{stopped}"
 
 
 def native_paths_statement(paths: dict) -> str:

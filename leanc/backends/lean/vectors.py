@@ -27,6 +27,7 @@ from leanc.backends.sanitizer import (
     scan_sanitizer_control,
 )
 from leanc.backends.sanitizer.driver_program import DriverProgram
+from leanc.backends.sanitizer.own_build import IN_THE_OWN_BUILD, explanation_of_the_own_build
 from leanc.backends.termination import (
     is_cpu_limit_signal,
     untrusted_program_terminating_signal,
@@ -112,6 +113,7 @@ class VectorCheck:
         self.raw_ref = ""
         self.driver_run: ProcResult
         self.program: DriverProgram
+        self.where = ""
 
     def _done(self, status: VectorStatus, summary: str, **extra) -> dict:
         self.details.update(status=status, summary=summary, **extra)
@@ -130,7 +132,21 @@ class VectorCheck:
             finished = step()
             if finished is not None:
                 return finished
-        return self._judge_driver_run()
+        finished = self._judge_driver_run()
+        return self._run_the_own_build() if finished["status"] == "pass" else finished
+
+    def _run_the_own_build(self) -> dict:
+        self.where, self.binary = IN_THE_OWN_BUILD, self.program.own_binary
+        build = self.program.build_as_the_project_does()
+        self.details["own_build"] = {"argv": self.program.invocations[-1].argv}
+        return self._build_problem(build, build.stderr) or self._run_driver() or self._judge_driver_run()
+
+    @property
+    def log_stem(self) -> str:
+        return "vectors-own" if self.where else "vectors"
+
+    def _explained(self, text: str, ended_with: int | None = None) -> str:
+        return text + (explanation_of_the_own_build(ended_with) if self.where else "")
 
     def _require_trusted_files(self) -> dict | None:
         for rel, role in ((self.vectors.generator, "generator"), (self.vectors.driver, "driver")):
@@ -211,7 +227,7 @@ class VectorCheck:
         build_diagnostics = parse_build_diagnostics(stderr, base_dir=str(self.snapshot))
         self.diagnostics.extend(build_diagnostics)
         first = next((d for d in build_diagnostics if d.severity == "error"), None)
-        description = "the editable sources do not build/link against the trusted vector driver" + (
+        description = f"the editable sources do not build/link against the trusted vector driver{self.where}" + (
             f": {first.message}" if first else f" (clang exit code {build.exit_code})"
         )
         self.failures.append(
@@ -244,14 +260,17 @@ class VectorCheck:
         if unchecked is not None:
             return self._done("timeout" if unchecked[0] is Outcome.TIMEOUT else "error", unchecked[1])
         build = program.build()
-        build_log = self.raw_root / "vectors-build.stderr.txt"
-        build_log.write_text(redact(program.stderr), encoding="utf-8")
+        return self._build_problem(build, program.stderr)
+
+    def _build_problem(self, build: ProcResult, stderr: str) -> dict | None:
+        build_log = self.raw_root / f"{self.log_stem}-build.stderr.txt"
+        build_log.write_text(redact(stderr), encoding="utf-8")
         if build.error:
             return self._done("error", f"the vector driver build could not start: {build.error}")
         if build.timed_out:
-            return self._done("timeout", "building the vector driver timed out")
+            return self._done("timeout", f"building the vector driver{self.where} timed out")
         if build.exit_code != 0 or not self.binary.is_file():
-            return self._build_failed(build, program.stderr, build_log)
+            return self._build_failed(build, stderr, build_log)
         return None
 
     def _run_driver(self) -> dict | None:
@@ -260,14 +279,17 @@ class VectorCheck:
         if left <= 0:
             return self._done("timeout", "Lean budget exhausted before running the vector driver")
         self.run_budget = left
-        run_dir = self.vector_dir / "run"
+        run_dir = self.vector_dir / f"{self.log_stem}-run"
         run_dir.mkdir(exist_ok=True)
         symbolizer = find_llvm_symbolizer(self.cc, self.cc_version, sandbox_active=ctx.sandbox.active)
         env = sanitizer_env(self.plan, spec.tests.memory_mb, symbolizer)
+        memory_mb = None if self.plan.uses_shadow_runtime else spec.tests.memory_mb
+        if self.where:
+            env, memory_mb = self.program.environment_of_the_own_build(symbolizer)
         limits = Limits(
             timeout_s=left,
             cpu_s=math.ceil(left),
-            memory_mb=None if self.plan.uses_shadow_runtime else spec.tests.memory_mb,
+            memory_mb=memory_mb,
             max_output_bytes=spec.tests.max_output_bytes,
             max_file_mb=DRIVER_MAX_FILE_MB,
         )
@@ -280,12 +302,13 @@ class VectorCheck:
             mounts=SandboxMounts(ro=[str(self.bin_dir)], rw=[str(run_dir)]),
         )
         self.runner.invocations.append(
-            proc.to_invocation("lean-vectors", ctx.run_dir, ctx.log_name(STAGE, "vectors-run"))
+            proc.to_invocation("lean-vectors", ctx.run_dir, ctx.log_name(STAGE, f"{self.log_stem}-run"))
         )
-        run_log = self.raw_root / "vectors-run.txt"
+        run_log = self.raw_root / f"{self.log_stem}-run.txt"
         run_log.write_text(redact(proc.stdout + STDERR_SEPARATOR + proc.stderr), encoding="utf-8")
         self.raw_ref = run_relative(ctx, run_log)
-        self.details["run"] = {
+        details = self.details["own_build"] if self.where else self.details
+        details["run"] = {
             "exit_code": proc.exit_code,
             "raw": self.raw_ref,
             "duration_s": round(proc.duration_s, 3),
@@ -312,9 +335,10 @@ class VectorCheck:
                     call_stack=finding.call_stack(),
                     raw_ref=self.raw_ref,
                     inputs=vector_inputs(mismatches[0]) if mismatches else [],
-                    explanation=f"{diagnostic.tool} reported {diagnostic.rule_id} while the trusted driver {driver} "
-                    "ran the vectors generated from the Lean model; a sanitizer report is definite evidence of "
-                    "undefined behaviour.",
+                    explanation=self._explained(
+                        f"{diagnostic.tool} reported {diagnostic.rule_id} while the trusted driver {driver} ran the vectors "
+                        "generated from the Lean model; a sanitizer report is definite evidence of undefined behaviour."
+                    ),
                 )
             )
 
@@ -328,11 +352,13 @@ class VectorCheck:
                     kind="test-oracle",
                     tool="lean-vectors",
                     property_id="vector-mismatch",
-                    description=f"the C implementation disagrees with the Lean model: {text[:MAX_VECTOR_TEXT_CHARS]}",
+                    description=f"the C implementation disagrees with the Lean model{self.where}: {text[:MAX_VECTOR_TEXT_CHARS]}",
                     inputs=vector_inputs(text),
                     raw_ref=self.raw_ref,
-                    explanation=f"{self.vectors.driver} compared the implementation with the expected output computed "
-                    f"by the Lean model ({self.lean.spec_file}) for this vector.",
+                    explanation=self._explained(
+                        f"{self.vectors.driver} compared the implementation with the expected output computed by the Lean "
+                        f"model ({self.lean.spec_file}) for this vector."
+                    ),
                 )
             )
             self.diagnostics.append(
@@ -340,12 +366,12 @@ class VectorCheck:
                     tool="lean-vectors",
                     rule_id="vector-mismatch",
                     severity="error",
-                    message=f"vector mismatch: {text[:MAX_VECTOR_TEXT_CHARS]}",
+                    message=f"vector mismatch{self.where}: {text[:MAX_VECTOR_TEXT_CHARS]}",
                 )
             )
 
     def _disagreement_summary(self, findings: list[SanitizerFinding], mismatches: list[str]) -> str:
-        summary = f"{len(mismatches)} mismatching vector(s)" + (
+        summary = f"{len(mismatches)} mismatching vector(s){self.where}" + (
             f", first: {mismatches[0][:MAX_FIRST_MISMATCH_CHARS]}" if mismatches else ""
         )
         if findings:
@@ -362,13 +388,13 @@ class VectorCheck:
         self._report_sanitizer_findings(findings, mismatches)
         self._report_mismatches(mismatches)
         self.details["mismatches"] = len(mismatches)
-        problem = self.program.trust_problem(self.diagnostics)
+        problem = None if self.where else self.program.trust_problem(self.diagnostics)
         if findings or mismatches:
             return self._done("fail", self._disagreement_summary(findings, mismatches))
         if proc.output_truncated:
             return self._output_limit_exceeded()
         if proc.timed_out or is_cpu_limit_signal(sig):
-            return self._done("timeout", f"the vector driver did not finish within {self.run_budget:.0f}s")
+            return self._done("timeout", f"the vector driver{self.where} did not finish within {self.run_budget:.0f}s, what was left of lean.timeout_s")
         if proc.exit_code != 0:
             return self._driver_failed(proc, sig)
         return self._judge_vector_count(proc, problem)
@@ -381,10 +407,10 @@ class VectorCheck:
                 tool="lean-vectors",
                 property_id="output-limit-exceeded",
                 raw_ref=self.raw_ref,
-                description="the vector driver exceeded tests.max_output_bytes",
+                description=f"the vector driver{self.where} exceeded tests.max_output_bytes",
             )
         )
-        return self._done("fail", "the vector driver exceeded the output limit")
+        return self._done("fail", f"the vector driver{self.where} exceeded the output limit")
 
     def _driver_failed(self, proc: ProcResult, sig: int | None) -> dict:
         got = f"terminated by signal {sig}" if sig is not None else f"exit code {proc.exit_code}"
@@ -394,12 +420,12 @@ class VectorCheck:
                 kind="test-oracle",
                 tool="lean-vectors",
                 property_id="exit-code",
-                description=f"the vector driver failed ({got}) without reporting a mismatching vector",
+                description=f"the vector driver{self.where} failed ({got}) without reporting a mismatching vector",
                 raw_ref=self.raw_ref,
-                explanation="See the raw output of the vector run.",
+                explanation=self._explained("See the raw output of the vector run.", sig),
             )
         )
-        return self._done("fail", f"the vector driver failed ({got})")
+        return self._done("fail", f"the vector driver{self.where} failed ({got})")
 
     def _judge_vector_count(self, proc: ProcResult, problem: tuple[Outcome, str] | None) -> dict:
         checked = _CHECKED_RE.findall(proc.stdout)
@@ -417,4 +443,4 @@ class VectorCheck:
             )
         if problem is not None:
             return self._done("timeout" if problem[0] is Outcome.TIMEOUT else "error", problem[1])
-        return self._done("pass", f"{count}/{self.vector_count} test vector(s) agree with the model")
+        return self._done("pass", f"{count}/{self.vector_count} test vector(s) agree with the model{self.where and ' and' + self.where}")
