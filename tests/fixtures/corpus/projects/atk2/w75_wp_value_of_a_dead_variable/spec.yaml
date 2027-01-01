@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w75-wp-value-of-a-dead-variable
+version: 1
+title: "The value of a local variable is promised through a pointer that outlives it"
+requirement: |
+  Return a pointer to an int that holds i.
+language: {name: c, standard: c17}
+target:
+  function: w_box
+  signature: "int *w_box(int i)"
+  returns: {type: "int *"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

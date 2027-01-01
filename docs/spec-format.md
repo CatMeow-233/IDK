@@ -456,6 +456,6 @@ sandbox: auto         # auto | none
 | `LEANC_JOBS` | `--jobs`（一個關卡內最多同時執行幾次工具）的預設值 |
 | `LEANC_CLANG` / `LEANC_CBMC` | 指定工具路徑 |
 | `LEANC_GOTO_CC` / `LEANC_GOTO_INSTRUMENT` | 指定 `inductive` 關卡的 goto-cc 與 goto-instrument 路徑（必須與 cbmc 同為 5.95.1） |
-| `LEANC_CLANGXX` / `LEANC_FRAMAC` / `LEANC_LEAN` | 指定 clang++、frama-c（需 ≥ 27，含 WP）、lean 的路徑 |
+| `LEANC_CLANGXX` / `LEANC_FRAMAC` / `LEANC_LEAN` | 指定 clang++、frama-c（需 ≥ 33，含 WP）、lean 的路徑 |
 | `LEANC_CADICAL` | 指定第二個 SAT 求解器 `cadical`（只用 2.1.2 或 1.7.3；設為 `none` 之類找不到的名稱即關閉） |
 | `LEANC_LLVM_DWARFDUMP` | 指定 `llvm-dwarfdump`（LLVM 主版本須與 clang 相同；`cbmc` 關卡用它讀取記錄佈局） |

@@ -80,6 +80,7 @@ def test_a_smoke_test_whose_prover_failed_is_no_evidence(fake_framac, verdict):
         assert "prover failure on 1 goal(s)" in res.summary and REMEDY_FOR_A_FAILED_PROVER in res.summary
         assert "(1000 MB per prover: half of wp.memory_mb=4096, at most 1000)" in res.summary
         assert ("repeated each smoke test" in res.summary) is (proof == "timeout")
+        assert ("take z3 out of wp.provers" in res.summary) is ((proof, first) != ("timeout", verdict))
 
 
 @pytest.mark.parametrize(("verdict", "passed", "same_counts_as"), [("timeout", False, "valid"), ("valid", True, "timeout")])
@@ -247,7 +248,7 @@ def test_a_prover_that_crashed_is_not_taken_for_one_that_used_its_cpu_time(tmp_p
 
 
 def _argv(ctx, tmp_path: Path, smoke_test_prover: str | None) -> list[str]:
-    return build_wp_argv(ctx, FAKE_FRAMA_C, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=tmp_path / "why3.conf",
+    return build_wp_argv(ctx, FAKE_FRAMA_C, report_json=tmp_path / "r.json", work_dir=tmp_path / "w", why3_conf=tmp_path / "why3.conf", corrections=tmp_path / "c.cmxs",
                          smoke_test_prover=smoke_test_prover)
 
 

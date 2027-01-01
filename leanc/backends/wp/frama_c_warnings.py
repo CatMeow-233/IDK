@@ -30,6 +30,7 @@ HARMLESS_TEXTS = {
     ),
 }
 WP_KEY = "wp"
+LEANC_CORRECTIONS = "leanc: "
 MESSAGES_ABOUT_AN_UNKNOWN_VALUE_OR_EFFECT = (
     "Missing assigns clause (assigns 'everything' instead)",
     "Missing 'calls' for ",
@@ -46,6 +47,13 @@ MESSAGES_ABOUT_THE_CLAUSES_IN_USE = (
 )
 FAILED_SMOKE_TEST = "Failed smoke-test"
 HARMLESS_WP_MESSAGES = (*MESSAGES_ABOUT_AN_UNKNOWN_VALUE_OR_EFFECT, *MESSAGES_ABOUT_THE_CLAUSES_IN_USE, FAILED_SMOKE_TEST)
+ADDRESSED_PARAMETER = r"&\w+_in_memory_\d+"
+ADDRESSED_PARAMETERS = rf"(?:{ADDRESSED_PARAMETER}|\{{{ADDRESSED_PARAMETER}(?:, {ADDRESSED_PARAMETER})+\}})"
+ONE_PLACE = r"(?:[^;,{}]+|\{[^{}]*\})"
+APART_FROM_ADDRESSED_PARAMETERS_RE = re.compile(
+    r"Memory model hypotheses for function '\w+': /\*@ behavior \w+:"
+    rf"(?: ensures \\separated\( ?(?:{ADDRESSED_PARAMETERS}, )*+{ONE_PLACE}(?:, {ADDRESSED_PARAMETERS})*+ ?\);)+ \*/ .*"
+)
 UNREADABLE_CAST = "Cast with incompatible pointers types"
 UNION_KEY = "wp:union"
 UNDEFINED_LOGIC_TEXT = "interpreted as reads nothing"
@@ -67,7 +75,9 @@ _WARNING_RE = re.compile(r"^\[(?P<key>[\w:.-]+)\] (?:(?P<file>.+?):(?P<line>\d+)
 def _is_harmless(key: str, text: str) -> bool:
     if key in HARMLESS_TEXTS:
         return HARMLESS_TEXTS[key].fullmatch(text) is not None
-    return key in HARMLESS_WARNING_KEYS or (key == WP_KEY and text.startswith(HARMLESS_WP_MESSAGES))
+    if key == WP_KEY:
+        return text.startswith(HARMLESS_WP_MESSAGES) or APART_FROM_ADDRESSED_PARAMETERS_RE.fullmatch(text) is not None
+    return key in HARMLESS_WARNING_KEYS
 
 
 def warning_gap(warning: str) -> ModelGap | None:
@@ -78,5 +88,7 @@ def warning_gap(warning: str) -> ModelGap | None:
         return ModelGap(None, None, f"{warning}: {OTHER_WARNING}")
     line = int(parts["line"]) if parts["line"] else None
     file = os.path.normpath(parts["file"]) if parts["file"] else None
+    if parts["key"] == WP_KEY and parts["text"].startswith(LEANC_CORRECTIONS):
+        return ModelGap(file, line, parts["text"].removeprefix(LEANC_CORRECTIONS))
     advice = next((advice for sign, advice in WHAT_TO_DO.items() if sign == parts["key"] or sign in parts["text"]), OTHER_WARNING)
     return ModelGap(file, line, f"[{parts['key']}] {parts['text'].rstrip('.')}: {advice}")

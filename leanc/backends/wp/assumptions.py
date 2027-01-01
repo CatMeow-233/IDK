@@ -189,7 +189,7 @@ def wp_assumptions(
     generated_clauses = details.get("library_functions_with_generated_clauses") or []
     why3_version = (details.get("why3_version") or "?").replace(WHY3_VERSION_PREFIX, "")
     statements = [
-        f"deductive proof with Frama-C {details.get('frama_c_version') or '?'} / WP (Why3 "
+        f"deductive proof with Frama-C {details.get('frama_c_version') or '?'} / WP with Lean C's corrections loaded (Why3 "
         f"{why3_version}; provers: {provers}; "
         f"{details.get('prover_timeout_s')} s per goal) of the approved ACSL contract of {target}() ({contracts}) "
         "for ALL inputs satisfying its preconditions - unbounded, no input-size or loop bound",

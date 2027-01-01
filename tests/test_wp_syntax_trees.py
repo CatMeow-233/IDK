@@ -6,7 +6,7 @@ from wp_support import make_project
 from leanc.backends.wp.entered_files import clang_trace_argv
 from leanc.backends.wp.gate_state import WpGate
 from leanc.backends.wp.model_gaps import OBJECT_SET_AGAIN, OVERRIDDEN_INITIALIZER, gaps_in_code, overridden_initializers
-from leanc.backends.wp.syntax_trees import global_variables, project_declarations
+from leanc.backends.wp.syntax_trees import project_declarations
 from leanc.foundation.runner import Limits
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, RECORD_DECL, TYPEDEF_DECL
 from leanc.rules.evaluation_order import UNFIXED_ORDER
@@ -46,8 +46,6 @@ def test_every_editable_file_is_read_with_the_types_of_system_headers(tmp_path, 
     declarations = project_declarations(gate)
     for nodes in declarations.values():
         assert {"FILE", "_IO_FILE"} <= {node.get(NAME_KEY) for node in nodes if node[KIND_KEY] in (RECORD_DECL, TYPEDEF_DECL)}
-    in_memory = ("days", "hidden", "kept", "linked", "other_hidden", "other_total", "same_table", "slots", "total")
-    assert global_variables(declarations) == tuple(sorted([*in_memory, *(f"{name}_0" for name in in_memory)]))
     assert gaps_in_code(gate, declarations) == [("src/second.c", 3, UNFIXED_ORDER), ("src/second.c", 4, MEMBER_POINTER)]
 
 

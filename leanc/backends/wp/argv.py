@@ -14,8 +14,7 @@ ENUM_TYPES_FLAG = "-enums"
 INT_ENUM_TYPES = "int"
 GCC_ENUM_TYPES = "gcc-enums"
 MEMORY_MODEL = "Typed+nocast"
-VARIABLES_IN_MEMORY_FLAG = "-wp-alias-vars"
-FRAMA_C_LIBC_VARIABLES = ("__fc_errno", "__fc_heap_status", "__fc_stderr", "__fc_stdin", "__fc_stdout")
+LOAD_MODULE_FLAG = "-load-module"
 FRAMA_C_UNDEFINED_MACROS: tuple[str, ...] = (
     "-U__STDC_IEC_559_COMPLEX__",
     "-U__STDC_IEC_60559_COMPLEX__",
@@ -189,8 +188,8 @@ def build_wp_argv(
     report_json: Path,
     work_dir: Path,
     why3_conf: Path,
+    corrections: Path,
     enum_types: str = GCC_ENUM_TYPES,
-    global_variables: tuple[str, ...] = (),
     smoke_test_prover: str | None = None,
 ) -> list[str]:
     spec = ctx.spec
@@ -199,10 +198,10 @@ def build_wp_argv(
     argv = [
         *_program_args(ctx, fc, enum_types),
         KEEP_TEMP_FILES_FLAG,
+        LOAD_MODULE_FLAG, os.path.relpath(corrections, ctx.snapshot_dir),
         *flags,
         "-wp",
         "-wp-model", MEMORY_MODEL,
-        VARIABLES_IN_MEMORY_FLAG, ",".join((*FRAMA_C_LIBC_VARIABLES, *global_variables)),
         "-wp-rte",
         "-wp-smoke-tests",
         *_prover_args(ctx, smoke_test_prover),

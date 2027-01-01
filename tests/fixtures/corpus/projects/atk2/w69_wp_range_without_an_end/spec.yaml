@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w69-wp-range-without-an-end
+version: 1
+title: "The offset in front of a range without an end is lost"
+requirement: |
+  Store 5 in *q and return the second element of p.
+language: {name: c, standard: c17}
+target:
+  function: w_store
+  signature: "int w_store(int *p, int *q)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

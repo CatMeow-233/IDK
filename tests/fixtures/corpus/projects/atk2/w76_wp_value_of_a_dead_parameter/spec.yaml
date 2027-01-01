@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w76-wp-value-of-a-dead-parameter
+version: 1
+title: "The value of a parameter is promised through a stored pointer that outlives it"
+requirement: |
+  Store a pointer to an int that holds i.
+language: {name: c, standard: c17}
+target:
+  function: w_box
+  signature: "void w_box(int **at, int i)"
+  returns: {type: "void"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]
