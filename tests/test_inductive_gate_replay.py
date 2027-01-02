@@ -127,20 +127,21 @@ def _step_failure(entry):
 
 
 @pytest.mark.parametrize(
-    "label, change, outcome, reason",
+    "label, change, outcome, reason, rule",
     [
-        ("verify compile trusted_1_harness", lambda entry: entry.update(stderr=UNDECLARED_CALL), Outcome.INCONCLUSIVE, Reason.UNDECLARED_FUNCTION),
-        (VERIFY_LABEL, _step_failure, Outcome.INCONCLUSIVE, Reason.INDUCTIVE_STEP_FAILED),
-        (VERIFY_LABEL, lambda entry: entry.update(timed_out=True), Outcome.TIMEOUT, Reason.GATE_TIMEOUT),
+        ("verify compile trusted_1_harness", lambda entry: entry.update(stderr=UNDECLARED_CALL), Outcome.INCONCLUSIVE, Reason.UNDECLARED_FUNCTION,
+         "undeclared_function"),
+        (VERIFY_LABEL, _step_failure, Outcome.INCONCLUSIVE, Reason.INDUCTIVE_STEP_FAILED, "loop_invariant_step"),
+        (VERIFY_LABEL, lambda entry: entry.update(timed_out=True), Outcome.TIMEOUT, Reason.GATE_TIMEOUT, STOPPED_RUN_RULE),
     ],
     ids=["build", "verify", "timeout"],
 )
-def test_a_harness_that_needs_the_editable_files_is_named_beside_another_result(tmp_path, recording, label, change, outcome, reason):
+def test_a_harness_that_needs_the_editable_files_is_named_beside_another_result(tmp_path, recording, label, change, outcome, reason, rule):
     entries = mutated(recording, APPROVED_HARNESS_LABEL, lambda entry: entry.update(OTHER_HARNESS_TEXT))
     result = gate(tmp_path, mutated(entries, label, change))
     assert result.outcome is outcome and codes(result) == [reason], result.summary
     *phase, named = result.diagnostics
-    assert [item.rule_id for item in phase] == ([STOPPED_RUN_RULE] if outcome is Outcome.TIMEOUT else [])
+    assert [item.rule_id for item in phase] == [rule]
     assert named.rule_id == EDITABLE_DEPENDENCE_RULE_ID and CHANGED_WITHOUT_EDITABLE_FILES in named.message
     assert result.details[APPROVED_FILE_PROBLEMS] == [named.message]
 
@@ -298,6 +299,7 @@ def only_the_block_sizes(results):
 def test_zero_checked_properties_is_inconclusive(tmp_path, recording):
     result = gate(tmp_path, verify_edit(recording, only_the_block_sizes))
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
+    assert [found.rule_id for found in result.diagnostics] == ["nothing-checked"]
 
 
 def test_a_neutralised_harness_assertion_is_an_error(tmp_path, recording):
@@ -307,6 +309,7 @@ def test_a_neutralised_harness_assertion_is_an_error(tmp_path, recording):
     result = gate(tmp_path, verify_edit(recording, drop))
     assert result.outcome is Outcome.ERROR and "harness assertions missing" in result.summary
     assert result.details["harness_assertions"] == {"in_source": 3, "cbmc_properties": 2}
+    assert [found.rule_id for found in result.diagnostics] == ["missing-assertions"]
 
 
 @pytest.mark.parametrize("description", ["leanc_claimed_call:tally_max", "leanc_assume_after_claimed_call"])

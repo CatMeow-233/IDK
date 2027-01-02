@@ -13,9 +13,9 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.argv import MODES, MODES_WITH_THE_TEXT_SCANS, VACUITY_MODES
 from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, library_models, model_sections
 from leanc.backends.cbmc.listed_blocks import without_hidden_zeros
-from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
+from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, PREPROCESSED_TEXT_RULE_ID, SILENT_PREPROCESSING_FAILURE
 from leanc.backends.cbmc.program_inputs import (
-    BUILD_SUBDIR, CONVERTED_SUFFIX, LIBRARY_UNIT, ProgramInputs, texts_that_note_sizes, with_library_models,
+    BUILD_SUBDIR, CONVERTED_SUFFIX, LIBRARY_UNIT, ProgramInputs, _collision, _target, _Unit, texts_that_note_sizes, with_library_models,
 )
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
 from leanc.backends.cbmc.vacuity_sites import SITE_ID_INFIX
@@ -239,7 +239,18 @@ def test_a_source_that_cbmc_preprocesses_with_exit_code_zero_but_not_faithfully_
     result = run_cbmc(_appended(tmp_path, rel, tail))
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert f"cbmc --preprocess of {rel} {rule}" in result.summary
+    assert [found.rule_id for found in result.diagnostics] == [PREPROCESSED_TEXT_RULE_ID]
     assert "verify" not in result.details["argv"]
+
+
+def test_two_files_that_would_share_a_preprocessed_file_are_an_error():
+    def units(*sources: str) -> list[_Unit]:
+        return [_Unit("editable source", source, _target(source), "", None) for source in sources]
+
+    problem = _collision(units("src/a.c", "harness/a.c", "src/a.inc"))
+    assert problem.outcome is Outcome.ERROR and "src/a.c and src/a.inc would share the preprocessed file src/a.i" in problem.summary
+    assert [found.rule_id for found in problem.diagnostics] == ["unit-path"]
+    assert _collision(units("src/a.c", "harness/a.c")) is None
 
 
 def test_the_silent_failure_names_the_preprocessor_error(tmp_path):

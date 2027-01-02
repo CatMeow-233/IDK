@@ -49,6 +49,7 @@ def test_a_header_map_in_an_include_search_path_is_an_error(example_copy, tmp_pa
     result = compiled_integrity(_with_header_map(example_copy, tmp_path, include_dirs=include_dirs, flags=flags))
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert f"{HEADER_MAP} {INCLUDE_PATH_IS_FILE}" in result.summary
+    assert [found.rule_id for found in result.diagnostics] == ["include-path-file"]
 
 
 @pytest.mark.usefixtures("needs_clang")

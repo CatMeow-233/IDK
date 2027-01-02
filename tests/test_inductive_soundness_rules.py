@@ -105,6 +105,7 @@ def test_capture_by_an_editable_leanc_function_is_an_error(tmp_path, source, shi
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR
     assert only_codes(result) == {Reason.TOOL_ERROR}
     assert RESERVED_IN_EDITABLE in result.summary and f"{name} uses the leanc_ prefix reserved" in result.summary
+    assert [found.rule_id for found in result.diagnostics] == ["reserved-name"]
 
 
 def test_capture_of_a_trusted_harness_function_by_an_editable_static_is_an_error(tmp_path):

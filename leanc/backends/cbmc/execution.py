@@ -15,7 +15,7 @@ from leanc.backends.cbmc.output import CbmcOutput, interpret_output
 from leanc.backends.cbmc.second_solver import how_it_ran, second_solver
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, trusted_tool_terminating_signal
-from leanc.foundation.models import Diagnostic, ToolInvocation
+from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.reasons import WAY_OUT
 from leanc.foundation.run_ahead import Beside
 from leanc.foundation.runner import MIB, Limits, ProcResult
@@ -92,6 +92,11 @@ class ToolProblem:
     summary: str
     diagnostics: list[Diagnostic] = field(default_factory=list)
     unit: str | None = None
+
+
+def refusal(rule_id: str, summary: str, outcome: Outcome = Outcome.ERROR, location: Location | None = None) -> ToolProblem:
+    severity = "error" if outcome is Outcome.ERROR else "warning"
+    return ToolProblem(outcome, summary, [Diagnostic(tool=TOOL, rule_id=rule_id, severity=severity, message=summary, location=location)])
 
 
 def cbmc_limits(ctx: BackendContext) -> Limits:

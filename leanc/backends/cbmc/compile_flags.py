@@ -286,6 +286,9 @@ FORCED_INCLUDE_GAP = (
 )
 
 
+FORCED_INCLUDE_RULE_ID = "forced-include"
+
+
 def forced_include_reasons(translation: CompileFlagTranslation) -> list[str]:
     if not translation.forced_includes:
         return []

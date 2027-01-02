@@ -19,6 +19,7 @@ from record_layout_support import (
 )
 
 from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc.record_layouts import RECORD_LAYOUT_RULE_ID
 from leanc.foundation.status import Outcome
 
 SIZE_CHECK = '_Static_assert(sizeof {measured} == {size}, "the size the compiler gives"); '
@@ -216,7 +217,7 @@ def test_without_the_layout_step_cbmc_passes_the_swapped_records(tmp_path, needs
 def test_a_type_the_step_cannot_compare_stops_the_gate(tmp_path, needs_layout_tools, name):
     shape, fragment = UNCOMPARED_BEFORE[name]
     assert clang_index_is_outside_the_window(tmp_path, shape)
-    layout_refusal(run_cbmc(shape.project(tmp_path)), fragment)
+    layout_refusal(run_cbmc(shape.project(tmp_path)), fragment, RECORD_LAYOUT_RULE_ID)
 
 
 @pytest.mark.parametrize("name", UNCOMPARED_BEFORE)
@@ -244,7 +245,7 @@ def test_a_record_the_tools_cannot_attribute_is_refused(tmp_path, needs_layout_t
 def test_a_name_no_probe_can_spell_is_refused(tmp_path, needs_layout_tools, name):
     shape, fragment = HONEST_UNCOMPARABLE[name]
     res = run_cbmc(shape.project(tmp_path))
-    layout_refusal(res, fragment)
+    layout_refusal(res, fragment, RECORD_LAYOUT_RULE_ID)
     assert DISAGREEMENT not in res.summary and NO_COMPARISON in res.summary
 
 

@@ -13,7 +13,7 @@ from leanc.backends.cbmc.compile_flags import (
     forced_include_reasons,
     normalize_host_architecture,
 )
-from leanc.backends.cbmc.execution import STAGE, ToolProblem, auxiliary_run_problem, snapshot_cwd
+from leanc.backends.cbmc.execution import STAGE, ToolProblem, auxiliary_run_problem, refusal, snapshot_cwd
 from leanc.backends.cbmc.preprocess import pinned_build_time
 from leanc.backends.cbmc.program_inputs import ProgramInputs
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL, PREPROCESSED_INPUT, Agreement, ClangView, snapshot_file
@@ -26,8 +26,9 @@ from leanc.specs.model import Spec
 from leanc.specs.unapplied_flags import FlagEffect, flags_with_effect, may_optimise, without_tool_output
 from leanc.toolchain.context import BackendContext
 
-__all__ = ["FRONT_END_ARGS", "static_flag_refusal", "unapplied_flags", "unapplied_flags_problem"]
+__all__ = ["FRONT_END_ARGS", "UNAPPLIED_FLAG_RULE_ID", "static_flag_refusal", "unapplied_flags", "unapplied_flags_problem"]
 
+UNAPPLIED_FLAG_RULE_ID = "unapplied-flag"
 FREESTANDING = "-ffreestanding"
 NO_BUILTIN = "-fno-builtin"
 PREPROCESS_ARGS = ("-E", "-w")
@@ -165,14 +166,12 @@ class _Unit:
         plain = kept if isinstance(kept, ToolProblem) else self.output(left_out + dropped, tool_args)
         if isinstance(plain, ToolProblem):
             outcome = Outcome.TIMEOUT if plain.outcome is Outcome.TIMEOUT else Outcome.INCONCLUSIVE
-            return ToolProblem(
-                outcome, NOT_COMPARED.format(flags=", ".join(dropped), source=self.source, summary=plain.summary)
-            )
+            return refusal(UNAPPLIED_FLAG_RULE_ID, NOT_COMPARED.format(flags=", ".join(dropped), source=self.source, summary=plain.summary), outcome)
         return kept, plain
 
 
 def _no_pass(reason: str | None) -> ToolProblem | None:
-    return None if reason is None else ToolProblem(Outcome.INCONCLUSIVE, reason)
+    return None if reason is None else refusal(UNAPPLIED_FLAG_RULE_ID, reason, Outcome.INCONCLUSIVE)
 
 
 def _program_problem(unit: _Unit, measured: tuple[str, ...]) -> ToolProblem | None:

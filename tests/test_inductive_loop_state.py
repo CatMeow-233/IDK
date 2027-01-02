@@ -73,6 +73,7 @@ def test_state_that_cbmc_does_not_check_in_a_contracted_loop_gives_no_verdict(tm
     helper, step, problem = UNCHECKED[name]
     result = _gate(tmp_path, helper, step)
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
+    assert [found.rule_id for found in result.diagnostics] == ["loop-state"]
     assert problem in result.summary and VERIFY_LABEL not in result.details["argv"]
     assert problem in result.details[LOOP_STATE_DETAIL][0]
 
@@ -89,16 +90,17 @@ def test_a_static_local_of_the_looping_function_itself_is_forgotten_by_cbmc(tmp_
 
 
 @pytest.mark.parametrize(
-    ("step", "lost"),
+    ("step", "lost", "rule"),
     [
-        ("*p = 0; p = p == &u ? &v : &u;", "a write through p"),
-        ("u = *p; p += u; v = *p; p = &u;", "a read through p"),
-        ("c ^= *p; u = i; c ^= *p; p = p == &u ? &v : &u;", "a read through p"),
+        ("*p = 0; p = p == &u ? &v : &u;", "a write through p", "lost-write"),
+        ("u = *p; p += u; v = *p; p = &u;", "a read through p", "repeated-read"),
+        ("c ^= *p; u = i; c ^= *p; p = p == &u ? &v : &u;", "a read through p", "repeated-read"),
     ],
 )
-def test_an_access_that_cbmc_can_lose_gives_no_verdict(tmp_path, step, lost):
+def test_an_access_that_cbmc_can_lose_gives_no_verdict(tmp_path, step, lost, rule):
     result = _gate(tmp_path, "", step, assigns=("i", "c", "u", "v", "p"), declared=", u = 0, v = 0, *p = &u")
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
+    assert [found.rule_id for found in result.diagnostics] == [rule]
     assert f"{TALLY_SOURCE}:10 in tally_below(): {lost}" in result.summary
     assert ACCESSES_LABEL in result.details["argv"] and VERIFY_LABEL not in result.details["argv"]
 

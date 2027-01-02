@@ -14,6 +14,8 @@ __all__ = [
     "BUILD_EPOCH_VARIABLE",
     "PREPROCESSING_ERROR_MARKER",
     "PREFIXED_LITERAL_IN_TEXT",
+    "PREFIXED_LITERAL_RULE_ID",
+    "PREPROCESSED_TEXT_RULE_ID",
     "PREPROCESS_FLAG",
     "SILENT_PREPROCESSING_FAILURE",
     "cprover_pragma_origins",
@@ -30,6 +32,8 @@ BUILD_EPOCH_VARIABLE = "SOURCE_DATE_EPOCH"
 PREPROCESSING_ERROR_MARKER = "PREPROCESSING ERROR"
 REPLACEMENT_CHARACTER = "\ufffd"
 STDERR_EXCERPT_LINES = 3
+PREFIXED_LITERAL_RULE_ID = "prefixed-literal"
+PREPROCESSED_TEXT_RULE_ID = "preprocessed-text"
 MAX_LISTED_LITERALS = 3
 PREFIXED_LITERAL_IN_TEXT = (
     "holds an L, u, U or u8 prefixed literal in project code, which CBMC decodes differently from clang, so the "

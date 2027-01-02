@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from leanc.backends.cbmc.harness_definitions import UNION_RULE_ID
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.library_models import (
     ARGUMENT_RULES, ASSIGNED_RANGE_HOOK, MEMORY_HELPERS, array_check_model, called_library_functions, hidden_place_model,
@@ -11,7 +12,7 @@ from leanc.backends.cbmc.library_models import (
 )
 from leanc.backends.cbmc.link_order import link_order
 from leanc.backends.cbmc.object_sizes import object_sizes
-from leanc.backends.cbmc.program_inputs import checked_program
+from leanc.backends.cbmc.program_inputs import CPROVER_DECLARATION_RULE_ID, checked_program
 from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.symbol_records import misread_unions
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE, SymbolTable, cprover_declarations
@@ -24,13 +25,13 @@ from leanc.backends.inductive.loops import (
     NO_CONTRACT_FOR_A_DO_LOOP, RUN_BY_A_CONTRACTED_LOOP, GotoLoop, instrument, listed_loops, residual_loops,
 )
 from leanc.backends.inductive.preprocess import PreprocessedUnit
-from leanc.backends.inductive.problems import BuildProblem, inconclusive, tool_error, with_the_fence_named
+from leanc.backends.inductive.problems import BuildProblem, inconclusive, refused, with_the_fence_named
 from leanc.backends.inductive.program import (
     TRUSTED_HARNESS_STEM, TRUSTED_LIBRARY_STEM, TRUSTED_MODELS_STEM, BuildMode, LinkedProgram, TrustedUnit, compile_trusted, link_program,
     redefinition_problem, shared_name_problem, undeclared_problem, write_unit,
 )
 from leanc.backends.inductive.steps import StepRun, ToolSteps
-from leanc.backends.inductive.symbols import claimed_problems
+from leanc.backends.inductive.symbols import CLAIMED_FUNCTION_RULE_ID, claimed_problems
 from leanc.backends.inductive.type_names import compile_with_own_types
 from leanc.foundation.reasons import Reason
 from leanc.rules.library_models import BYTE_ARRAY_BUILT_INS, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS, refused_models
@@ -174,13 +175,13 @@ class ProgramLinker(ABC):
             return program
         claimed = claimed_problems(program.table, self.claimed, self.ctx.spec.sources.editable, self.inductive.harness)
         if claimed:
-            return tool_error("the linked program does not bind the claimed functions and main() as required", claimed)
+            return refused(CLAIMED_FUNCTION_RULE_ID, "the linked program does not bind the claimed functions and main() as required", claimed)
         declared = cprover_declarations(program.table)
         if declared:
-            return tool_error(f"the linked {mode.value} program {CPROVER_DECLARATION_RULE}", declared)
+            return refused(CPROVER_DECLARATION_RULE_ID, f"the linked {mode.value} program {CPROVER_DECLARATION_RULE}", declared)
         unions = misread_unions(program.table, may_name_pointers=checked_program(self.ctx).union_owners.leave_the_names)
         if unions:
-            return tool_error(MISREAD_UNION, unions)
+            return refused(UNION_RULE_ID, MISREAD_UNION, unions)
         undeclared = undeclared_problem(program)
         return undeclared if undeclared is not None else program
 

@@ -70,6 +70,7 @@ def test_a_harness_definition_at_a_location_naming_no_file_is_an_error_before_li
     build = hiding_build(tmp_path, pseudo_file)
     assert build.problem.outcome is Outcome.ERROR and build.problem.reason is Reason.TOOL_ERROR
     assert build.problem.summary == f"the trusted unit {TRUSTED_HARNESS_STEM} {UNLOCATED_RULE} ({BuildMode.VERIFY.value} build)"
+    assert [found.rule_id for found in build.problem.diagnostics] == ["unlocated-definition"]
     assert build.problem.details == (detail,)
     assert LINK_STEP not in build.argv
 
@@ -114,6 +115,7 @@ def test_an_editable_definition_at_a_location_naming_no_file_is_an_error_before_
     build = built(tally_context(tmp_path, source=source, data=tally_spec_data(BELOW)))
     assert build.problem.outcome is Outcome.ERROR and build.problem.reason is Reason.TOOL_ERROR
     assert build.problem.summary == f"the editable unit {EDITABLE_STEM} {UNLOCATED_RULE} ({BuildMode.VERIFY.value} build)"
+    assert [found.rule_id for found in build.problem.diagnostics] == ["unlocated-definition"]
     assert build.problem.details == ("tally_spare is defined at <reference>:1",)
     assert LINK_STEP not in build.argv
 
@@ -146,6 +148,7 @@ def test_harness_code_named_like_a_cbmc_built_in_at_cbmc_s_own_pseudo_file_is_an
     build = built(tally_context(tmp_path, harness=harness, data=tally_spec_data(BELOW)))
     assert build.problem.outcome is Outcome.ERROR and build.problem.reason is Reason.TOOL_ERROR
     assert build.problem.summary == f"the trusted unit {TRUSTED_HARNESS_STEM} {UNLOCATED_RULE} ({BuildMode.VERIFY.value} build)"
+    assert [found.rule_id for found in build.problem.diagnostics] == ["unlocated-definition"]
     assert build.problem.details == details
     assert LINK_STEP not in build.argv
 

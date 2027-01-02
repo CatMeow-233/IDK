@@ -13,15 +13,15 @@ from typing import Any
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
 from leanc.backends.cbmc.argv import APPROVED_BOUNDS, MODES_WITH_THE_TEXT_SCANS, VACUITY_MODES, Mode
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
-from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
+from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, refusal, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.insertions import PointerChecks, WholeProgram
 from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, hidden_place_model, known_object_model
 from leanc.backends.cbmc.listed_blocks import without_hidden_zeros
 from leanc.backends.cbmc.operand_conversions import ReadUnit, array_length_problem, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.preprocess import (
-    CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
-    prefixed_literal_problem, preprocess_argv, without_banner,
+    CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, PREFIXED_LITERAL_RULE_ID, PREPROCESSED_TEXT_RULE_ID, cprover_pragma_origins,
+    output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
 from leanc.backends.cbmc.shell_text import SHELL_TEXT_RULE_ID, shell_text_problem
 from leanc.backends.cbmc.silent_words import silent_word_problem
@@ -84,6 +84,7 @@ CPROVER_DECLARATION_RULE_ID = "cprover-declaration"
 MAX_LISTED_DECLARATIONS = 5
 APPROVED_LOG = "preprocess approved files only"
 CPROVER_PRAGMA_RULE_ID = "cprover-pragma"
+UNIT_PATH_RULE_ID = "unit-path"
 MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
@@ -166,10 +167,6 @@ def _cprover_pragma_problem(source: str, what: str, text: str) -> ToolProblem | 
     )
 
 
-def _shell_text_tool_problem(summary: str) -> ToolProblem:
-    return ToolProblem(Outcome.ERROR, summary, [Diagnostic(tool=TOOL, rule_id=SHELL_TEXT_RULE_ID, severity="error", message=summary)])
-
-
 def _preprocess_options(ctx: BackendContext, limits: Limits) -> dict[str, Any]:
     return {"limits": limits, "cwd": snapshot_cwd(ctx), "env_extra": pinned_build_time(ctx)}
 
@@ -187,7 +184,7 @@ def _preprocessed(
     argv = preprocess_argv(ctx, source, vacuity=vacuity)
     shell_text = shell_text_problem(argv)
     if shell_text is not None:
-        return _shell_text_tool_problem(f"{what} {shell_text}")
+        return refusal(SHELL_TEXT_RULE_ID, f"{what} {shell_text}")
     proc = ctx.run(argv, **_preprocess_options(ctx, limits))
     log_name = ctx.log_name(STAGE, f"preprocess{WITH_DEFINE if vacuity else ''} {source}")
     invocations.append(proc.to_invocation(TOOL, ctx.run_dir, log_name))
@@ -196,15 +193,15 @@ def _preprocessed(
         return problem
     rejected = output_problem(proc.stdout, proc.stderr)
     if rejected is not None:
-        return ToolProblem(Outcome.ERROR, f"{what} {rejected}")
+        return refusal(PREPROCESSED_TEXT_RULE_ID, f"{what} {rejected}")
     text = without_banner(proc.stdout)
     if text is None:
         return ToolProblem(Outcome.ERROR, f"{what} did not start its output with a '{CBMC_BANNER_PREFIX}' line")
     if not has_linemarker_for(source, text):
-        return ToolProblem(Outcome.ERROR, f"{what} printed no linemarker for {source} itself")
+        return refusal(PREPROCESSED_TEXT_RULE_ID, f"{what} printed no linemarker for {source} itself")
     prefixed = prefixed_literal_problem(source, text)
     if prefixed is not None:
-        return ToolProblem(Outcome.ERROR, f"{what} {prefixed}")
+        return refusal(PREFIXED_LITERAL_RULE_ID, f"{what} {prefixed}")
     return _cprover_pragma_problem(source, what, text) or text
 
 
@@ -240,11 +237,7 @@ def _project_text(ctx: BackendContext, limits: Limits, view: ClangView, run: Cla
 def _divergence_problem(role: str, source: str, divergence: Divergence) -> ToolProblem:
     location = Location(file=divergence.origin.file, line=divergence.origin.line) if divergence.origin else Location(file=source)
     summary = f"the {role} {source} {DIVERGENCE_RULE}: {divergence.describe()}"
-    return ToolProblem(
-        Outcome.ERROR,
-        summary,
-        [Diagnostic(tool=TOOL, rule_id=DIVERGENCE_RULE_ID, severity="error", message=summary, location=location)],
-    )
+    return refusal(DIVERGENCE_RULE_ID, summary, location=location)
 
 
 def _scanned(
@@ -296,7 +289,7 @@ def _unit(
 ) -> _Unit | ToolProblem:
     target = _target(source)
     if target is None:
-        return ToolProblem(Outcome.ERROR, f"the {role} {source} is outside the project, so its preprocessed text has no place")
+        return refusal(UNIT_PATH_RULE_ID, f"the {role} {source} is outside the project, so its preprocessed text has no place")
     verify = _scanned(ctx, limits, source, False, invocations)
     if isinstance(verify, ToolProblem):
         return verify
@@ -334,9 +327,8 @@ def _collision(units: list[_Unit]) -> ToolProblem | None:
     seen: dict[str, str] = {}
     for unit in units:
         if unit.target in seen:
-            return ToolProblem(
-                Outcome.ERROR,
-                f"{seen[unit.target]} and {unit.source} would share the preprocessed file {unit.target}; rename one",
+            return refusal(
+                UNIT_PATH_RULE_ID, f"{seen[unit.target]} and {unit.source} would share the preprocessed file {unit.target}; rename one"
             )
         seen[unit.target] = unit.source
     return None

@@ -6,14 +6,15 @@ from enum import Enum
 from pathlib import Path
 
 from leanc.backends.cbmc.harness_definitions import (
-    CONST_LEFT_OUT, CONSTANT_CONSEQUENCE, DETACHED_CONSEQUENCE, DETACHED_NAME, INCOMPATIBLE_CONSEQUENCE, INCOMPATIBLE_TYPES, SEVERAL_SYMBOLS,
+    CONST_LEFT_OUT, CONSTANT_CONSEQUENCE, CONSTANT_RULE_ID, DETACHED_CONSEQUENCE, DETACHED_NAME, DETACHED_NAME_RULE_ID, INCOMPATIBLE_CONSEQUENCE,
+    INCOMPATIBLE_RULE_ID, INCOMPATIBLE_TYPES, SEVERAL_SYMBOLS,
 )
 from leanc.backends.cbmc.link_order import names_of_several_symbols, split_names
 from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.shared_types import constants_declared_as_variables, incompatible_declarations
 from leanc.backends.cbmc.symbol_table import SymbolTable
 from leanc.backends.inductive.link import Undeclared, compile_units, read_symbol_table, undeclared_functions
-from leanc.backends.inductive.problems import BuildProblem, contract_rejected, inconclusive, tool_error
+from leanc.backends.inductive.problems import BuildProblem, contract_rejected, inconclusive, refused, tool_error
 from leanc.backends.inductive.steps import StepRun, ToolSteps, output_excerpt
 from leanc.backends.inductive.symbols import (
     RENAME_REMEDY,
@@ -99,7 +100,7 @@ def _located_table(steps: ToolSteps, mode: BuildMode, unit: Path, what: str) -> 
         return table
     unlocated = unlocated_definitions(table)
     if unlocated:
-        return tool_error(f"{what} {UNLOCATED_RULE} ({mode.value} build)", unlocated)
+        return refused("unlocated-definition", f"{what} {UNLOCATED_RULE} ({mode.value} build)", unlocated)
     return table
 
 
@@ -168,17 +169,17 @@ def redefinition_problem(tables: Sequence[SymbolTable], mode: BuildMode, trusted
     redefined = [problem for table in tables for problem in redefined_trusted(table, definitions)]
     if not redefined:
         return None
-    return tool_error(f"{REDEFINITION_RULE} ({mode.value} build)", redefined)
+    return refused("trusted-name-redefined", f"{REDEFINITION_RULE} ({mode.value} build)", redefined)
 
 
 def shared_name_problem(units_as_linked: Sequence[UnitTable], with_written_types: Sequence[UnitTable]) -> BuildProblem | None:
-    for lead, consequence, found in (
-        (DETACHED_NAME, DETACHED_CONSEQUENCE, split_names(units_as_linked)),
-        (INCOMPATIBLE_TYPES, INCOMPATIBLE_CONSEQUENCE, incompatible_declarations(with_written_types)),
-        (CONST_LEFT_OUT, CONSTANT_CONSEQUENCE, constants_declared_as_variables(with_written_types)),
+    for rule_id, lead, consequence, found in (
+        (DETACHED_NAME_RULE_ID, DETACHED_NAME, DETACHED_CONSEQUENCE, split_names(units_as_linked)),
+        (INCOMPATIBLE_RULE_ID, INCOMPATIBLE_TYPES, INCOMPATIBLE_CONSEQUENCE, incompatible_declarations(with_written_types)),
+        (CONSTANT_RULE_ID, CONST_LEFT_OUT, CONSTANT_CONSEQUENCE, constants_declared_as_variables(with_written_types)),
     ):
         if found:
-            return tool_error(f"{lead}; {consequence}", found)
+            return refused(rule_id, f"{lead}; {consequence}", found)
     return None
 
 
@@ -203,10 +204,10 @@ def link_program(
         return table
     captured = capture_problems(table, [unit.definitions for unit in trusted], editable_files)
     if captured:
-        return tool_error("the linked program breaks the trusted-symbol rules (a trusted name redefined, renamed or rebound, or an editable leanc_ name)", captured)
+        return refused("trusted-symbol", "the linked program breaks the trusted-symbol rules (a trusted name redefined, renamed or rebound, or an editable leanc_ name)", captured)
     several = names_of_several_symbols(table)
     if several:
-        return tool_error(f"{SEVERAL_SYMBOLS}; {DETACHED_CONSEQUENCE}", several)
+        return refused(DETACHED_NAME_RULE_ID, f"{SEVERAL_SYMBOLS}; {DETACHED_CONSEQUENCE}", several)
     return LinkedProgram(mode, output, table, _undeclared_in(compiles))
 
 

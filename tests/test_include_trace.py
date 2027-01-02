@@ -159,6 +159,13 @@ def test_system_headers_outside_the_snapshot_are_not_compared(tmp_path):
     assert _compare(ctx, clang, gcc) == IncludeComparison()
 
 
+def test_a_project_file_outside_the_snapshot_is_compared_even_if_it_counts_as_a_system_header(tmp_path):
+    ctx = _context(tmp_path)
+    copied = str(ctx.project_root / "include/b.h")
+    gcc = f'# 0 "src/impl.c"\n# 1 "{copied}" 1 3 4\nint b;\n# 2 "src/impl.c" 2'
+    assert _compare(ctx, _clang(), gcc).by_verifier == (copied,)
+
+
 def test_frama_c_comparisons_count_only_snapshot_files(tmp_path):
     ctx = _context(tmp_path)
     gcc = _gcc(("include/a.h", "int a;"), ("/opt/libc/stdio.h", "int p;"))

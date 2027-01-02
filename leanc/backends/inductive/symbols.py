@@ -8,6 +8,7 @@ from leanc.backends.inductive.harness_calls import ENTRY_POINT, ReturnKind
 
 __all__ = [
     "CBMC_BUILTIN_DEFINITIONS",
+    "CLAIMED_FUNCTION_RULE_ID",
     "RENAME_REMEDY",
     "RESERVED_PREFIX",
     "UNLOCATED_RULE",
@@ -20,6 +21,7 @@ __all__ = [
     "unlocated_definitions",
 ]
 
+CLAIMED_FUNCTION_RULE_ID = "claimed-function"
 VOID_TYPE_ID = "empty"
 POINTEE_OBJECT_SUFFIX = "$object"
 RESERVED_PREFIX = "leanc_"

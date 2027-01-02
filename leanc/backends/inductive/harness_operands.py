@@ -7,11 +7,14 @@ from pathlib import Path
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.insertions import PointerChecks
-from leanc.backends.cbmc.operand_conversions import ClangRunner, array_length_problem, operands_converted, unit_tree, with_arrays_handed_over
+from leanc.backends.cbmc.operand_conversions import (
+    OPERAND_RULE_ID, ClangRunner, array_length_problem, operands_converted, unit_tree, with_arrays_handed_over,
+)
 from leanc.backends.cbmc.program_inputs import checked_program
 from leanc.backends.cbmc.text_agreement import CLANG_TOOL
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTER_RULE_ID
 from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
-from leanc.backends.inductive.problems import BuildProblem, of_the_tool, tool_error
+from leanc.backends.inductive.problems import BuildProblem, of_the_tool, refused
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.steps import ToolSteps
 from leanc.foundation.runner import Limits, ProcResult
@@ -95,11 +98,11 @@ def converted_harness(
         try:
             read = read.with_loop_names(whole_structs, program)
         except RefusedCode as crossing:
-            return tool_error(f"{harness}: {crossing}")
+            return refused(OPERAND_RULE_ID, f"{harness}: {crossing}")
     read = read.with_order_checks(order.checks_in(harness))
     checked = read.with_pointer_checks(checks)
     if checked is None:
-        return tool_error(f"{harness} {NO_POINTER_CHECKS}")
+        return refused(UNKNOWN_POINTER_RULE_ID, f"{harness} {NO_POINTER_CHECKS}")
     text = (checked.with_exact_stores(lost) if lost else checked).text_beside(program)
     if isinstance(text, ToolProblem):
         return of_the_tool(text)
@@ -108,14 +111,14 @@ def converted_harness(
     for part, problem in NOT_TOLD_TO_THE_EDITABLE_CODE.items():
         unread = getattr(read.tells, part) - getattr(elsewhere, part)
         if unread and not (part == LITERALS and has_literal_checks):
-            untold[part] = tool_error(problem.format(parts=", ".join(sorted(map(name_in_the_source, unread)))))
+            untold[part] = refused(OPERAND_RULE_ID, problem.format(parts=", ".join(sorted(map(name_in_the_source, unread)))))
     untold_literals = untold.pop(LITERALS, None)
     if untold:
         return next(iter(untold.values()))
     if elsewhere.names_pointers_in_unions and not program.names_pointers_in_unions:
-        return tool_error(POINTERS_NOT_TOLD)
+        return refused(OPERAND_RULE_ID, POINTERS_NOT_TOLD)
     if program.bytes_in_truth_values and not elsewhere.bytes_in_truth_values:
-        return tool_error(BYTES_NOT_TOLD)
+        return refused(OPERAND_RULE_ID, BYTES_NOT_TOLD)
     texts = {BuildMode.VERIFY: normalised_vacuity_text(text), BuildMode.VACUITY: text}
     kept = without_objects_of(steps.ctx.spec.verification.harness, elsewhere.literals) | read.tells.literals
     literals = kept if has_literal_checks or untold_literals else None

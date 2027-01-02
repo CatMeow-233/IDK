@@ -14,7 +14,7 @@ from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.properties import CBMC_TOOL, VACUITY_ID_PREFIX, is_reach_probe
 from leanc.backends.inductive.findings import FAILURE_ID_PREFIX, UNPROVED_KIND, Finding
 from leanc.backends.inductive.harness_calls import RETURN_PROBE_PREFIX, CallSite, return_probe_label
-from leanc.backends.inductive.problems import BuildProblem, tool_error
+from leanc.backends.inductive.problems import BuildProblem, refused, tool_error
 from leanc.foundation.models import FailureReport, Location
 from leanc.foundation.reasons import Reason
 from leanc.rules.loop_sites import (
@@ -28,6 +28,7 @@ from leanc.rules.loop_sites import (
 
 INSERTED_PROBE_PREFIXES = (FUNCTION_PROBE_PREFIX, LOOP_PROBE_PREFIX, RETURN_PROBE_PREFIX)
 VACUITY_FAILURE_PREFIX = f"{FAILURE_ID_PREFIX}vacuity:"
+PROBE_RULE_ID = "inserted-probe"
 UNCHECKED_STATUS = "unchecked"
 VACUOUS_STATUS = "vacuous"
 OK_STATUS = "ok"
@@ -150,7 +151,7 @@ def _judge_inserted(judgement: ProbeJudgement, run: CbmcRun, expected: Sequence[
     reported = _inserted(run.output.results or [])
     unexpected = sorted(set(reported) - {probe.label for probe in expected})
     if unexpected:
-        judgement.problem = tool_error("the vacuity run reports probes that Lean C did not insert", unexpected)
+        judgement.problem = refused(PROBE_RULE_ID, "the vacuity run reports probes that Lean C did not insert", unexpected)
     summary: dict[str, dict] = {}
     for probe in expected:
         results = reported.get(probe.label, [])
@@ -160,7 +161,7 @@ def _judge_inserted(judgement: ProbeJudgement, run: CbmcRun, expected: Sequence[
         reached = sum(_status(result) == PROBE_REACHED for result in results)
         misplaced = [result for result in results if not _in_files(result, probe.files)]
         if misplaced and judgement.problem is None:
-            judgement.problem = tool_error(f"probe {probe.label} is reported outside {', '.join(sorted(probe.files))}")
+            judgement.problem = refused(PROBE_RULE_ID, f"probe {probe.label} is reported outside {', '.join(sorted(probe.files))}")
         summary[probe.label] = {"expected": probe.count, "reported": len(results), "reached": reached}
         location = location_from_cbmc(results[0].get("sourceLocation")) if results else _first_file(probe)
         if len(results) < probe.count:

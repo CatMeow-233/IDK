@@ -27,6 +27,14 @@ def _by_class(res, cls: str):
     return [f for f in res.failures if f.kind == "counterexample" and f.property_id and f".{cls}." in f.property_id]
 
 
+def test_code_and_a_harness_that_state_no_property_are_inconclusive(tmp_path, needs_cbmc):
+    ctx = make_cbmc_project(tmp_path, src="add", harness="add_harness", function="add")
+    (ctx.snapshot_dir / "src" / "impl.c").write_text('#include "cbmc_fx.h"\n\nint add(int a, int b)\n{\n    return a & b;\n}\n')
+    res = run_cbmc(ctx)
+    assert res.outcome is Outcome.INCONCLUSIVE and "generated no property to check" in res.summary, res.summary
+    assert [found.rule_id for found in res.diagnostics] == ["nothing-checked"]
+
+
 def test_correct_code_passes_with_vacuity_ok(tmp_path, needs_cbmc):
     ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get")
     res = run_cbmc(ctx)
@@ -271,6 +279,7 @@ def test_undefined_target_function_is_inconclusive(tmp_path, needs_cbmc):
     assert "has no definition" in res.summary
     assert res.failures == []
     assert any(d.rule_id == "no-body" and "arr_get" in d.message for d in res.diagnostics)
+    assert "target-without-body" in {d.rule_id for d in res.diagnostics}
     details = res.details
     assert details["properties_failed"] == 0 and details["properties_unmodelled"] > 0
     assert details["properties_total"] == (

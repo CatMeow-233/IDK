@@ -5,12 +5,12 @@ from collections.abc import Callable, Collection
 from dataclasses import replace
 
 from leanc.backends.cbmc.argv import build_cbmc_argv
-from leanc.backends.cbmc.execution import CbmcRun, ToolProblem
+from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, refusal
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.known_zeros import (
     BYTE_OPERATIONS, keep_the_zeros, limits_before_the_first_run, limits_of_a_first_list, listed_byte_operations,
 )
-from leanc.backends.cbmc.lost_stores import UnreadableListing, hold_shifted_bit_fields, lost_stores, may_lose_bytes, shortened_records
+from leanc.backends.cbmc.lost_stores import LOST_STORE_RULE_ID, UnreadableListing, hold_shifted_bit_fields, lost_stores, may_lose_bytes, shortened_records
 from leanc.backends.cbmc.object_sizes import BlocksOfAnySize, blocks_of_any_size
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.program_inputs import with_exact_stores
@@ -79,7 +79,9 @@ def use_blocks_that_hold_every_store(gate: CbmcGate) -> None:
 
 def _hold(gate: CbmcGate, lost: frozenset[LostStore] | ToolProblem) -> None:
     still_lost = isinstance(lost, frozenset)
-    gate.hold_problem(LOST_STORES, ToolProblem(Outcome.INCONCLUSIVE, STILL_LOST.format(lost=_described(lost))) if still_lost else lost)
+    gate.hold_problem(
+        LOST_STORES, refusal(LOST_STORE_RULE_ID, STILL_LOST.format(lost=_described(lost)), Outcome.INCONCLUSIVE) if still_lost else lost
+    )
 
 
 def hold_lost_stores(gate: CbmcGate, run: CbmcRun) -> None:

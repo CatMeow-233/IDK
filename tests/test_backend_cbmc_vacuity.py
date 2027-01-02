@@ -3,7 +3,7 @@ from __future__ import annotations
 from cbmc_replay_support import VACUITY_FLAG, checking_runs
 from cbmc_support import make_cbmc_project
 
-from leanc.backends.cbmc import run_cbmc
+from leanc.backends.cbmc import run_cbmc, vacuity_stage
 from leanc.foundation.status import Outcome, Status
 from leanc.specs.loader import load_spec
 from leanc.toolchain.context import BackendContext, make_context
@@ -23,6 +23,21 @@ def test_contradictory_assumptions_are_vacuous(tmp_path, needs_cbmc):
     assert f.raw_ref == "raw/cbmc-vacuity.json"
     assert "after_call" in res.summary and "vacuous" in res.summary
     assert [d.rule_id for d in res.diagnostics] == ["vacuity"]
+
+
+def test_a_probe_that_cbmc_leaves_undecided_is_an_error(tmp_path, needs_cbmc, monkeypatch):
+    run_over_the_probes = vacuity_stage._run_over_the_probes
+
+    def undecided(gate):
+        run = run_over_the_probes(gate)
+        for result in run.output.results:
+            result["status"] = "UNKNOWN"
+        return run
+
+    monkeypatch.setattr(vacuity_stage, "_run_over_the_probes", undecided)
+    res = run_cbmc(make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get"))
+    assert res.outcome is Outcome.ERROR and "after_call" in res.summary, res.summary
+    assert res.details["vacuity"]["note"] == "undecided probes"
 
 
 def test_partially_vacuous_harness_names_the_probe(tmp_path, needs_cbmc):

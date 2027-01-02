@@ -94,6 +94,8 @@ COVERAGE_RUN_CAPPED = (
     f"{UNREACHED_CODE_MIN_TIMEOUT_S:g} s); verification.coverage: true gives it the full time limit"
 )
 NOTHING_CHECKED = "CBMC generated no property to check for this harness and code; nothing was verified"
+NOTHING_CHECKED_RULE_ID = "nothing-checked"
+TARGET_WITHOUT_BODY_RULE_ID = "target-without-body"
 RECORD_LAYOUT_PROBLEM = "record_layout_problem"
 NO_PASS_WITHOUT_LAYOUT_AGREEMENT = "the record layouts of clang and CBMC are not shown to agree, so this gate cannot pass"
 CONSTANT_AGREEMENT = HeldProblemKind(detail_key="constant_problem", consequence=NO_CONSTANT_AGREEMENT)
@@ -164,11 +166,12 @@ def _target_without_body(gate: CbmcGate, tally: PropertyTally) -> StageResult:
         f"{len(tally.violated)} reported violation(s) discarded: they depend on arbitrary return values of the "
         f"undefined {target}()"
     )
-    return gate.finish(
-        Outcome.INCONCLUSIVE,
+    summary = (
         f"the function under verification {target}() has no definition in the editable sources; "
-        "CBMC treats it as returning arbitrary values, so no verdict is possible",
+        "CBMC treats it as returning arbitrary values, so no verdict is possible"
     )
+    gate.warn(TARGET_WITHOUT_BODY_RULE_ID, summary)
+    return gate.finish(Outcome.INCONCLUSIVE, summary)
 
 
 def _extra_run_limits(gate: CbmcGate, verify_run: CbmcRun) -> Limits:
@@ -445,6 +448,7 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         return gate.fail_with(vacuity_problem, vacuity_problem.summary + _also(inconclusive))
     if tally.checked_in_the_program == 0 and not inconclusive:
         inconclusive.append(NOTHING_CHECKED)
+        gate.warn(NOTHING_CHECKED_RULE_ID, NOTHING_CHECKED)
     if inconclusive:
         inconclusive += unapplied_flags_reasons(gate.details)
         also = _also(misreading_problems(gate.details))

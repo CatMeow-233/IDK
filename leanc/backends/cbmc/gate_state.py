@@ -56,6 +56,7 @@ from leanc.backends.cbmc.text_agreement import TextProblem
 from leanc.backends.cbmc.unknown_pointers import (
     CUT_LINKS_DETAIL,
     TWO_NAMES,
+    TWO_NAMES_RULE_ID,
     UNKNOWN_POINTERS_DETAIL,
     listed,
     pointers_the_harness_leaves_open,
@@ -197,6 +198,9 @@ class CbmcGate:
             )
         return gate
 
+    def warn(self, rule_id: str, message: str) -> None:
+        self.diagnostics.append(Diagnostic(tool=TOOL, rule_id=rule_id, severity="warning", message=message))
+
     def note(self, text: str) -> None:
         self.details["notes"].append(text)
 
@@ -214,7 +218,7 @@ class CbmcGate:
         self.details["implicit_int"] = [item.detail() for item in self.implicit_int]
         unmeasured = unmeasured_bounded_release(self.details["cbmc_version"]) if self.ctx.tools.cbmc else None
         if unmeasured:
-            self.diagnostics.append(_unmeasured_release_diagnostic(unmeasured))
+            self.warn(UNMEASURED_RELEASE_RULE_ID, unmeasured)
         scope = scope_assumptions(
             self.ctx,
             version=self.details.get("cbmc_version"),
@@ -459,7 +463,9 @@ class CbmcGate:
 
     def refuse_two_names(self, run: CbmcRun) -> None:
         found = pointers_with_two_names(run.output.messages, self.inputs.trees or ())
-        self.gap_reasons += [TWO_NAMES.format(pointers=listed(found))] if found else []
+        if found:
+            self.gap_reasons.append(TWO_NAMES.format(pointers=listed(found)))
+            self.warn(TWO_NAMES_RULE_ID, self.gap_reasons[-1])
 
     def refuse_assigned_conditions(self, reported_by_gcc: Iterable[AssignedCondition]) -> None:
         found = refused_conditions([*self.assigned_conditions, *reported_by_gcc], self.ctx.spec.sources.editable)
@@ -493,7 +499,7 @@ class CbmcGate:
         for text in entries_without_effect(run.output, self.ctx.spec.verification.unwindset):
             if text not in self.details["cbmc_warnings"]:
                 self.details["cbmc_warnings"].append(text)
-            self.diagnostics.append(Diagnostic(tool=TOOL, rule_id=UNWINDSET_RULE_ID, message=text))
+            self.warn(UNWINDSET_RULE_ID, text)
 
     def record_warnings(self, run: CbmcRun) -> None:
         for warning in run.output.warnings:
@@ -520,10 +526,6 @@ def _assigned_condition_diagnostic(condition: AssignedCondition) -> Diagnostic:
         message=assigned_conditions_text([condition]),
         location=condition.location,
     )
-
-
-def _unmeasured_release_diagnostic(text: str) -> Diagnostic:
-    return Diagnostic(tool=TOOL, rule_id=UNMEASURED_RELEASE_RULE_ID, severity="warning", message=text)
 
 
 def _no_body_diagnostic(function: str, warning: dict) -> Diagnostic:

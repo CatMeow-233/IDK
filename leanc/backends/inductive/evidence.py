@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.properties import property_class
 from leanc.backends.inductive.loops import BUILTIN_LIBRARY_PREFIX
-from leanc.backends.inductive.problems import BuildProblem, contract_rejected, tool_error
+from leanc.backends.inductive.problems import BuildProblem, contract_rejected, refused
 from leanc.rules.loop_sites import MatchedLoop
 
 LOOP_PROPERTY_CLASSES: tuple[str, ...] = (
@@ -124,7 +124,7 @@ class _Matcher:
 
     def problem(self) -> BuildProblem | None:
         if self.errors:
-            return tool_error("the loop-contract properties of CBMC do not match the contracts one to one", self.errors)
+            return refused("loop-contract-properties", "the loop-contract properties of CBMC do not match the contracts one to one", self.errors)
         if self.rejected:
             return contract_rejected("a loop contract is not exercised by the inductive harness", self.rejected)
         return None

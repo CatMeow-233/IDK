@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.library_models import RefusedCall
+from leanc.backends.counterexample.properties import CBMC_TOOL
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -15,6 +16,7 @@ from leanc.rules.pointer_stores import LostStore
 from leanc.specs.model import Spec
 
 STAGE = "inductive"
+HARNESS_RULE_ID = "harness-rule"
 MAX_LISTED_DETAILS = 5
 DETAIL_SEPARATOR = "; "
 _OTHER_GATE = "or take the gate `inductive` out of the spec: the gate `cbmc` reads atomic built-ins"
@@ -61,20 +63,35 @@ def inconclusive(reason: Reason, summary: str, details: Iterable[str] = (), loca
     return BuildProblem(Outcome.INCONCLUSIVE, reason, summary, tuple(details), location)
 
 
+def under_the_rule(rule_id: str, problem: BuildProblem) -> BuildProblem:
+    found = Diagnostic(tool=CBMC_TOOL, rule_id=rule_id, severity="error", message=problem.describe(), location=problem.location)
+    return replace(problem, diagnostics=(found,))
+
+
+def refused(rule_id: str, summary: str, details: Iterable[str] = (), location: Location | None = None) -> BuildProblem:
+    return under_the_rule(rule_id, tool_error(summary, details, location))
+
+
+def unsupported(rule_id: str, summary: str, details: Iterable[str] = (), location: Location | None = None) -> BuildProblem:
+    return under_the_rule(rule_id, inconclusive(Reason.GATE_INCONCLUSIVE, summary, details, location))
+
+
 def of_the_tool(problem: ToolProblem) -> BuildProblem:
     if problem.outcome is Outcome.INCONCLUSIVE:
-        return inconclusive(Reason.GATE_INCONCLUSIVE, problem.summary)
-    return timed_out(problem.summary) if problem.outcome is Outcome.TIMEOUT else tool_error(problem.summary)
+        found = inconclusive(Reason.GATE_INCONCLUSIVE, problem.summary)
+    else:
+        found = timed_out(problem.summary) if problem.outcome is Outcome.TIMEOUT else tool_error(problem.summary)
+    return replace(found, diagnostics=tuple(problem.diagnostics))
 
 
 def atomic_access_problem(unit: Unit) -> BuildProblem | None:
     found = atomic_accesses(unit)
-    return inconclusive(Reason.GATE_INCONCLUSIVE, ATOMIC_BUILT_IN, found) if found else None
+    return unsupported("atomic-built-in", ATOMIC_BUILT_IN, found) if found else None
 
 
 def with_the_fence_named(problem: BuildProblem, units: Sequence[Unit]) -> BuildProblem:
     found = [place for unit in units for place in atomic_accesses(unit, FENCES)] if any(name in problem.summary for name in FENCES_IN_CBMC) else []
-    return inconclusive(Reason.GATE_INCONCLUSIVE, REACHED_FENCE, found) if found else problem
+    return unsupported("reached-fence", REACHED_FENCE, found) if found else problem
 
 
 def assigned_conditions_problem(spec: Spec, found: Iterable[AssignedCondition]) -> BuildProblem | None:

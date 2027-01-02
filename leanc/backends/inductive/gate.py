@@ -2,26 +2,28 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from itertools import chain
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
-from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUES, arbitrary_values, no_certain_answer
+from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUE_RULE_ID, ARBITRARY_VALUES, arbitrary_values, no_certain_answer
 from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.cost import cost_figures
-from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
-from leanc.backends.cbmc.flag_effects import static_flag_refusal
+from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, EVALUATION_ORDER_RULE_ID
+from leanc.backends.cbmc.flag_effects import UNAPPLIED_FLAG_RULE_ID, static_flag_refusal
 from leanc.backends.cbmc.harness_assertions import switched_off_in_the_harness
 from leanc.backends.cbmc.insertions import PointerChecks
 from leanc.backends.cbmc.known_objects import SecondRun
-from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
+from leanc.backends.cbmc.library_models import BLOCK_SIZE_RULE_ID, BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.cbmc.properties import CLAIMS_DETAIL, tally_properties
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
 from leanc.backends.cbmc.symbol_names import misread_names
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, Proof, pointers_made_from_integers, unknown_pointer_diagnostic
+from leanc.backends.cbmc.unknown_pointers import (
+    UNKNOWN_POINTER_RULE_ID, UNKNOWN_POINTERS_DETAIL, Proof, pointers_made_from_integers, unknown_pointer_diagnostic,
+)
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.trace import steps_of
 from leanc.backends.inductive.bounded_look import LOOK_DETAIL, look_without_contracts, shown_refutations
@@ -50,7 +52,7 @@ from leanc.backends.inductive.library_calls import allocators_left
 from leanc.backends.inductive.lost_accesses import lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
-from leanc.backends.inductive.problems import STAGE, BuildProblem, inconclusive, of_the_tool, tool_error
+from leanc.backends.inductive.problems import STAGE, BuildProblem, of_the_tool, refused, unsupported
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.remedies import in_the_words_of_the_code, with_remedies
 from leanc.backends.inductive.runs import (
@@ -176,7 +178,7 @@ class _Gate:
             outcome=outcome,
             status=outcome_to_status(STAGE, outcome),
             summary=summary,
-            diagnostics=self.diagnostics,
+            diagnostics=[*chain.from_iterable(finding.diagnostics() for finding in self.findings), *self.diagnostics],
             failures=failures(self.findings),
             invocations=self.invocations,
             details=self.details,
@@ -186,6 +188,7 @@ class _Gate:
 
     def stop(self, problem: BuildProblem, of_the_harness: BuildProblem | None = None) -> StageResult:
         earlier = list(self.findings)
+        self.diagnostics += [found for found in problem.diagnostics if found not in self.diagnostics]
         if GENERIC_REASONS.get(problem.outcome) is not problem.reason:
             self.findings.insert(0, Finding(problem.reason, problem.describe(), problem.location))
         types = f" ({'; '.join(self.build.names.types_in_conflict)})" if self.build.names.types_in_conflict and problem.outcome is Outcome.ERROR else ""
@@ -209,10 +212,10 @@ class _Gate:
         blocks_are_bytes = self.build.with_blocks_of_bytes is None
         results = beside_the_block_sizes(checked.results, allocators, blocks_are_bytes=blocks_are_bytes)
         if results is None:
-            return tool_error(WRONG_BLOCK_SIZE)
+            return refused(BLOCK_SIZE_RULE_ID, WRONG_BLOCK_SIZE)
         incomplete = incomplete_ranges(not_holding(results), self.build.contracts)
         if incomplete and not blocks_are_bytes:
-            return tool_error(incomplete[0].detail)
+            return refused("assigned-range", incomplete[0].detail)
         self.runs.counts = True
         self.runs.checks = results
         tally = tally_properties(results)
@@ -253,7 +256,7 @@ class _Gate:
 
     def find_arbitrary_values(self, checked: CheckedRun) -> None:
         values = arbitrary_values(checked.run.output.messages)
-        found = Finding(Reason.GATE_INCONCLUSIVE, no_certain_answer(values), values[0].location) if values else None
+        found = Finding(Reason.GATE_INCONCLUSIVE, no_certain_answer(values), values[0].location, rule_id=ARBITRARY_VALUE_RULE_ID) if values else None
         if found is not None and found not in self.findings:
             self.details[ARBITRARY_VALUES] = [value.describe() for value in values]
             self.findings.append(found)
@@ -294,13 +297,14 @@ class _Gate:
         self.runs.unwind = inductive_unwind(self.ctx.spec, self.build.contracts)
         order = self.build.order
         self.details[EVALUATION_ORDER_DETAIL] = order.listed()
-        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, place.problem, place.location) for place in order.places]
+        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, place.problem, place.location, rule_id=EVALUATION_ORDER_RULE_ID) for place in order.places]
         self.misread_names = misread_names(self.build.trees)
         misread = chain.from_iterable(self.misread_names.values())
-        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, item.message, item.location) for item in misread]
+        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, item.message, item.location, rule_id=item.rule_id) for item in misread]
         made = sorted(set(pointers_made_from_integers(self.build.trees)))
         self.details[UNKNOWN_POINTERS_DETAIL] = made
-        self.findings += [Finding(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(made).message)] if made else []
+        if made:
+            self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(made).message, rule_id=UNKNOWN_POINTER_RULE_ID))
         diagnostics = list(self.diagnostics)
         problem = self.check_programs(steps)
         failed = problem is not None and problem.outcome is Outcome.ERROR and not self.runs.counts
@@ -323,7 +327,7 @@ class _Gate:
         copied = copied_pointers(self.build.trees)
         if lost is None and not copied.exist:
             return self.verify(steps) or self.vacuity(steps)
-        refusal = lost or inconclusive(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(copied.listed(), are_copied=True).message)
+        refusal = lost or unsupported(UNKNOWN_POINTER_RULE_ID, unknown_pointer_diagnostic(copied.listed(), are_copied=True).message)
         if refusal.outcome is not Outcome.INCONCLUSIVE or refusal.lost_stores or self.findings:
             return refusal
         second = SecondRun.of(copied, is_refused=lost is not None, may_be_cut=not copied.names)
@@ -364,7 +368,8 @@ class _Gate:
         if look.refuted:
             shown = shown_refutations(look.refuted, unwind)
             self.details[CONTRADICTION_DETAIL] = shown
-            self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, shown, location_from_cbmc(look.refuted[0].get("sourceLocation"))))
+            place = location_from_cbmc(look.refuted[0].get("sourceLocation"))
+            self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, shown, place, rule_id="refuted-without-contracts"))
             self.runs.refuted = list(look.refuted)
 
     def replay_natively(self) -> None:
@@ -434,7 +439,7 @@ def run_inductive(ctx: BackendContext) -> StageResult:
     refusal = static_flag_refusal(ctx.spec)
     if refusal is not None:
         gate.absorb_build(gate.build)
-        gate.findings.append(Finding(Reason.GATE_INCONCLUSIVE, refusal))
+        gate.findings.append(Finding(Reason.GATE_INCONCLUSIVE, refusal, rule_id=UNAPPLIED_FLAG_RULE_ID))
         return gate.verdict()
     build = build_inductive(ctx)
     gate.absorb_build(build)
@@ -446,7 +451,7 @@ def run_inductive(ctx: BackendContext) -> StageResult:
     dependent = approved_harness_problem(steps, harness, build.harness_unit)
     switched_off = switched_off_in_the_harness(ctx, steps.limits, STAGE, harness, steps.invocations)
     if dependent is None and switched_off is not None:
-        dependent = replace(of_the_tool(switched_off), diagnostics=tuple(switched_off.diagnostics))
+        dependent = of_the_tool(switched_off)
     if problem is None and dependent is None and not gate.findings:
         gate.look_without_the_contracts(steps)
     gate.absorb_steps(steps)

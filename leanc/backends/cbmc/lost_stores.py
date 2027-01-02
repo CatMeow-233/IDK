@@ -20,12 +20,13 @@ from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK, PLACE_CHECK
 from leanc.rules.record_layout import BITS_PER_BYTE
 
 __all__ = [
-    "UnreadableListing", "exact_lost_stores", "hold_shifted_bit_fields", "lost_stores", "may_lose_bytes", "names_a_byte_twice", "shortened_records",
-    "stores_into_parts",
+    "LOST_STORE_RULE_ID", "UnreadableListing", "exact_lost_stores", "hold_shifted_bit_fields", "lost_stores", "may_lose_bytes", "names_a_byte_twice",
+    "shortened_records", "stores_into_parts",
 ]
 
 Problem = TypeVar("Problem")
 
+LOST_STORE_RULE_ID = "lost-store"
 VALUE_KEY, POINTER_KEY = "Value", "Pointer"
 ACCESS_RE = re.compile(r'\bbyte_extract_\w+\((?!")')
 ONE_BYTE_RE = re.compile(r"(?:(?:un)?signedbv|c_bool)\[8\]")

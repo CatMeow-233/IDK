@@ -11,6 +11,7 @@ from leanc.backends.inductive.cbmc_only_words import (
     CBMC_KEYWORD_WORDS,
     GNU89_NAME_WORDS,
     WORD_RULE,
+    WORD_RULE_ID,
     cbmc_only_word_problems,
     gcc_names_for,
 )
@@ -77,6 +78,7 @@ def test_calls_attribute_names_literals_and_ordinary_names_are_accepted(code):
         ("long __aligned__;\n", "__aligned__"),
         ("void p(const char *f, ...) __attribute__((format(printf, __aligned__, 2)));\n", "__aligned__"),
         ("long v __attribute__((unused)) __aligned;\n", "__aligned"),
+        ("long v __attribute__((__w64));\n", "__w64"),
         ("struct s { long __cdecl; long tail; };\n", "__cdecl"),
         ("long f(long _stdcall) { return 1; }\n", "_stdcall"),
         ("void *g = (void *)__CPROVER_assume;\n", "__CPROVER_assume"),
@@ -151,6 +153,7 @@ def test_a_harness_typedef_named_like_a_cbmc_keyword_is_an_error_before_any_tool
     build = built(tally_context(tmp_path, harness="cbmc_only_typedef.c", data=tally_spec_data(BELOW)))
     assert build.problem.outcome is Outcome.ERROR and build.problem.reason is Reason.TOOL_ERROR
     assert build.problem.summary == f"the inductive harness harness/inductive.c (verify build) {WORD_RULE}"
+    assert [found.rule_id for found in build.problem.diagnostics] == [WORD_RULE_ID]
     assert build.problem.details == (
         "harness/inductive.c:7: __CPROVER_thread_local",
         "harness/inductive.c:17: __CPROVER_thread_local",
@@ -171,6 +174,7 @@ def test_an_editable_field_cbmc_drops_is_an_error_before_compiling(tmp_path):
     build = built(tally_context(tmp_path, source=DROPPED_FIELD_SOURCE, data=tally_spec_data(BELOW)))
     assert build.problem.outcome is Outcome.ERROR and build.problem.reason is Reason.TOOL_ERROR
     assert build.problem.summary == f"editable code or a header it includes {WORD_RULE}"
+    assert [found.rule_id for found in build.problem.diagnostics] == [WORD_RULE_ID]
     assert build.problem.details == (f"src/tally.c:{DROPPED_FIELD_LINE}: __w64",)
     assert not compiled_anything(build)
 
@@ -188,6 +192,7 @@ def test_a_dropped_word_in_a_protected_header_is_reported_for_the_editable_unit(
     build = built(tally_context(tmp_path, data=tally_spec_data(BELOW), extra={TALLY_HEADER: header}))
     assert build.problem.outcome is Outcome.ERROR
     assert build.problem.summary == f"editable code or a header it includes {WORD_RULE}"
+    assert [found.rule_id for found in build.problem.diagnostics] == [WORD_RULE_ID]
     assert build.problem.details == (f"{TALLY_HEADER}:{HEADER_FIELD_LINE}: __stdcall",)
 
 
@@ -196,4 +201,5 @@ def test_a_cbmc_type_keyword_in_the_harness_is_reported_by_the_word_check_first(
     build = built(tally_context(tmp_path, harness="cprover_bool.c", data=tally_spec_data(BELOW)))
     assert build.problem.outcome is Outcome.ERROR
     assert build.problem.summary == f"the inductive harness harness/inductive.c (verify build) {WORD_RULE}"
+    assert [found.rule_id for found in build.problem.diagnostics] == [WORD_RULE_ID]
     assert build.problem.details == ("harness/inductive.c:13: __CPROVER_bool",)

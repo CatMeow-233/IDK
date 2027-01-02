@@ -7,7 +7,7 @@ from leanc.backends.cbmc.bodiless import unmodelled_return_values_in_trace
 from leanc.backends.cbmc.output import PROPERTY_HOLDS
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.properties import CBMC_TOOL, is_unwinding_property, property_class
-from leanc.foundation.models import FailureReport, Location, StageReasonCode
+from leanc.foundation.models import Diagnostic, FailureReport, Location, StageReasonCode
 from leanc.foundation.reasons import Reason
 
 FAILURE_ID_PREFIX = "inductive:"
@@ -52,6 +52,12 @@ class Finding:
     detail: str
     location: Location | None = None
     failure: FailureReport | None = None
+    rule_id: str | None = None
+
+    def diagnostics(self) -> list[Diagnostic]:
+        rule_id = self.rule_id or (None if self.reason is Reason.GATE_INCONCLUSIVE else self.reason.value)
+        message = self.failure.description if self.failure else self.detail
+        return [Diagnostic(tool=CBMC_TOOL, rule_id=rule_id, severity="warning", message=message, location=self.location)] if rule_id else []
 
     def reason_code(self) -> dict:
         return StageReasonCode(code=self.reason, location=self.location, detail=self.detail).model_dump(mode="json")
@@ -93,7 +99,8 @@ def property_findings(failed: Iterable[dict], unmodelled: frozenset[str], raw_re
     for result in failed:
         reason = failure_reason(result, unmodelled)
         failure = unproved_failure(result, reason, raw_ref)
-        findings.append(Finding(reason, f"{failure.property_id}: {failure.description}", failure.location, failure))
+        rule_id = property_class(failure.property_id, failure.description)
+        findings.append(Finding(reason, f"{failure.property_id}: {failure.description}", failure.location, failure, rule_id))
     return findings
 
 

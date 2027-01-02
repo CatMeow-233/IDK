@@ -8,7 +8,7 @@ from inductive_build_support import (
 
 from leanc.backends.cbmc.symbol_table import cprover_declarations, parse_symbol_table
 from leanc.backends.inductive import build as inductive_build
-from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, line_marker_problems
+from leanc.backends.inductive.line_markers import LINE_MARKER_RULE, LINE_MARKER_RULE_ID, line_marker_problems
 from leanc.backends.inductive.symbols import unlocated_definitions
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -206,6 +206,7 @@ def test_a_harness_declaration_of_a_built_in_at_cbmc_s_own_pseudo_file_is_an_err
     build = built(tally_context(tmp_path, harness=DECLARING_HARNESS, data=tally_spec_data(BELOW)))
     assert build.problem.outcome is Outcome.ERROR and build.problem.reason is Reason.TOOL_ERROR
     assert build.problem.summary == f"the inductive harness harness/inductive.c (verify build) {LINE_MARKER_RULE}"
+    assert [found.rule_id for found in build.problem.diagnostics] == [LINE_MARKER_RULE_ID]
     assert len(build.problem.details) == 1
     assert build.problem.details[0].endswith(f'text under # 1 "{BUILTIN_ADDITIONS}": {NARROW_HAVOC}')
     assert not compiled_or_checked(build)
@@ -225,6 +226,7 @@ def test_a_protected_header_declaring_a_built_in_under_a_line_directive_is_repor
     build = built(tally_context(tmp_path, data=tally_spec_data(BELOW), extra={TALLY_HEADER: header}))
     assert build.problem.outcome is Outcome.ERROR and build.problem.reason is Reason.TOOL_ERROR
     assert build.problem.summary == f"editable code or a header it includes {LINE_MARKER_RULE}"
+    assert [found.rule_id for found in build.problem.diagnostics] == [LINE_MARKER_RULE_ID]
     assert len(build.problem.details) == 1
     assert build.problem.details[0].startswith("src/tally.c: preprocessed line ")
     assert build.problem.details[0].endswith(f'text under # 1 "{BUILTIN_ADDITIONS}": {NARROW_HAVOC}')
@@ -295,6 +297,7 @@ def test_a_protected_header_with_cprover_pragmas_is_reported_for_the_editable_un
     build = built(tally_context(tmp_path, data=tally_spec_data(BELOW), extra={TALLY_HEADER: header_with_cprover_pragmas()}))
     assert build.problem.outcome is Outcome.ERROR and build.problem.reason is Reason.TOOL_ERROR
     assert build.problem.summary == f"editable code or a header it includes {LINE_MARKER_RULE}"
+    assert [found.rule_id for found in build.problem.diagnostics] == [LINE_MARKER_RULE_ID]
     assert [detail.split(": ", 2)[2] for detail in build.problem.details] == [
         f"{CPROVER_PRAGMA_KIND}: #pragma CPROVER check push",
         f'{CPROVER_PRAGMA_KIND}: #pragma CPROVER check disable "bounds"',
@@ -318,6 +321,7 @@ def test_pragma_operators_in_the_harness_are_an_error_before_any_tool_reads_it(t
     build = built(tally_context(tmp_path, data=tally_spec_data(BELOW), extra={INDUCTIVE_HARNESS: harness_with_pragma_operators()}))
     assert build.problem.outcome is Outcome.ERROR and build.problem.reason is Reason.TOOL_ERROR
     assert build.problem.summary == f"the inductive harness harness/inductive.c (verify build) {LINE_MARKER_RULE}"
+    assert [found.rule_id for found in build.problem.diagnostics] == [LINE_MARKER_RULE_ID]
     assert [detail.split(": ", 1)[1] for detail in build.problem.details] == [
         f"{CPROVER_PRAGMA_KIND}: #pragma CPROVER check push",
         f'{CPROVER_PRAGMA_KIND}: #pragma CPROVER check disable "bounds"',

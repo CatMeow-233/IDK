@@ -220,6 +220,7 @@ def test_the_inductive_gate_refuses_the_same_arguments_before_cbmc_runs(tmp_path
     problem = preprocess_unit(steps, role, source, vacuity=vacuity)
     assert isinstance(problem, BuildProblem) and problem.outcome is Outcome.ERROR
     assert SHELL_TEXT_CONSEQUENCE in problem.summary and f"cannot be given {argument!r}: " in problem.summary
+    assert [found.rule_id for found in problem.diagnostics] == [SHELL_TEXT_RULE_ID]
     assert steps.invocations == [] and steps.argv == {}
 
 

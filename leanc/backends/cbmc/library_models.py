@@ -127,6 +127,7 @@ FLOATING_REGISTERS, COMPILER_BUILT_IN_PREFIX = frozenset({"floatbv", "vector", C
 READ_OF_A_CHARACTER_CLASS = ("side_effect", "dereference", "+", "dereference", "typecast")
 ARGUMENT_RULES = frozenset({*FORMAT_ARGUMENT, MEMORY_COMPARISON, CHARACTER_TABLE})
 BLOCK_SIZE_CHECK = "leanc_model: the block has the size the program asks for"
+BLOCK_SIZE_RULE_ID = "heap-block-size"
 WRONG_BLOCK_SIZE = "CBMC does not give every block of the heap the size the program asks for, so nothing this run reports counts"
 BLOCKS_OF_BYTES_NOTE = (
     "where CBMC took the type of the elements of a heap block from a sizeof in its size, it gave a block another size than the program "

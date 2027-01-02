@@ -10,9 +10,8 @@ from leanc.backends.cbmc.function_references import operands
 from leanc.backends.cbmc.output import only_message_value
 from leanc.backends.cbmc.symbol_table import IDENTIFIER_KEY, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id
 from leanc.backends.inductive.loops import goto_instrument_path
-from leanc.backends.inductive.problems import BuildProblem, inconclusive, tool_error
+from leanc.backends.inductive.problems import BuildProblem, tool_error, unsupported
 from leanc.backends.inductive.steps import ToolSteps
-from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import MIB
 from leanc.toolchain.cprover import CproverTool
 
@@ -133,6 +132,6 @@ def linked_program_problem(steps: ToolSteps, program: Path, table: SymbolTable) 
         return tool_error(f"inductive step '{LINKED_LABEL}': the listing cannot be read: {functions}")
     lost = lost_jumps(functions)
     if lost:
-        return inconclusive(Reason.GATE_INCONCLUSIVE, LOST_JUMP, lost)
+        return unsupported("lost-jump", LOST_JUMP, lost)
     unlisted = list(dict.fromkeys(unlisted_arguments(functions, table)))
-    return inconclusive(Reason.GATE_INCONCLUSIVE, MORE_ARGUMENTS, unlisted) if unlisted else None
+    return unsupported("unlisted-arguments", MORE_ARGUMENTS, unlisted) if unlisted else None

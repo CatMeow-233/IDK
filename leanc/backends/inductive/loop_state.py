@@ -3,10 +3,9 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Iterator, Sequence
 
 from leanc.backends.cbmc.symbol_table import CODE_TYPE_ID, Symbol, SymbolTable, is_constant_type
-from leanc.backends.inductive.problems import BuildProblem, inconclusive
+from leanc.backends.inductive.problems import BuildProblem, unsupported
 from leanc.backends.inductive.symbols import POINTEE_OBJECT_SUFFIX
 from leanc.foundation.models import Location
-from leanc.foundation.reasons import Reason
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, VAR_DECL
 from leanc.rules.clang_nodes import PARAMETER_DECL, Unit
 
@@ -68,4 +67,4 @@ def unchecked_loop_state(table: SymbolTable, units: Sequence[Unit], run_by_loops
     if not found:
         return None
     details = [f"{location.short()}: {problem}" for location, problem in found]
-    return inconclusive(Reason.GATE_INCONCLUSIVE, SUMMARY, details, found[0][0])
+    return unsupported("loop-state", SUMMARY, details, found[0][0])

@@ -15,7 +15,7 @@ from leanc.backends.cbmc.bodiless import (
     undeclared_reason,
     unmodelled_reason,
 )
-from leanc.backends.cbmc.compile_flags import forced_include_reasons
+from leanc.backends.cbmc.compile_flags import FORCED_INCLUDE_RULE_ID, forced_include_reasons
 from leanc.backends.cbmc.evaluation_order import RULE_OF_A_FAILURE
 from leanc.backends.cbmc.execution import (
     MAX_LISTED_ITEMS,
@@ -57,6 +57,7 @@ from leanc.rules.writable_literals import MAY_WRITE_TO_A_LITERAL
 MAX_SUMMARY_INPUTS = 6
 PARAMETER_PREFIX = "param "
 UNMODELLED_RULE = "unmodelled-callee"
+SMALLER_BOUND_RULE_ID = "smaller-unwind-bound"
 STALLED_LOOP_TEXT = (
     "in the trace of {loops} the last iterations changed nothing, so first check in the code whether the loop makes "
     "progress"
@@ -176,6 +177,8 @@ def without_uncertain_violations(gate: CbmcGate, violated: list[dict], verify_ru
     reason = no_certain_answer(values)
     reported = f"; CBMC reports {', '.join(map(_named, violated[:MAX_LISTED_ITEMS]))}" if violated else ""
     gate.gap_reasons.append(reason + reported)
+    if not violated:
+        gate.warn(ARBITRARY_VALUE_RULE_ID, reason)
     for file in {value.location.file for value in values if value.location}:
         gate.record_unit_problem(file, reason)
     gate.diagnostics.extend(
@@ -294,7 +297,9 @@ def insufficient_unwind_text(gate: CbmcGate, reports: list[FailureReport], verif
     left_open, below = open_loops(verify_run.output), open_loops_below_their_bound(verify_run.output, verify_run.smaller)
     if below:
         loops = ", ".join(map(str, below[:MAX_LISTED_ITEMS]))
-        return LEFT_OPEN_AT_SMALLER_BOUNDS.format(loops=loops, bounds=listed_bounds(verify_run.smaller))
+        text = LEFT_OPEN_AT_SMALLER_BOUNDS.format(loops=loops, bounds=listed_bounds(verify_run.smaller))
+        gate.warn(SMALLER_BOUND_RULE_ID, text)
+        return text
     if not reports:
         return ""
     stalled = [entry["property"] for entry in gate.details["unwind_failures"] if entry["repeated_iterations"]]
@@ -381,8 +386,10 @@ def model_gap_reasons(gate: CbmcGate, split: ViolationSplit) -> list[str]:
     ]
     if gate.undeclared_functions:
         reasons.append(undeclared_reason(gate.undeclared_functions))
-    reasons.extend(gate.gap_reasons)
-    return reasons + forced_include_reasons(gate.compile_options)
+    forced = forced_include_reasons(gate.compile_options)
+    for reason in forced:
+        gate.warn(FORCED_INCLUDE_RULE_ID, reason)
+    return reasons + gate.gap_reasons + forced
 
 
 def misreading_problems(details: dict) -> list[str]:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
-from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUES, arbitrary_values, no_certain_answer
+from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUE_RULE_ID, ARBITRARY_VALUES, arbitrary_values, no_certain_answer
 from leanc.backends.cbmc.argv import Mode, build_cbmc_argv
 from leanc.backends.cbmc.execution import (
     STAGE, TOOL, CbmcRun, ToolProblem, analysis_options, auxiliary_run_problem, snapshot_cwd, stopped_by_a_limit,
@@ -25,6 +25,7 @@ __all__ = ["UNWIND_CUTOFF_SUFFIX", "VACUITY_DISABLED", "VacuityGate", "check_vac
 VACUITY_DISABLED = "vacuity check disabled in spec; cannot exclude vacuous verification"
 UNWIND_CUTOFF_SUFFIX = " (possibly only because executions beyond the unwind bound were cut off)"
 VACUITY_RULE_ID = "vacuity"
+VACUITY_UNCHECKED_RULE_ID = "vacuity-unchecked"
 VACUOUS_STATUS = "vacuous"
 PROPERTY_LIST_LOG = "vacuity-properties"
 SLICED_RUN = (
@@ -71,6 +72,11 @@ def _record_failures(gate: VacuityGate, failures: list[FailureReport]) -> None:
         gate.diagnostics.append(
             Diagnostic(tool=TOOL, rule_id=VACUITY_RULE_ID, severity="warning", message=failure.description, location=failure.location)
         )
+
+
+def _warned(gate: VacuityGate, rule_id: str, reason: str) -> str:
+    gate.diagnostics.append(Diagnostic(tool=TOOL, rule_id=rule_id, severity="warning", message=reason))
+    return reason
 
 
 def _vacuity_argv(gate: VacuityGate, selected: Sequence[str] = ()) -> list[str]:
@@ -129,10 +135,10 @@ def check_vacuity(gate: VacuityGate, harness_text: str, unwind_insufficient: boo
     verification = gate.ctx.spec.verification
     if not verification.vacuity_check:
         gate.details["vacuity"] = {"status": "disabled", "probes": {}}
-        return None, [VACUITY_DISABLED]
+        return None, [_warned(gate, VACUITY_UNCHECKED_RULE_ID, VACUITY_DISABLED)]
     if not vacuity_run_wanted(verification, harness_text):
         gate.details["vacuity"] = {"status": "unchecked", "probes": {}}
-        return None, [_no_probes_reason(verification.harness)]
+        return None, [_warned(gate, VACUITY_UNCHECKED_RULE_ID, _no_probes_reason(verification.harness))]
     vacuity_run = _run_over_the_probes(gate)
     if isinstance(vacuity_run, ToolProblem):
         return _skipped(gate, "vacuity run failed", vacuity_run)
@@ -154,5 +160,5 @@ def check_vacuity(gate: VacuityGate, harness_text: str, unwind_insufficient: boo
     values = [] if gate.details.get(ARBITRARY_VALUES) else arbitrary_values(vacuity_run.output.messages)
     if values:
         gate.details[ARBITRARY_VALUES] = [value.describe() for value in values]
-        reasons.append(no_certain_answer(values))
+        reasons.append(_warned(gate, ARBITRARY_VALUE_RULE_ID, no_certain_answer(values)))
     return None, [reason + (UNWIND_CUTOFF_SUFFIX if unwind_insufficient else "") for reason in reasons]

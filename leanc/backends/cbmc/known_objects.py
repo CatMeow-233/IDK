@@ -38,6 +38,7 @@ WHY_A_SECOND_RUN = (
     "{problem}. CBMC does not know every object behind {pointers}, so the program needs this second run, which checks every pointer and "
     "takes longer; {first}. Raise timeout_s or memory_mb, or let the harness build a smaller structure"
 )
+NOT_SHOWN_AGAIN_RULE_ID = "violation-not-shown-again"
 NOT_SHOWN_AGAIN = (
     "the first run reported {violations}; a run that proves the object and the element of every pointer finds nothing wrong there, so this is not "
     "shown to be a counterexample"
@@ -112,6 +113,7 @@ def _shown_only_at_first(gate: CbmcGate, first: CbmcRun, later: CbmcRun) -> Cbmc
     places = (location_from_cbmc(result.get("sourceLocation")) for result in violated)
     shown = [f"{result.get('description')}{f' at {place.short()}' if place else ''}" for result, place in zip(violated, places)]
     gate.gap_reasons.append(NOT_SHOWN_AGAIN.format(violations=listed(shown)))
+    gate.warn(NOT_SHOWN_AGAIN_RULE_ID, gate.gap_reasons[-1])
     gate.runs["verify"] = later
     return later
 

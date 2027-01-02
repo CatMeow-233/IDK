@@ -30,11 +30,11 @@ from leanc.backends.cbmc.bounded_runs import (
     use_the_found_bounds,
 )
 from leanc.backends.cbmc.cost import unwound_every_loop
-from leanc.backends.cbmc.execution import CbmcRun, ToolProblem
+from leanc.backends.cbmc.execution import CbmcRun, refusal
 from leanc.backends.cbmc.gate_state import CbmcGate
 from leanc.backends.cbmc.harness_definitions import linked_program_problem
 from leanc.backends.cbmc.known_zeros import keep_the_zeros
-from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE, LibraryModels
+from leanc.backends.cbmc.library_models import BLOCK_SIZE_RULE_ID, WRONG_BLOCK_SIZE, LibraryModels
 from leanc.backends.cbmc.listed_blocks import FoundSizes
 from leanc.backends.cbmc.loop_bounds import FREE_SEARCH_S, SHARE_OF_THE_RUN
 from leanc.foundation.runner import Limits
@@ -122,7 +122,7 @@ class _Plan:
             self.not_enough_s[self._are_listed, self._bounds] = limit_s if run.proc.timed_out else math.inf
             if problem is None:
                 begin_another_text(self.gate, self.mode)
-            return run, problem or ToolProblem(Outcome.ERROR, WRONG_BLOCK_SIZE)
+            return run, problem or refusal(BLOCK_SIZE_RULE_ID, WRONG_BLOCK_SIZE)
         run.output.results = results
         return run, None
 

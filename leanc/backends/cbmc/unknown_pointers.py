@@ -23,7 +23,7 @@ from leanc.rules.pointer_checks import code_run_by_assumptions, compares_objects
 from leanc.rules.pointer_uses import KNOWN_OBJECT_CHECK
 
 __all__ = [
-    "CUT_LINKS_DETAIL", "FROM_A_CLEARED_BLOCK", "Proof", "TWO_NAMES", "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "has_a_check", "listed", "lost_store", "pointers_made_from_integers",
+    "CUT_LINKS_DETAIL", "FROM_A_CLEARED_BLOCK", "Proof", "TWO_NAMES", "TWO_NAMES_RULE_ID", "UNKNOWN_POINTERS_DETAIL", "UNKNOWN_POINTER_RULE_ID", "has_a_check", "listed", "lost_store", "pointers_made_from_integers",
     "pointers_the_harness_leaves_open", "pointers_with_two_names", "unknown_pointer_diagnostic", "unknown_pointers",
     "unproved_pointers",
 ]
@@ -79,6 +79,7 @@ COPIED_POINTER = (
     "copy a pointer as a whole (`to = from;` or `memcpy(&to, &from, sizeof to);`) or give it a value where it is declared, for example 0, "
     "and do not put it together from numbers or parts; keep a text behind a record as its last member (`char text[];`) or in a block of its own"
 )
+TWO_NAMES_RULE_ID = "pointer-of-two-names"
 TWO_NAMES = (
     "CBMC knows an array by two names behind {pointers}, once as a whole and once by its first element, and can use another element of it than the "
     "program does; declare the array as a variable (`struct rec list[2] = {{ ... }};`) and write `&list`, not the address of a literal "

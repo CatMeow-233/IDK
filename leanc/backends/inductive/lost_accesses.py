@@ -7,16 +7,15 @@ from pathlib import Path
 
 from leanc.backends.cbmc.argv import JSON_OUTPUT, SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.known_zeros import limits_of_a_first_list
-from leanc.backends.cbmc.lost_stores import UnreadableListing, lost_stores, may_lose_bytes
+from leanc.backends.cbmc.lost_stores import LOST_STORE_RULE_ID, UnreadableListing, lost_stores, may_lose_bytes
 from leanc.backends.cbmc.output import only_message_value
 from leanc.backends.cbmc.symbol_table import SymbolTable
-from leanc.backends.cbmc.unknown_pointers import TWO_NAMES, listed, pointers_with_two_names
-from leanc.backends.inductive.problems import BuildProblem, inconclusive, tool_error
+from leanc.backends.cbmc.unknown_pointers import TWO_NAMES, TWO_NAMES_RULE_ID, listed, pointers_with_two_names
+from leanc.backends.inductive.problems import BuildProblem, tool_error, unsupported
 from leanc.backends.inductive.program import BuildMode
 from leanc.backends.inductive.runs import cbmc_argv
 from leanc.backends.inductive.stand_ins import SymexListing, names_with_an_address, place_of, read_listing
 from leanc.backends.inductive.steps import ToolSteps
-from leanc.foundation.reasons import Reason
 from leanc.foundation.runner import MIB, Limits
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.loop_names import LoopNames
@@ -107,7 +106,7 @@ def _lost_store_problem(
     if isinstance(lost, BuildProblem) or not lost:
         return lost or None
     are_open = any(store.doubt for store in lost)
-    problem = inconclusive(Reason.GATE_INCONCLUSIVE, MAY_LOSE_A_STORE if are_open else LOST_STORE, (store.describe() for store in sorted(lost)))
+    problem = unsupported(LOST_STORE_RULE_ID, MAY_LOSE_A_STORE if are_open else LOST_STORE, (store.describe() for store in sorted(lost)))
     return replace(problem, lost_stores=lost)
 
 
@@ -125,7 +124,7 @@ def lost_access_problem(
         return _unreadable(ACCESSES_LABEL, listing)
     two_names = pointers_with_two_names(listing.messages, units)
     if two_names:
-        return inconclusive(Reason.GATE_INCONCLUSIVE, TWO_NAMES.format(pointers=listed(two_names)))
+        return unsupported(TWO_NAMES_RULE_ID, TWO_NAMES.format(pointers=listed(two_names)))
     lost = list(listing.writes())
     if lost:
         text = _listing(steps, PROGRAM_LABEL, [*argv, PROGRAM_FLAG])
@@ -140,4 +139,4 @@ def lost_access_problem(
         return _lost_store_problem(steps, argv, listing, tables, has_exact_stores=has_exact_stores)
     shown = [access for access in found if not access.step.is_a_check] or found
     details = dict.fromkeys(access.describe() for access in shown)
-    return inconclusive(Reason.GATE_INCONCLUSIVE, LOST_WRITE if lost else REPEATED_READ, details, shown[0].location)
+    return unsupported("lost-write" if lost else "repeated-read", LOST_WRITE if lost else REPEATED_READ, details, shown[0].location)

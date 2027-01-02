@@ -18,6 +18,7 @@ from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX,
     NOT_UTF8_OUTPUT,
+    PREPROCESSED_TEXT_RULE_ID,
     PREPROCESS_FLAG,
     PREPROCESSING_ERROR_MARKER,
     SILENT_PREPROCESSING_FAILURE,
@@ -145,4 +146,5 @@ def test_a_preprocess_output_without_a_linemarker_for_the_source_is_an_error(tmp
     result = run_cbmc(_context(tmp_path, f'echo "{BANNER}"; exit 0'))
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert f"{EDITABLE_PREPROCESS} printed no linemarker for src/impl.c itself" in result.summary
+    assert [found.rule_id for found in result.diagnostics] == [PREPROCESSED_TEXT_RULE_ID]
     assert _without_vacuity_run(result)

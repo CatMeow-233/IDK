@@ -147,10 +147,12 @@ def test_a_located_gcc_error_for_either_build_stops_the_build(ctx, recording, mo
     [
         ({"timed_out": True}, Outcome.TIMEOUT, Reason.GATE_TIMEOUT, "timed out"),
         ({"exit_code": 4}, Outcome.ERROR, Reason.TOOL_ERROR, "without a complete parse"),
+        ({"exit_code": 4, "stderr": LOCATED_ERROR}, Outcome.ERROR, Reason.TOOL_ERROR, "without a complete parse"),
         ({"exit_code": 1}, Outcome.ERROR, Reason.TOOL_ERROR, "without a complete parse"),
         ({"output_truncated": True}, Outcome.ERROR, Reason.TOOL_ERROR, "output exceeded"),
         ({START_ERROR: "No such file"}, Outcome.ERROR, Reason.TOOL_ERROR, "could not be started"),
         ({"stderr": "cc1: fatal error: out of memory\n"}, Outcome.ERROR, Reason.TOOL_ERROR, "without a complete parse"),
+        ({"exit_code": 1, "stderr": LOCATED_ERROR + "cc1: fatal error: out of memory\n"}, Outcome.ERROR, Reason.TOOL_ERROR, "without a complete parse"),
     ],
 )
 def test_a_gcc_run_without_a_complete_parse_gives_no_verdict(ctx, recording, fields, outcome, reason, needle):
