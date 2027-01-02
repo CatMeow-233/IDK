@@ -141,10 +141,11 @@ class _Program:
         return is_one_type or self.shapes.is_the_first_member(wanted, place)
 
     def _is_moved_by_its_type(self, maker: Maker, wanted: str) -> bool:
-        is_a_byte, holds_a_pointer = wanted in BYTES, self.shapes.holds_a_pointer
+        holds_a_pointer = self.shapes.holds_a_pointer
         if maker.form is Form.WHOLE and not holds_a_pointer(maker.place) and not holds_a_pointer(wanted):
             return True
-        return all(self.shapes.are_one_type(step, maker.place) or (is_a_byte and step in (*BYTES, VOID)) for step in maker.steps)
+        counts_bytes = wanted in BYTES and not holds_a_pointer(maker.place)
+        return all(self.shapes.are_one_type(step, maker.place) or (counts_bytes and step in (*BYTES, VOID)) for step in maker.steps)
 
     def _why_loose(self, use: _Use, maker: Maker) -> Loose | None:
         if maker.form is Form.UNKNOWN:

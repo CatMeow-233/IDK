@@ -155,6 +155,8 @@ CUT = {
     "a link that moves over two numbers": "{ struct front front = {&end, 1, 2}; struct cell **at = &front.first; at[1] = &end; front.low = 0; one.next = at[rare]; }",
     "links copied from two numbers": "{ struct front front = {&end, 0, 0}; struct cell *links[2]; memcpy(links, &front.first, 16); one.next = links[rare]; }",
     "bytes and back": "{ struct cell *cell = (struct cell *)((char *)&one + (rare ? 8 : 0)); cell->part.low = 0; }",
+    "bytes behind a text that starts a record": "{ struct label { char name[8]; struct cell *link; } label = {\"a\", &end}; ((char *)&label)[rare ? 8 : 0] = 0; one.next = label.link; }",
+    "a text behind a text that starts a record": "{ struct label { char name[8]; struct cell *link; } label = {\"a\", &end}; strcpy((char *)&label + 6, rare ? \"ab\" : \"a\"); one.next = label.link; }",
     "void and back": "{ struct cell *cell = (void *)&one + (rare ? 8 : 0); cell->part.low = 0; }",
     "a member that a function moves": f"put(&one.level, {FAR});",
     "a member that a function gives back": f"same(&one.level)[{FAR}] = 0;",
