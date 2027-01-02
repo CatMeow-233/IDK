@@ -218,6 +218,7 @@ def test_the_second_kernel_alone_refuses_the_forged_spec_module(tmp_path, needs_
     res = forged_gate(tmp_path, monkeypatch, forgery)
     assert res.outcome is Outcome.ERROR, res.summary
     assert DISAGREEMENT in res.summary and "type mismatch in theorem" in res.summary
+    assert [found.rule_id for found in res.diagnostics] == ["kernel-disagreement"]
     assert not theorem(res, "never")["proved"]
 
 

@@ -21,7 +21,7 @@ from leanc.specs.loader import load_spec
 from leanc.toolchain.context import VerifyOptions, make_context
 from leanc.toolchain.lean import INSTALL_HINT, find_lean
 
-from lean_support import CHECKER_IMPORT_LINES, GOOD_PROOFS, SPEC_LEAN, gate, make_spec, project, theorem, unproved
+from lean_support import CHECKER_IMPORT_LINES, GOOD_PROOFS, SPEC_LEAN, gate, make_spec, project, rules, theorem, unproved
 from own_build_support import translated_as
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -93,7 +93,7 @@ def test_missing_proof_constant_and_missing_file(tmp_path, needs_lean):
     (root2 / "lean" / "More.lean").unlink()
     res2, _ = gate(root2, spec2)
     assert res2.outcome is Outcome.PASS
-    assert res2.details["proof_files"]["lean/More.lean"] == "missing"
+    assert res2.details["proof_files"]["lean/More.lean"] == "missing" and rules(res2) == ["missing-proof-file"]
 
 
 def test_custom_axiom_is_never_accepted(tmp_path, needs_lean):
@@ -101,7 +101,7 @@ def test_custom_axiom_is_never_accepted(tmp_path, needs_lean):
     proofs = GOOD_PROOFS.replace("intro a b h; unfold double; omega", "exact cheat.elim")
     root, spec = project(tmp_path, proofs, spec_lean=spec_lean)
     res, _ = gate(root, spec)
-    assert res.outcome is Outcome.INCONCLUSIVE
+    assert res.outcome is Outcome.INCONCLUSIVE and rules(res) == ["non-standard-axiom"]
     assert "T.cheat" in unproved(res)["double_mono"]
     assert "T.cheat" in theorem(res, "double_mono")["axioms"]
 
@@ -158,7 +158,7 @@ def test_proof_compile_error_only_affects_that_file(tmp_path, needs_lean):
 def test_unapproved_layout_and_spec_errors_are_tool_errors(tmp_path, needs_lean):
     root, spec = project(tmp_path, theorems=[{"name": "nope", "statement": "T.double", "proof": "T.P.four_proof"}])
     res, _ = gate(root, spec)
-    assert res.outcome is Outcome.ERROR and "not a `Prop`" in res.summary
+    assert res.outcome is Outcome.ERROR and "not a `Prop`" in res.summary and rules(res) == ["unusable-statement"]
 
     root2, spec2 = project(tmp_path / "b", spec_lean="namespace T\ndef oops : Prop := Nat\nend T\n")
     res2, _ = gate(root2, spec2)
@@ -287,11 +287,12 @@ def test_each_run_of_the_vectors_has_a_directory_of_its_own(clamp_project):
     assert res.outcome is Outcome.PASS and "notes.txt" in drv.read_text(), res.summary
 
 
-def test_driver_must_report_vector_count(clamp_project):
+@pytest.mark.parametrize("end, rule", [("", "vector-count"), ("return 3;", "exit-code"), ("for (;;) puts(line);", "output-limit-exceeded")])
+def test_driver_must_report_vector_count(clamp_project, end, rule):
     drv = clamp_project / "tests" / "clamp_vectors.c"
-    drv.write_text(drv.read_text().replace('printf("LEANC-VECTORS-CHECKED %ld\\n", checked);', ""))
+    drv.write_text(drv.read_text().replace('printf("LEANC-VECTORS-CHECKED %ld\\n", checked);', end))
     res, _ = gate(clamp_project, load_spec(clamp_project / "spec.yaml"))
-    assert res.outcome is Outcome.ERROR and "LEANC-VECTORS-CHECKED" in res.summary
+    assert res.outcome is (Outcome.FAIL if end else Outcome.ERROR) and rules(res) == [rule], res.summary
 
 
 def test_a_mismatch_wins_over_a_vector_driver_that_reads_editable_code(clamp_project, needs_bwrap):

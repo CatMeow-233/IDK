@@ -232,6 +232,7 @@ def test_parse_ignores_summaries_keeps_context_in_raw():
     assert "    3 |     int x;" in w.raw
     assert r.severity == "info" and r.rule_id == "-Rpass=inline"
     assert e.message == "odd message [not an option]" and e.rule_id == "clang-error"
+    assert [d.rule_id for d in parse_clang_diagnostics("src/a.c:2:1: remark: foo inlined into bar\n")] == ["clang-remark"]
     assert parse_clang_diagnostics("") == []
 
 

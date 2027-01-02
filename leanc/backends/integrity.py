@@ -8,12 +8,12 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from leanc.backends.c_interface import InterfaceCollection, collect_c_interface
+from leanc.backends.cbmc.preprocess import PREPROCESSED_TEXT_RULE_ID
 from leanc.backends.clang import object_name, preprocess_argv, sandbox_visible_path
 from leanc.backends.flag_arity import probe_flag_arity
 from leanc.backends.integrity_ahead import start_compiler_checks, start_object_listings
 from leanc.backends.object_tools import (
-    DEMANGLER_CANDIDATES, NM_CANDIDATES, find_section_tools, first_tool,
-    missing_section_tool_message, object_format, symbol_listing_argv,
+    DEMANGLER_CANDIDATES, NM_CANDIDATES, find_section_tools, first_tool, missing_section_tool_message, object_format, symbol_listing_argv,
 )
 from leanc.backends.stack_check import StackCheck
 from leanc.backends.verifier_macros import (
@@ -21,9 +21,7 @@ from leanc.backends.verifier_macros import (
     gcc_preprocessed_verifiers, needs_frama_c_builtin_macros, plan_verifier_macro_dumps,
 )
 from leanc.backends.wp.builtin_macros import builtin_macros_path, materialize_builtin_macros
-from leanc.foundation.models import (
-    Diagnostic, FailureReport, Location, PolicyViolation, StageResult, ToolInvocation,
-)
+from leanc.foundation.models import Diagnostic, FailureReport, Location, PolicyViolation, StageResult, ToolInvocation
 from leanc.foundation.redact import redact, redacted_excerpt
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome, Status, outcome_to_status
@@ -32,14 +30,12 @@ from leanc.lang.c_lexer import CSource
 from leanc.lang.cpp_lexer import CppSource
 from leanc.rules.c_names import ALLOWED_IMPORTS
 from leanc.rules.c_rules import (
-    RULES, parse_macho_nm, parse_nm, parse_section_names, preprocessed_violations, section_name_violations,
-    strip_leading_underscore,
+    RULES, parse_macho_nm, parse_nm, parse_section_names, preprocessed_violations, section_name_violations, strip_leading_underscore,
 )
 from leanc.rules.c_symbols import check_object_symbols
 from leanc.rules.cpp_rules import (
-    CPP_ALLOWED_RUNTIME_IMPORTS, CPP_RULES, CPP_RUNTIME_IMPORT_FAMILIES,
-    check_cpp_object_symbols, cpp_preprocessed_violations, cpp_source_violations,
-    defines_target, header_facts,
+    CPP_ALLOWED_RUNTIME_IMPORTS, CPP_RULES, CPP_RUNTIME_IMPORT_FAMILIES, check_cpp_object_symbols, cpp_preprocessed_violations,
+    cpp_source_violations, defines_target, header_facts,
 )
 from leanc.rules.findings import dedupe_key, unique_id, violation
 from leanc.rules.predefined_macros import MacroDefinition, divergent_macro_use_violations, parse_predefined_macros
@@ -78,6 +74,7 @@ SHARED_SOURCE_FILE = (
     "or #import of both names would be entered once by the project build and twice by every gate"
 )
 PREDEFINED_MACROS_STEP = "predefined-macros"
+BITCODE_RULE_ID = "bitcode-object"
 C_SYMBOL_EVIDENCE_RULES = frozenset({"SYMBOL_OVERRIDE", "DANGEROUS_IMPORT"})
 CPP_SYMBOL_EVIDENCE_RULES = frozenset({"SYMBOL_OVERRIDE", "DANGEROUS_IMPORT", "EXCEPTIONS", "CPP_RUNTIME", "TERMINATION"})
 
@@ -117,12 +114,20 @@ class _IntegrityGate(ABC):
         self.details: dict[str, Any] = {}
         self.invocations: list[ToolInvocation] = []
         self.problems: list[str] = []
+        self.refusals: list[Diagnostic] = []
         self.timeouts: list[str] = []
         self.raw_indices: dict[str, int] = {}
         self.violations: list[PolicyViolation] = []
         self.raw_refs: dict[tuple[str, str], str] = {}
         self.headers: dict[str, str] = {}
         self.checked: dict[str, _CheckedFile] = {}
+
+    def refuse(self, rule_id: str, problem: str) -> None:
+        self.problems.append(problem)
+        self.name_the_rule(rule_id, [problem])
+
+    def name_the_rule(self, rule_id: str, problems: list[str]) -> None:
+        self.refusals += [Diagnostic(tool=TOOL, rule_id=rule_id, severity="error", message=problem) for problem in problems]
 
     @abstractmethod
     def lex(self, text: str) -> CSource: ...
@@ -176,13 +181,13 @@ class _IntegrityGate(ABC):
 
     def check_shared_sources(self) -> None:
         for group in self.ctx.shared_sources:
-            self.problems.append(f"{', '.join(group)} {SHARED_SOURCE_FILE}")
+            self.refuse("shared-source", f"{', '.join(group)} {SHARED_SOURCE_FILE}")
 
     def check_snapshot_mtimes(self) -> None:
         if not gcc_preprocessed_verifiers(self.spec):
             return
         for group in shared_mtime_seconds(self.spec, self.snapshot):
-            self.problems.append(f"{', '.join(group)} {SHARED_MTIME_SECOND}")
+            self.refuse("snapshot-mtime", f"{', '.join(group)} {SHARED_MTIME_SECOND}")
 
     def check_include_paths(self) -> None:
         if not gcc_preprocessed_verifiers(self.spec):
@@ -190,7 +195,7 @@ class _IntegrityGate(ABC):
         for directory in [*self.spec.sources.include_dirs, *include_path_values(self.spec.compile.flags)]:
             path = Path(os.path.realpath(self.snapshot / directory))
             if path.is_relative_to(self.snapshot) and path.is_file():
-                self.problems.append(f"{directory} {INCLUDE_PATH_IS_FILE}")
+                self.refuse("include-path-file", f"{directory} {INCLUDE_PATH_IS_FILE}")
 
     def run_tool(self, tool: str, argv: list[str], rel: str, what: str, stdin: bytes | None = None) -> str | None:
         proc = self.ctx.run(argv, limits=self.limits, cwd=self.snapshot, stdin_data=stdin)
@@ -213,6 +218,7 @@ class _IntegrityGate(ABC):
         probed = probe_flag_arity(self.ctx, self.compiler_path, self.compiler_name, self.limits, STAGE)
         self.details["flag_arity"] = probed.details(self.compiler_path)
         self.absorb(probed)
+        self.name_the_rule("flag-arity", probed.refusals)
 
     def absorb(self, outcome: Any) -> None:
         self.problems += outcome.problems
@@ -251,7 +257,7 @@ class _IntegrityGate(ABC):
         if preprocessed is None:
             return
         if not has_linemarker_for(rel, preprocessed):
-            self.problems.append(f"preprocess of {rel}: {NO_LINEMARKER}")
+            self.refuse(PREPROCESSED_TEXT_RULE_ID, f"preprocess of {rel}: {NO_LINEMARKER}")
             return
         self.violations += self.preprocessed_violations(rel, preprocessed)
         entry["checks"].append("preprocessed")
@@ -310,7 +316,7 @@ class _IntegrityGate(ABC):
     def list_object_symbols(self, rel: str, real_object: str, checked: _CheckedFile) -> tuple[list[tuple[str, str]] | None, bool]:
         fmt = object_format(real_object)
         if fmt == "bitcode":
-            self.problems.append(f"object file for {rel} is LLVM bitcode, not a machine-code object file")
+            self.refuse(BITCODE_RULE_ID, f"object file for {rel} is LLVM bitcode, not a machine-code object file")
             return None, False
         is_macho = fmt == "macho"
         argv = symbol_listing_argv(self.nm, real_object, fmt)
@@ -324,7 +330,7 @@ class _IntegrityGate(ABC):
     def check_sections(self, rel: str, real_object: str, checked: _CheckedFile) -> None:
         fmt = object_format(real_object)
         if fmt == "bitcode":
-            self.problems.append(f"sections of {rel} could not be checked: object file is LLVM bitcode")
+            self.refuse(BITCODE_RULE_ID, f"sections of {rel} could not be checked: object file is LLVM bitcode")
             return
         tool = self.section_tools.select(fmt)
         if tool is None:
@@ -377,14 +383,12 @@ class _IntegrityGate(ABC):
         ranked = self.ranked_violations()
         self.details["violations"] = len(ranked)
         self.details["problems"] = self.problems + self.timeouts
-        diagnostics: list[Diagnostic] = []
+        diagnostics = [*self.refusals]
         failures: list[FailureReport] = []
         taken_ids: set[str] = set()
         for found in ranked:
             location = Location(file=found.file, line=found.line) if found.file else None
-            diagnostics.append(
-                Diagnostic(tool=TOOL, rule_id=found.rule, severity="error", message=found.message, location=location)
-            )
+            diagnostics.append(Diagnostic(tool=TOOL, rule_id=found.rule, severity="error", message=found.message, location=location))
             failures.append(self.failure_report(found, location, taken_ids))
 
         def result(outcome: Outcome, summary: str, status: Status | None) -> StageResult:
@@ -405,11 +409,8 @@ class _IntegrityGate(ABC):
         if self.timeouts:
             return result(Outcome.TIMEOUT, "; ".join(self.timeouts), outcome_to_status(STAGE, Outcome.TIMEOUT))
         if self.problems:
-            return result(
-                Outcome.ERROR,
-                "source-integrity checks could not run: " + "; ".join(self.problems),
-                outcome_to_status(STAGE, Outcome.ERROR),
-            )
+            summary = "source-integrity checks could not run: " + "; ".join(self.problems)
+            return result(Outcome.ERROR, summary, outcome_to_status(STAGE, Outcome.ERROR))
         checked = ", ".join(f"{file['source']} ({'/'.join(file['checks'])})" for file in self.details["files"])
         return result(Outcome.PASS, f"{self.passed_prefix}: {checked}", None)
 
@@ -449,6 +450,7 @@ class _CIntegrityGate(_IntegrityGate):
         self.interface = collect_c_interface(self.ctx, self.compiler_path, self.limits, STAGE, self.snapshot)
         self.details["interface"] = self.interface.details
         self.absorb(self.interface)
+        self.name_the_rule("interface-facts", self.interface.problems)
 
     def lex(self, text: str) -> CSource:
         return CSource(text)

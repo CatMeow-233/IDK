@@ -130,6 +130,10 @@ def theorem(res, name: str) -> dict:
     return next(t for t in res.details["theorems"] if t["name"] == name)
 
 
+def rules(res) -> list[str]:
+    return [found.rule_id for found in res.diagnostics]
+
+
 def unproved(res) -> dict[str, str]:
     return {f.property_id: f.description for f in res.failures if f.kind == "unproved"}
 

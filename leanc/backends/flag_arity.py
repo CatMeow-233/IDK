@@ -25,6 +25,7 @@ def flag_arity_argv(compiler: str, flag: str) -> list[str]:
 class FlagArityOutcome:
     separate_value: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    refusals: list[str] = field(default_factory=list)
     timeouts: list[str] = field(default_factory=list)
     invocations: list[ToolInvocation] = field(default_factory=list)
 
@@ -43,9 +44,8 @@ class FlagArityOutcome:
             self.problems.append(f"{FLAG_ARITY_STEP} probe of compile.flags entry {flag!r} failed ({reason})")
         elif _MISSING_VALUE_RE.search(proc.stderr):
             self.separate_value.append(flag)
-            self.problems.append(
-                f"compile.flags entry {flag!r} {SEPARATE_VALUE_MESSAGE}: {redacted_excerpt(proc.stderr)}"
-            )
+            self.refusals.append(f"compile.flags entry {flag!r} {SEPARATE_VALUE_MESSAGE}: {redacted_excerpt(proc.stderr)}")
+            self.problems.append(self.refusals[-1])
 
 
 def start_flag_arity(ctx: BackendContext, compiler: str, limits: Limits) -> None:

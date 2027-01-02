@@ -54,6 +54,7 @@ MAX_BLOCKED_LISTED = 3
 MAX_VECTOR_INPUTS = 20
 MAX_INPUT_VALUE_CHARS = 200
 MAX_VECTOR_TEXT_CHARS = 300
+VECTOR_COUNT_RULE_ID = "vector-count"
 MAX_MISMATCH_KEY_CHARS = 120
 MAX_FIRST_MISMATCH_CHARS = 160
 MAX_GENERATOR_FAILURE_CHARS = 300
@@ -361,14 +362,11 @@ class VectorCheck:
                     ),
                 )
             )
-            self.diagnostics.append(
-                Diagnostic(
-                    tool="lean-vectors",
-                    rule_id="vector-mismatch",
-                    severity="error",
-                    message=f"vector mismatch{self.where}: {text[:MAX_VECTOR_TEXT_CHARS]}",
-                )
-            )
+            self._report("vector-mismatch", f"vector mismatch{self.where}: {text[:MAX_VECTOR_TEXT_CHARS]}")
+
+    def _report(self, rule_id: str, message: str) -> str:
+        self.diagnostics.append(Diagnostic(tool="lean-vectors", rule_id=rule_id, severity="error", message=message))
+        return message
 
     def _disagreement_summary(self, findings: list[SanitizerFinding], mismatches: list[str]) -> str:
         summary = f"{len(mismatches)} mismatching vector(s){self.where}" + (
@@ -410,7 +408,7 @@ class VectorCheck:
                 description=f"the vector driver{self.where} exceeded tests.max_output_bytes",
             )
         )
-        return self._done("fail", f"the vector driver{self.where} exceeded the output limit")
+        return self._done("fail", self._report("output-limit-exceeded", f"the vector driver{self.where} exceeded the output limit"))
 
     def _driver_failed(self, proc: ProcResult, sig: int | None) -> dict:
         got = f"terminated by signal {sig}" if sig is not None else f"exit code {proc.exit_code}"
@@ -425,22 +423,23 @@ class VectorCheck:
                 explanation=self._explained("See the raw output of the vector run.", sig),
             )
         )
-        return self._done("fail", f"the vector driver{self.where} failed ({got})")
+        return self._done("fail", self._report("exit-code", f"the vector driver{self.where} failed ({got})"))
 
     def _judge_vector_count(self, proc: ProcResult, problem: tuple[Outcome, str] | None) -> dict:
         checked = _CHECKED_RE.findall(proc.stdout)
         if len(checked) != 1 or not _is_vector_count(checked[0]):
             return self._done(
                 "error",
-                f"the vector driver must print exactly one '{VECTOR_CHECKED_TAG} <n>' line "
-                f"(found {len(checked)}); the vector run is not conclusive",
+                self._report(
+                    VECTOR_COUNT_RULE_ID,
+                    f"the vector driver must print exactly one '{VECTOR_CHECKED_TAG} <n>' line "
+                    f"(found {len(checked)}); the vector run is not conclusive",
+                ),
             )
         count = int(checked[0])
         if count != self.vector_count:
-            return self._done(
-                "error",
-                f"the vector driver checked {count} of {self.vector_count} vector(s); the vector run is not conclusive",
-            )
+            text = f"the vector driver checked {count} of {self.vector_count} vector(s); the vector run is not conclusive"
+            return self._done("error", self._report(VECTOR_COUNT_RULE_ID, text))
         if problem is not None:
             return self._done("timeout" if problem[0] is Outcome.TIMEOUT else "error", problem[1])
         return self._done("pass", f"{count}/{self.vector_count} test vector(s) agree with the model{self.where and ' and' + self.where}")

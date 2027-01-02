@@ -106,6 +106,7 @@ def test_integrity_is_an_error_when_two_snapshot_files_share_a_second(example_co
     result = compiled_integrity(ctx)
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert f"{SOURCE}, {INTEGRITY_HEADER} {SHARED_MTIME_SECOND}" in result.summary
+    assert [found.rule_id for found in result.diagnostics] == ["snapshot-mtime"]
 
 
 def test_hard_linked_spec_files_are_recorded_as_one_file(tmp_path):
@@ -122,3 +123,4 @@ def test_integrity_is_an_error_for_hard_linked_spec_files(tmp_path):
     result = compiled_integrity(ctx)
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert f"{', '.join(TWIN_HEADERS)} {SHARED_SOURCE_FILE}" in result.summary
+    assert [found.rule_id for found in result.diagnostics] == ["shared-source"]

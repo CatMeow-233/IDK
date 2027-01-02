@@ -7,7 +7,7 @@ from cbmc_support import make_cbmc_project
 from integrity_support import EXAMPLE, EXAMPLES, by_rule, integrity_gate
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.preprocess import PREFIXED_LITERAL_IN_TEXT
+from leanc.backends.cbmc.preprocess import PREFIXED_LITERAL_IN_TEXT, PREFIXED_LITERAL_RULE_ID
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.c_rules import preprocessed_violations
 from leanc.backends.verifier_macros import VERIFIER_PREPROCESSORS
@@ -99,6 +99,7 @@ def test_a_literal_pasted_in_the_harness_is_an_error_for_cbmc(needs_cbmc, tmp_pa
     result = run_cbmc(ctx)
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert PREFIXED_LITERAL_IN_TEXT in result.summary and "harness/h.c:2" in result.summary
+    assert [found.rule_id for found in result.diagnostics] == [PREFIXED_LITERAL_RULE_ID]
 
 
 def test_the_verified_text_scan_reads_headers_entered_by_absolute_path():

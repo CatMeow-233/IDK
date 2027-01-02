@@ -251,7 +251,7 @@ def test_infinite_loop_times_out(tmp_path, needs_clang, needs_bwrap):
     assert spin["duration_s"] < 5
     assert "spin" in res.summary
     fr = next(f for f in res.failures if f.kind == "timeout")
-    assert fr.tool == "test-oracle"
+    assert fr.tool == "test-oracle" and fr.property_id == "timeout"
     assert time.monotonic() - t0 < 30
 
 

@@ -37,6 +37,7 @@ from leanc.backends.lean.steps import (
 from leanc.backends.lean.theorems import (
     STANDARD_AXIOMS,
     TheoremResult,
+    refused_theorem_diagnostics,
     settle_theorem,
     unproved_theorem_failure,
 )
@@ -431,6 +432,7 @@ class _LeanRun:
             if report is not None:
                 settle_theorem(theorem, report, failed_files)
         self.details["theorems"] = [t.as_dict() for t in self.theorems]
+        self.diagnostics += refused_theorem_diagnostics(self.theorems)
         self._refuse_unusable_statements()
         self.failures += [
             unproved_theorem_failure(t, self.lean, checker_ref) for t in self.theorems if not t.proved
@@ -468,6 +470,7 @@ class _LeanRun:
             raise GateAbort(Outcome.ERROR, f"the trusted Lean checker failed ({excerpt(message)})")
         why = excerpt(message, MAX_IMPORT_ERROR_CHARS)
         for theorem in self.theorems:
+            theorem.rule_id = "modules-clash"
             theorem.reason = f"the proof modules cannot be imported together: {why}"
 
     def _refuse_unusable_statements(self) -> None:
@@ -483,6 +486,8 @@ class _LeanRun:
         if self.vectors:
             self.vectors.pop("status_override", None)
             self.details["vectors"] = self.vectors
+        if abort.rule_id is not None:
+            self.diagnostics.append(Diagnostic(tool="lean", rule_id=abort.rule_id, severity="error", message=abort.summary))
         return self.result(abort.outcome, abort.summary)
 
     def _outcome(self) -> StageResult:
@@ -544,8 +549,9 @@ class _LeanRun:
     def _refuse_disagreeing_kernels(self, rejection: str) -> StageResult:
         disagreement = f"the two kernels disagree: {SECOND_KERNEL_NAME} rejects what Lean's kernel accepted ({rejection})"
         for theorem in self.theorems:
-            theorem.proved, theorem.reason = False, disagreement
+            theorem.proved, theorem.reason, theorem.rule_id = False, disagreement, "kernel-disagreement"
         self.details["theorems"] = [t.as_dict() for t in self.theorems]
+        self.diagnostics += refused_theorem_diagnostics(self.theorems)
         return self.result(Outcome.ERROR, f"{disagreement}, so no Lean theorem counts as proved")
 
     def _model_scope(self, version: str, axioms_used: list[str], opinion: SecondOpinion) -> str:

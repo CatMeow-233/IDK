@@ -291,6 +291,7 @@ def test_import_error_with_compiled_proofs_marks_every_theorem():
     stdout = json.dumps({"leanc": NONCE, "import_error": "import Forged failed"})
     assert run._judge_checker_run(proc(stdout), NONCE, ["P"]) == {}
     assert {t.reason for t in run.theorems} == {"the proof modules cannot be imported together: import Forged failed"}
+    assert {t.rule_id for t in run.theorems} == {"modules-clash"}
     assert not any(t.proved for t in run.theorems)
 
 
