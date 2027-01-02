@@ -7,9 +7,11 @@ from clang_tree_support import UNIT, problems_at_lines, syntax_tree
 from front_end_words_support import run_in
 from wp_support import make_project
 
-from leanc.backends.wp import run_wp
+from leanc.backends.wp import model_gaps, run_wp
 from leanc.backends.wp.argv import rte_flags
+from leanc.backends.wp.gate_state import WpGate
 from leanc.foundation.status import Outcome
+from leanc.rules.clang_tree import RefusedCode
 from leanc.rules.rte_gaps import (
     FROM_AN_ENUM, INTO_A_WIDER_UNSIGNED_TYPE, INTO_AN_ENUM, UNSIGNED_NEGATION, code_without_a_goal,
 )
@@ -49,8 +51,18 @@ FLOATING = ["enum mode f(double a) { return a; }", "side f(side a, double b) { a
 NEGATED_H = "/*@ requires 0 < a; assigns \\nothing; ensures \\result == 4294967296 - a; */\nunsigned below(unsigned a);\n"
 
 
+RULE_IDS = {
+    UNSIGNED_NEGATION: "unsigned-negation",
+    INTO_A_WIDER_UNSIGNED_TYPE: "widened-negative-value",
+    INTO_AN_ENUM: "conversion-to-an-enum",
+    FROM_AN_ENUM: "conversion-from-an-enum",
+}
+
+
 def _found(tmp_path, text: str, checks: tuple[str, ...] = CHECKS) -> list[str]:
-    return [gap.problem for gap in code_without_a_goal({UNIT: syntax_tree(tmp_path, DECLARATIONS + text)}, checks)]
+    gaps = code_without_a_goal({UNIT: syntax_tree(tmp_path, DECLARATIONS + text)}, checks)
+    assert [gap.rule_id for gap in gaps] == [RULE_IDS[gap.problem] for gap in gaps]
+    return [gap.problem for gap in gaps]
 
 
 @pytest.mark.usefixtures("needs_clang")
@@ -97,6 +109,15 @@ def _with_claimed_checks(tmp_path, checks: list[str], source: str):
     data["contract"]["safety"] = [{"id": "SAFE1", "text": "no wrap-around", "checks": checks}]
     ctx.spec = Spec.model_validate(data)
     return ctx
+
+
+def test_enum_types_that_cannot_be_read_are_a_gap(tmp_path, monkeypatch):
+    def refuse(*_):
+        raise RefusedCode("why")
+
+    monkeypatch.setattr(model_gaps, "code_without_a_goal", refuse)
+    gate = WpGate(_with_claimed_checks(tmp_path, ["conversion"], "unsigned below(unsigned a) { return a; }\n"))
+    assert model_gaps.gaps_in_code(gate, {}) == [(None, None, "the enum types cannot be read: why", "unread-enum-types")]
 
 
 def test_a_check_that_only_the_safety_clause_names_reaches_wp(tmp_path):

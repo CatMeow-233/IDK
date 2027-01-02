@@ -181,6 +181,7 @@ def test_the_gate_names_the_contract_of_a_range_that_cbmc_cannot_forget(tmp_path
     result = _sevens(tmp_path, ROWS_ON_THE_HEAP, "seen[1]")
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result)[0] is Reason.CONTRACT_REJECTED, result.summary
     assert f"{TALLY_SOURCE}:{SEVENS_LINE}: __CPROVER_object_upto(seen[1], ((last + 1) * 4))" in result.summary
+    assert "assigned-range" in {found.rule_id for found in result.diagnostics}
 
 
 def test_only_a_contract_with_a_range_needs_the_hook():

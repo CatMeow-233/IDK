@@ -85,6 +85,7 @@ def test_a_loop_whose_jump_would_be_lost_gives_no_verdict(tmp_path, needs_cbmc, 
     result = checked(tmp_path, SIMPLE[0] + function(SIMPLE[1]), SIMPLE[2], "c == n")
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
     assert result.summary.startswith(LOST_JUMP) and "src/tally.c:6 in tally_below()" in result.summary
+    assert [found.rule_id for found in result.diagnostics] == ["lost-jump"]
 
 
 def test_the_run_without_the_contracts_takes_a_wrong_success_away(tmp_path, needs_cbmc, monkeypatch):
@@ -94,6 +95,7 @@ def test_the_run_without_the_contracts_takes_a_wrong_success_away(tmp_path, need
     assert result.outcome is Outcome.INCONCLUSIVE and codes(result) == [Reason.GATE_INCONCLUSIVE]
     assert REFUTED.format(unwind=6) + "assertion c == n at harness/inductive.c:" in result.summary
     assert result.details["native_contradiction"] in result.summary
+    assert "refuted-without-contracts" in {found.rule_id for found in result.diagnostics}
 
 
 def test_a_do_loop_of_the_editable_code_is_told_what_to_write(tmp_path, needs_cbmc):

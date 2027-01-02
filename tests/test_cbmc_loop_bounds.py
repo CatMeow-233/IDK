@@ -174,6 +174,7 @@ def test_a_violation_beside_a_loop_that_is_not_shown_to_end_stays_a_counterexamp
     assert result.outcome is Outcome.FAIL and used_bounds(result) == {"verify": {"twice.0": 2}}
     assert failures(result) == {("main.assertion.1", "counterexample")}
     assert "smaller loop bounds than the approved ones (twice.0: 2)" in result.summary and "requires a re-approved spec" not in result.summary
+    assert "smaller-unwind-bound" in {found.rule_id for found in result.diagnostics}
 
 
 @pytest.mark.parametrize("status", ["UNKNOWN", "ERROR"])

@@ -224,6 +224,14 @@ def test_a_lost_const_without_a_constant_member_is_not_reported(tmp_path, needs_
     assert CONST_DROPPED not in {problem for _, problem in _found(tmp_path, PAIR + code)}
 
 
+def test_each_kind_of_gap_names_its_rule(tmp_path, needs_clang):
+    code = [
+        (DECLARATIONS + next(iter(USED_BIT_FIELDS.values()))[0], "wide-bit-field"),
+        (DECLARATIONS + next(iter(DROPPED_VOLATILE.values())), "dropped-volatile"),
+    ]
+    assert [[gap.rule_id for gap in unmodelled_code({UNIT: syntax_tree(tmp_path, text)})] for text, _ in code] == [[rule] for _, rule in code]
+
+
 def test_a_function_is_judged_by_the_body_that_its_unit_calls(tmp_path, needs_clang):
     caller = syntax_tree(tmp_path, "int g(int a); int h(int a); static int own(int a) { return a; }\n"
                                    "int f(int a) { return g(a) + g(a) + own(a) + own(a); }\n"

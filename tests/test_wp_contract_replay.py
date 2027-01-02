@@ -376,6 +376,7 @@ def test_a_disagreement_ends_the_pass_with_the_input_and_the_clause(fake_framac,
     assert res.outcome is Outcome.INCONCLUSIVE
     assert "the proof and the compiled program disagree: the call with a = 1" in res.summary and "include/add.h:5 false" in res.summary
     assert [failure.kind for failure in res.failures] == ["unproved"] and res.details["contract_replay"]["input"] == "a = 1"
+    assert [found.rule_id for found in res.diagnostics] == ["contract-run-disagrees"]
 
 
 def test_the_scope_says_what_the_runs_compared():

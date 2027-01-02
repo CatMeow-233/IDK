@@ -180,7 +180,7 @@ def test_a_smoke_test_refuted_by_a_prover_does_not_explain_a_lost_goal(fake_fram
 def test_unreachable_code_that_only_a_cpu_limited_run_reports_is_error(fake_framac):
     repeated = _with_unreachable_code(fake_run({SMOKE_GOAL: "unknown"}))
     res = _verdict_of(fake_framac, UNREFUTED, cpu_limited_runs=[repeated])
-    assert res.outcome is Outcome.ERROR and "covers other goals" in res.summary
+    assert res.outcome is Outcome.ERROR and "covers other goals" in res.summary and "smoke-run-of-other-goals" in {found.rule_id for found in res.diagnostics}
 
 
 def test_code_after_an_exhaustive_switch_is_reported_as_dead_code(tmp_path, needs_framac):

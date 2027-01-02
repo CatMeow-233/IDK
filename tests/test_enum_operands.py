@@ -273,11 +273,11 @@ def test_an_enum_type_that_names_its_underlying_type_is_an_error(tmp_path, decla
 
 
 def test_the_type_flags_and_the_preprocessing_standard_reach_clang(tmp_path):
-    ctx = enum_context(tmp_path, ("-Wall", "-funsigned-char", "-fno-common", "-ftrapv"))
+    ctx = enum_context(tmp_path, ("-Wall", "-funsigned-char", "-ftrapv"))
     result, runs = converted(ctx, "enum u { A, B };\nint f(enum u a) { return a + 1 > 1; }\n")
     assert isinstance(result, str) and len(runs) == 4
     for argv in runs:
-        assert {"-std=gnu11", "-funsigned-char", "-fno-common"} <= set(argv) and not {"-Wall", "-ftrapv"} & set(argv)
+        assert {"-std=gnu11", "-funsigned-char"} <= set(argv) and not {"-Wall", "-ftrapv"} & set(argv)
 
 
 @pytest.mark.parametrize("flag", ["-fstack-usage", "-fembed-bitcode", "-fembed-bitcode=marker"])

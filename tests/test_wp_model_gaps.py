@@ -13,7 +13,6 @@ from leanc.backends.wp.assumptions import NOT_CHECKED_BY_RTE, NOT_PROVED_CLAUSES
 from leanc.backends.wp.frama_c_warnings import (
     HARMLESS_WARNING_KEYS,
     HARMLESS_WP_MESSAGES,
-    RULE_OF_A_WARNING,
     UNREADABLE_CAST,
     WHAT_TO_DO,
     warning_gap,
@@ -204,11 +203,15 @@ def test_an_argument_that_keeps_its_size_and_a_speed_hint_are_harmless(warning, 
     assert (warning_gap(warning) is None) is harmless
 
 
-@pytest.mark.parametrize("text", ["Memory model hypotheses for function 'add': requires x", "No definition for 'level' interpreted as reads nothing"])
-def test_a_warning_with_a_known_remedy_names_it(text):
+@pytest.mark.parametrize(("text", "rule"), [
+    ("Memory model hypotheses for function 'add': requires x", "assumed-separation"),
+    ("No definition for 'level' interpreted as reads nothing", "undefined-logic"),
+    (UNREADABLE_CAST, "unreadable-cast"),
+])
+def test_a_warning_with_a_known_remedy_names_it(text, rule):
     advice = next(advice for sign, advice in WHAT_TO_DO.items() if sign in text)
     gap = warning_gap(f"[wp] src/impl.c:2: Warning: {text}")
-    assert gap.problem == f"[wp] {text}: {advice}" and gap.rule_id in RULE_OF_A_WARNING.values()
+    assert gap.problem == f"[wp] {text}: {advice}" and gap.rule_id == rule
 
 
 HYPOTHESES = "[wp] src/impl.c:2: Warning: Memory model hypotheses for function 'at': /*@ behavior wp_typed_nocast: {} */ int *at(int *p, int i);"

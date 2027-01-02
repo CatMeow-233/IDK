@@ -133,6 +133,7 @@ def test_the_bounded_gate_refuses_what_it_cannot_write_another_way(tmp_path, all
     result = run_cbmc(layout_project(tmp_path, source=tally_source(CHOSEN.format(all=all_of_it), "w_first(count) * 0"), harness=HARNESS))
     assert result.outcome is outcome, result.summary
     assert (TWO_NAMES.format(pointers="at in w_first()") in result.summary) == (outcome is not Outcome.PASS)
+    assert ("pointer-of-two-names" in {found.rule_id for found in result.diagnostics}) == (outcome is not Outcome.PASS)
 
 
 @pytest.mark.usefixtures("needs_toolchain")

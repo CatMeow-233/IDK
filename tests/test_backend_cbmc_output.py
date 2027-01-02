@@ -16,7 +16,7 @@ from leanc.backends.cbmc import (
     parse_cbmc_json,
     run_cbmc,
 )
-from leanc.backends.cbmc.execution import MEMORY_REMEDY
+from leanc.backends.cbmc.execution import MEMORY_REMEDY, TOO_MANY_OBJECTS
 from leanc.foundation.status import Outcome, Status
 
 
@@ -80,6 +80,15 @@ def test_undecided_properties_are_error(tmp_path):
     assert res.outcome is Outcome.ERROR
     assert "could not decide 2 property(ies)" in res.summary and "main.assertion.1 (ERROR)" in res.summary
     assert ("cbmc-error", "the solver stopped") in [(found.rule_id, found.message) for found in res.diagnostics]
+
+
+def test_too_many_objects_ask_for_more_object_bits(tmp_path):
+    text = f"{TOO_MANY_OBJECTS}: maximum number of objects is set to 2^n=256"
+    ctx = make_cbmc_project(tmp_path, src="mul_div", harness="mul_div_harness", function="mul_div")
+    _fake_tools(ctx, cbmc=_fake_cbmc(tmp_path, "cat @PAYLOAD@\nexit 6", json.dumps([{"messageType": "ERROR", "messageText": text}])))
+    res = run_cbmc(ctx)
+    assert res.outcome is Outcome.ERROR and "needs a larger verification.object_bits" in res.summary, res.summary
+    assert [(found.rule_id, found.message) for found in res.diagnostics] == [("object-bits", text)]
 
 
 def test_killed_by_signal_is_error(tmp_path):

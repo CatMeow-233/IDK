@@ -66,6 +66,7 @@ def test_forced_include_makes_the_cbmc_gate_inconclusive(tmp_path, needs_cbmc, e
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     assert entry in res.summary and FORCED_INCLUDE_GAP in res.summary
     assert res.details["compile_flags"]["forced_includes"] == [entry]
+    assert "forced-include" in {found.rule_id for found in res.diagnostics}
     refusal = static_flag_refusal(ctx.spec)
     assert entry in refusal and FORCED_INCLUDE_GAP in refusal and res.summary.count(entry) == 1
 

@@ -31,4 +31,4 @@ def incomplete_ranges(failed: Iterable[dict], contracts: Iterable[MatchedLoop]) 
     if all(result.get("property") != COMPLETENESS_CHECK for result in failed):
         return []
     listed = ", ".join(f"{contract.location}: {target.render()}" for contract, target in _ranges(contracts))
-    return [Finding(Reason.CONTRACT_REJECTED, INCOMPLETE + listed)]
+    return [Finding(Reason.CONTRACT_REJECTED, INCOMPLETE + listed, rule_id="assigned-range")]

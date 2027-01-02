@@ -35,8 +35,11 @@ INVARIANT_REPORT_END = "--- end invariant violation report ---"
 INVARIANT_FAILED_MARKER = "Invariant check failed"
 INVARIANT_REPORT_FIELDS = ("File:", "Condition:", "Reason:")
 MAX_INVARIANT_FIELD_CHARS = 300
+CBMC_ERROR_RULE = "cbmc-error"
+OUT_OF_MEMORY_RULE = "out-of-memory"
 INTERNAL_ERROR_RULE = "cbmc-internal-error"
 STOPPED_RUN_RULE = "cbmc-stopped-run"
+FAULTS_OF_CBMC = frozenset({CBMC_ERROR_RULE, OUT_OF_MEMORY_RULE, INTERNAL_ERROR_RULE, STOPPED_RUN_RULE})
 MEMORY_REMEDY = (
     "use fewer or shorter nondet_ inputs in the harness or a smaller unwind, then raise memory_mb. Four things cost most, where the program "
     "does them: a copy whose size or place is no constant into an object of more than a few hundred bytes (verify with a smaller size "
@@ -254,7 +257,7 @@ def _killed_problem(
     if out_of_memory or signal_number in SIGNALS_HINTING_OUT_OF_MEMORY:
         hint = f" (possibly out of memory: verification.memory_mb={verification.memory_mb})"
     return ToolProblem(
-        Outcome.ERROR, f"{what} was killed by {_signal_name(signal_number)}{hint}", error_diagnostics(output, "cbmc-error")
+        Outcome.ERROR, f"{what} was killed by {_signal_name(signal_number)}{hint}", error_diagnostics(output, CBMC_ERROR_RULE)
     )
 
 
@@ -276,7 +279,7 @@ def _missing_section_problem(what: str, run: CbmcRun, expect: ExpectedSection) -
     if frontend is not None:
         kind, rule = frontend.kind, frontend.rule
     else:
-        kind, rule = f"produced no {expect} (exit code {run.proc.exit_code})", "cbmc-error"
+        kind, rule = f"produced no {expect} (exit code {run.proc.exit_code})", CBMC_ERROR_RULE
     return ToolProblem(
         Outcome.ERROR,
         _with_excerpt(f"{what} {kind}", messages_excerpt(run.output, run.proc.stderr)),
@@ -320,7 +323,7 @@ def tool_problem(run: CbmcRun, limits: Limits, ctx: BackendContext, *, expect: E
             Outcome.ERROR,
             f"{what} ran out of memory (verification.memory_mb={verification.memory_mb}); {MEMORY_REMEDY}: "
             f"{messages_excerpt(output, proc.stderr)}",
-            error_diagnostics(output, "out-of-memory"),
+            error_diagnostics(output, OUT_OF_MEMORY_RULE),
         )
     if output.parse_error:
         return ToolProblem(
@@ -329,7 +332,7 @@ def tool_problem(run: CbmcRun, limits: Limits, ctx: BackendContext, *, expect: E
                 f"{what} produced unparsable JSON output ({output.parse_error}; exit code {proc.exit_code})",
                 messages_excerpt(output, proc.stderr),
             ),
-            error_diagnostics(output, "cbmc-error"),
+            error_diagnostics(output, CBMC_ERROR_RULE),
         )
     if section is None:
         return _missing_section_problem(what, run, expect)

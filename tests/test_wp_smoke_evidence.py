@@ -133,6 +133,7 @@ def test_a_repeated_run_that_covers_other_goals_is_error(fake_framac, repeated):
 def test_a_repeated_run_over_another_text_is_error(fake_framac, outcome):
     res = _verify(fake_framac, fake_run({SMOKE_GOAL: "unknown"}, **outcome))
     assert res.outcome is Outcome.ERROR and "read another text" in res.summary
+    assert [found.rule_id for found in res.diagnostics] == ["smoke-run-of-another-text"]
 
 
 @pytest.mark.parametrize(

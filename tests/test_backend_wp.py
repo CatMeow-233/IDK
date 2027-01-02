@@ -357,20 +357,28 @@ def test_fake_goal_is_proved_only_if_it_is_valid_and_passed(fake_framac, passed,
 
 
 @pytest.mark.parametrize(
-    ("function", "contract", "why"),
+    ("function", "contract", "why", "rules"),
     [
-        ("helper", ContractApplication(True, ""), "no proof obligation for add()"),
-        ("add", ContractApplication(False, "ensures"), "the approved contract was not applied to add() (no ensures goal for it)"),
+        ("helper", ContractApplication(True, ""), "no proof obligation for add()", ("no-smoke-test", "no-proof-obligation")),
+        ("add", ContractApplication(False, "ensures"), "the approved contract was not applied to add() (no ensures goal for it)", ("no-smoke-test",)),
     ],
 )
-def test_proved_goals_that_leave_out_the_contract_or_the_target_are_no_proof(function, contract, why):
+def test_proved_goals_that_leave_out_the_contract_or_the_target_are_no_proof(function, contract, why, rules):
     evidence = ProofEvidence(
         target="add", tally=tally_goals([fake_goal("ensures", function=function)], target="add", snapshot="/s", share=None),
         console=ConsoleSummary(proved=1, total=1), failures=[], missing_specification=[], model_gaps=[],
         contract=contract, require_termination=False, provers=["alt-ergo"],
     )
     verdict = final_verdict(evidence)
-    assert verdict.outcome is Outcome.INCONCLUSIVE and why in verdict.summary
+    assert verdict.outcome is Outcome.INCONCLUSIVE and why in verdict.summary and verdict.rule_ids == rules
+
+
+def test_fake_define_that_the_shell_of_the_preprocessor_would_read_stops_the_gate(fake_framac):
+    ctx = fake_framac(PASSING, PASS_CONSOLE)
+    ctx.spec.compile.defines = ["LIMIT=$HOME"]
+    res = run_wp(ctx)
+    assert res.outcome is Outcome.ERROR and "'LIMIT=$HOME' cannot be passed safely" in res.summary
+    assert [found.rule_id for found in res.diagnostics] == ["frama-c-shell-text"]
 
 
 def test_fake_error_on_the_console_counts_although_frama_c_exits_with_0(fake_framac):

@@ -18,8 +18,10 @@ from leanc.backends.cbmc.bodiless import (
 from leanc.backends.cbmc.compile_flags import FORCED_INCLUDE_RULE_ID, forced_include_reasons
 from leanc.backends.cbmc.evaluation_order import RULE_OF_A_FAILURE
 from leanc.backends.cbmc.execution import (
+    CBMC_ERROR_RULE,
     MAX_LISTED_ITEMS,
     MEMORY_REMEDY,
+    OUT_OF_MEMORY_RULE,
     TOOL,
     CbmcRun,
     error_diagnostics,
@@ -365,7 +367,7 @@ def undecided_verdict(gate: CbmcGate, tally: PropertyTally, verify_run: CbmcRun)
     names = ", ".join(f"{result.get('property')} ({result.get('status')})" for result in tally.undecided[:MAX_LISTED_ITEMS])
     excerpt = messages_excerpt(verify_run.output, verify_run.proc.stderr)
     out_of_memory = ran_out_of_memory(verify_run)
-    gate.diagnostics.extend(error_diagnostics(verify_run.output, "out-of-memory" if out_of_memory else "cbmc-error"))
+    gate.diagnostics.extend(error_diagnostics(verify_run.output, OUT_OF_MEMORY_RULE if out_of_memory else CBMC_ERROR_RULE))
     memory_mb = gate.ctx.spec.verification.memory_mb
     head = f"CBMC ran out of memory (verification.memory_mb={memory_mb}) and " if out_of_memory else "CBMC "
     return gate.finish(

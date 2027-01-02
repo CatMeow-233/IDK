@@ -152,5 +152,6 @@ def test_the_inductive_gate_names_an_atomic_built_in_of_the_harness_and_passes_t
 def test_the_inductive_gate_names_a_fence_that_the_harness_reaches_and_passes_one_that_it_does_not(tmp_path, fence):
     reached = inductive_outcome(tmp_path / "reached", LOOP.replace("@", f"c = c + 1; {fence}"), CONTRACT)
     assert reached.outcome is Outcome.INCONCLUSIVE and f"{REACHED_FENCE}: src/tally.c:7: {fence.partition('(')[0]}" in reached.summary
+    assert [found.rule_id for found in reached.diagnostics] == ["reached-fence"]
     beside = inductive_outcome(tmp_path / "beside", f"{LOOP.replace('@', 'c = c + 1')}void publish(int c) {{ {fence}; }}\n", CONTRACT)
     assert beside.outcome is Outcome.PASS, beside.summary

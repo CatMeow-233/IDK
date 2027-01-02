@@ -54,6 +54,7 @@ def test_no_probes_is_inconclusive(tmp_path, needs_cbmc):
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.INCONCLUSIVE
     assert "no LEANC_REACH probes" in res.summary and "vacuity cannot be checked" in res.summary
+    assert [found.rule_id for found in res.diagnostics] == ["vacuity-unchecked"]
     assert res.details["vacuity"]["status"] == "unchecked"
     assert len(checking_runs(res)) == 1
     assert not any(VACUITY_FLAG in invocation.argv for invocation in res.invocations)
@@ -67,6 +68,7 @@ def test_vacuity_check_disabled_is_inconclusive(tmp_path, needs_cbmc):
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.INCONCLUSIVE
     assert "vacuity check disabled in spec; cannot exclude vacuous verification" in res.summary
+    assert [found.rule_id for found in res.diagnostics] == ["vacuity-unchecked"]
     assert res.details["vacuity"]["status"] == "disabled"
     assert len(checking_runs(res)) == 1
     assert not any(VACUITY_FLAG in invocation.argv for invocation in res.invocations)

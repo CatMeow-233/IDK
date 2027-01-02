@@ -208,7 +208,7 @@ def test_malloc_may_fail_is_rejected(tmp_path):
     context = tally_context(tmp_path, data=tally_spec_data(malloc_may_fail=True))
     context.tools = measured_toolchain()
     build = build_inductive(context)
-    assert build.problem.outcome is Outcome.ERROR and "malloc_may_fail" in build.problem.summary
+    assert build.problem.outcome is Outcome.ERROR and _rules(build) == ["malloc-may-fail"]
 
 
 def test_spec_without_inductive_section_is_a_tool_error(tmp_path):

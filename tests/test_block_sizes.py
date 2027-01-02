@@ -163,6 +163,7 @@ def test_a_block_of_a_wrong_size_never_gives_a_verdict(tmp_path, needs_cbmc, nee
     monkeypatch.setattr(model_choice, "BLOCKS_OF_BYTES", model_choice.BLOCKS_OF_ELEMENTS)
     result = run_cbmc(replay_project(tmp_path, SIMPLE, source))
     assert (result.outcome, result.summary, result.failures) == (Outcome.ERROR, WRONG_BLOCK_SIZE, [])
+    assert [found.rule_id for found in result.diagnostics] == ["heap-block-size"]
 
 
 def _gate_with_changed_verify_runs(tmp_path, monkeypatch, source: str, change: Callable[[CbmcRun], CbmcRun]) -> StageResult:

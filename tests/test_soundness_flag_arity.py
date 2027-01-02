@@ -55,6 +55,7 @@ def test_entry_that_takes_the_next_entry_as_its_value_is_an_integrity_error(exam
     assert result.outcome is Outcome.ERROR and result.status is Status.TOOL_ERROR, result.summary
     assert result.details["flag_arity"]["separate_value"] == [flags[0]]
     assert f"compile.flags entry '{flags[0]}' takes the next entry as its value" in result.summary
+    assert "flag-arity" in {found.rule_id for found in result.diagnostics}
 
 
 def test_dangling_option_cannot_hide_a_define_from_the_stack_checks(example_copy, needs_clang, tmp_path):
