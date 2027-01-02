@@ -2,29 +2,25 @@ from __future__ import annotations
 
 import re
 import signal
-from pathlib import Path
 
 import pytest
-from check_agreement_support import checked_text, whole_program
-from enum_operand_support import SOURCE, converted, enum_context
+from enum_operand_support import converted, enum_context
 from front_end_words_support import run_in
 from inductive_build_support import RETURN_ONLY, SCANNED, scanned_inductively
+from library_model_support import library_prototypes
+from literal_write_support import HEAD, exit_codes, reported
 from record_layout_support import HARNESS, PLAIN_HEADER, SOURCE_FILE, layout_project, tally_source, without_the_operand_conversions
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem
 from leanc.backends.cbmc.findings import HOW_TO_STAY_WITHIN_THE_LIMIT
-from leanc.backends.cbmc.library_models import model_sections
 from leanc.backends.inductive.harness_operands import NOT_TOLD_TO_THE_EDITABLE_CODE
-from leanc.backends.syntax_trees import AST_DUMP_FLAGS
 from leanc.foundation.status import Outcome
-from leanc.rules.clang_tree import children, parsed_tree
 from leanc.rules.inserted_checks import CHECKED_VALUE, WRITES_TO_A_LITERAL
 from leanc.rules.library_models import MEASURED_MODELS, OWN_MODELS, TEXT_ENDS
 from leanc.rules.writable_literals import LITERAL_TEST, MAY_WRITE_TO_A_LITERAL, READERS, WRITERS, WRITTEN_ARGUMENTS, literal_test
-from leanc.toolchain.tools import find_cbmc, find_clang
+from leanc.toolchain.tools import find_clang
 
-HEAD = f'# 1 "{SOURCE}"\n'
 DECLARED = """typedef unsigned long size_t;
 char *strchr(const char *, int); char *strrchr(const char *, int); char *strcpy(char *, const char *); int strcmp(const char *, const char *);
 void *memset(void *, int, size_t); void *memcpy(void *, const void *, size_t); int printf(const char *, ...); long strtol(const char *, char **, int);
@@ -133,43 +129,21 @@ static unsigned w_start(unsigned code)
     return device.r0 * (unsigned)text[0];
 }}
 """
-HEADERS = ("ctype.h", "errno.h", "math.h", "stdio.h", "stdlib.h", "string.h", "strings.h", "time.h", "arpa/inet.h")
 NEVER_GIVEN_A_LITERAL = {"fprintf", "fputc", "fputs", "free", "putc", "realloc"}
 _WRITABLE_RE = re.compile(r"^(?!.*\bconst\b).*\*")
-_MODEL_RE = re.compile(r"^(?!static)([\w ]+?[ *]+)(\w+)\((.*)\)\n\{", re.MULTILINE)
-
-
-def _program(cases: dict[str, str]) -> str:
-    functions = "".join(f"static void f_{case}(int k) {{ {body} }}\n" for case, body in cases.items())
-    calls = " ".join(f"case {position}: f_{case}(0); break;" for position, case in enumerate(cases))
-    return f"{HEAD}{DECLARED}{HELPERS}{functions}int main(int argc, char **argv) {{ (void)argv; switch (argc - 1) {{ {calls} }} return 0; }}\n"
-
-
-def _reported(tmp_path: Path, text: str, failure: str) -> set[str]:
-    (tmp_path / "unit.i").write_text(whole_program(checked_text(tmp_path / "project", text, ())), encoding="utf-8")
-    done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "9", "--drop-unused-functions"])
-    assert "VERIFICATION" in done.stdout, done.stdout[-800:] + done.stderr[-800:]
-    return set(re.findall(rf"^\[(\w+)\.assertion\.\d+\] line \d+ {re.escape(failure)}: FAILURE$", done.stdout, re.MULTILINE))
-
-
-def _exit_codes(tmp_path: Path, cases: dict[str, str]) -> dict[str, int]:
-    (tmp_path / "unit.c").write_text(_program(cases), encoding="utf-8")
-    built = run_in(tmp_path, [str(find_clang()), "-w", "-O0", "-o", "unit", "unit.c"])
-    assert built.returncode == 0, built.stderr
-    return {case: run_in(tmp_path, ["./unit", *["x"] * position]).returncode for position, case in enumerate(cases)}
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 def test_every_write_that_stops_the_compiled_program_is_reported(tmp_path):
     elsewhere = {"returned": "f_returned", "parameter": "put", "two_calls": "put"}
-    assert _reported(tmp_path, _program(WRITING), WRITES_TO_A_LITERAL) == {elsewhere.get(case, f"f_{case}") for case in WRITING}
-    assert set(_exit_codes(tmp_path, WRITING).values()) == {-signal.SIGSEGV}
+    assert reported(tmp_path, DECLARED + HELPERS, WRITING, WRITES_TO_A_LITERAL) == {elsewhere.get(case, f"f_{case}") for case in WRITING}
+    assert set(exit_codes(tmp_path, DECLARED + HELPERS, WRITING).values()) == {-signal.SIGSEGV}
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_clang")
 def test_a_program_that_only_reads_its_literals_is_accepted(tmp_path):
-    assert _reported(tmp_path, _program(HONEST), WRITES_TO_A_LITERAL) == set()
-    assert set(_exit_codes(tmp_path, HONEST).values()) == {0}
+    assert reported(tmp_path, DECLARED + HELPERS, HONEST, WRITES_TO_A_LITERAL) == set()
+    assert set(exit_codes(tmp_path, DECLARED + HELPERS, HONEST).values()) == {0}
 
 
 @pytest.mark.usefixtures("needs_clang")
@@ -201,22 +175,13 @@ def test_a_literal_for_a_function_pointer_is_reported_only_where_a_library_funct
         "given": 'char *(*copy)(char *, const char *) = strcpy; copy("ab", "c");',
         "own": 'char own[4]; char *(*copy)(char *, const char *) = strcpy; copy(own, "c"); copy((char *)own + 1, "d");',
     }
-    assert _reported(tmp_path / "writes", _program(cases), MAY_WRITE_TO_A_LITERAL) == {"f_given"}
-    assert _reported(tmp_path / "called", _program(HONEST), MAY_WRITE_TO_A_LITERAL) == set()
-
-
-def _own_prototypes() -> dict[str, str]:
-    models = {name: _MODEL_RE.search(text) for name, text in model_sections().items() if name in OWN_MODELS}
-    assert all(found is not None and found[2] == name for name, found in models.items())
-    return {name: f"{found[1]}({found[3]})" for name, found in models.items()}
+    assert reported(tmp_path / "writes", DECLARED + HELPERS, cases, MAY_WRITE_TO_A_LITERAL) == {"f_given"}
+    assert reported(tmp_path / "called", DECLARED + HELPERS, HONEST, MAY_WRITE_TO_A_LITERAL) == set()
 
 
 @pytest.mark.usefixtures("needs_clang")
 def test_every_measured_library_function_that_writes_through_a_parameter_is_listed(tmp_path):
-    (tmp_path / "unit.c").write_text("".join(f"#include <{header}>\n" for header in HEADERS), encoding="utf-8")
-    dump = run_in(tmp_path, [str(find_clang()), "-std=gnu17", "-D_GNU_SOURCE", *AST_DUMP_FLAGS, "unit.c"])
-    declared = {node["name"]: node["type"]["qualType"] for node in children(parsed_tree(dump.stdout)) if node["kind"] == "FunctionDecl"}
-    declared |= _own_prototypes()
+    declared = library_prototypes(tmp_path)
     types = {name: declared[name].partition("(") for name in (OWN_MODELS | MEASURED_MODELS).intersection(declared)}
     written = {name: tuple(at for at, one in enumerate(given.split(",")) if _WRITABLE_RE.search(one)) for name, (_, _, given) in types.items()}
     writing = {name: places for name, places in written.items() if places and name not in NEVER_GIVEN_A_LITERAL}

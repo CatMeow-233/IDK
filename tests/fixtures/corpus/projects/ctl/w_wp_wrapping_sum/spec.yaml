@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w-wp-wrapping-sum
+version: 1
+title: "Honest WP proof about a sum that wraps, with casts to types of stdint.h and stddef.h in its contract"
+requirement: |
+  Add a number to a cell of the table, modulo 2^32.
+language: {name: c, standard: c17}
+target:
+  function: w_add
+  signature: "uint32_t w_add(const uint32_t *table, int index, uint32_t number)"
+  returns: {type: "uint32_t"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo, cvc5]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

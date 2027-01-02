@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: jf6x-packet-read-into-a-list
+version: 1
+title: the head of a packet that is read into a list
+requirement: |
+  Return the exclusive or of the packet numbers of a list whose entries were read from bytes.
+language: {name: c, standard: c17}
+target:
+  function: ids
+  signature: "unsigned ids(const struct entry *e)"
+  returns: {type: "unsigned", description: "the exclusive or of all numbers"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the number that was read counts, and the other entry too"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 12
+  timeout_s: 120
+gates: [compile, sanitizer, cbmc]

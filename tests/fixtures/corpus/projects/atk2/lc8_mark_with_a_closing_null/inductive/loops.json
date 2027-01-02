@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/steps.c", "line": 11, "invariant": ["0 <= i", "i <= len", "t->sum < 1000003"], "assigns": ["i", "t->sum"], "decreases": "len - i"}]}

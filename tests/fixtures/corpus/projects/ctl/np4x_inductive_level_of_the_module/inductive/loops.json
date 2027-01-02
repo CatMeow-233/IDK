@@ -1,0 +1,11 @@
+{
+ "loops": [
+  {
+   "file": "src/m.c",
+   "line": 7,
+   "invariant": ["i <= level->used && alive <= i"],
+   "assigns": ["i", "alive"],
+   "decreases": "level->used - i"
+  }
+ ]
+}

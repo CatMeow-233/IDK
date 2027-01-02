@@ -65,7 +65,7 @@ FORMS = [
 ]
 RESIDUAL_SIGN_READS = {
     "typeof an operand": "int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; }",
-    "size of a variable-length array": "int f(enum u a) { int v[a + 1L]; return sizeof v > 8; }",
+    "size of a variable-length array": "int f(enum u a) { int v[a + 1L]; v[0] = 1; return v[0]; }",
     "type selection": "int f(enum u a) { return _Generic(a, unsigned: 1, int: 2); }",
     "function no other code calls": "static int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; }",
     "C99 inline function": "inline int f(enum u a) { __typeof__(a - 1) d = a - 1; return d < 0; } int g(enum u a) { return f(a); }",
@@ -93,7 +93,7 @@ READ_DIFFERENTLY = {
 }
 DEFINED_IN_AN_EXPRESSION_OR_A_PARAMETER = {
     "enum { A, B }": "int f(int x) { return (enum { A, B })x - 1 > 0; }",
-    "enum u { A, B }": "int f(int x) { return sizeof(enum u { A, B }) + ((enum u)x - 1 > 0); }",
+    "enum u { A, B }": "int f(int x) { return sizeof(enum u { A, B }) + (x > A); }",
     "enum __attribute__((packed)) { A, B }": "int f(int x) { return (enum __attribute__((packed)) { A, B })x; }",
     "enum u : short { A }": "int f(int x) { return (enum u : short { A })x; }",
     "enum <% A, B %>": "int f(int x) { return (enum <% A, B %>){x} - 1 > 0; }",

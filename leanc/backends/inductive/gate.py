@@ -2,24 +2,33 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import chain
 from typing import Any
 
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
+from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUES, arbitrary_values, no_certain_answer
 from leanc.backends.cbmc.assumptions import native_replay_statement
 from leanc.backends.cbmc.cost import cost_figures
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
 from leanc.backends.cbmc.flag_effects import static_flag_refusal
+from leanc.backends.cbmc.harness_assertions import switched_off_in_the_harness
+from leanc.backends.cbmc.insertions import PointerChecks
+from leanc.backends.cbmc.known_objects import SecondRun
 from leanc.backends.cbmc.library_models import BLOCKS_OF_BYTES_NOTE, WRONG_BLOCK_SIZE, beside_the_block_sizes
 from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL, DETAIL_KEY, CheckedHarness, replay_harness, start_replay_build
-from leanc.backends.cbmc.properties import tally_properties
+from leanc.backends.cbmc.output import PROPERTY_HOLDS
+from leanc.backends.cbmc.properties import CLAIMS_DETAIL, tally_properties
 from leanc.backends.cbmc.second_solver import how_it_ran, solver_name, solver_statements
 from leanc.backends.cbmc.symbol_names import misread_names
-from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, pointers_made_from_integers, unknown_pointer_diagnostic
+from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL, Proof, pointers_made_from_integers, unknown_pointer_diagnostic
+from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.trace import steps_of
-from leanc.backends.inductive.build import InductiveBuild, build_inductive
+from leanc.backends.inductive.bounded_look import LOOK_DETAIL, look_without_contracts, shown_refutations
+from leanc.backends.inductive.build import build_inductive
+from leanc.backends.inductive.build_result import InductiveBuild
 from leanc.backends.inductive.checks import (
+    claims_of_the_approved_files,
     harness_assertion_counts,
     harness_rule_problem,
     missing_assertions_problem,
@@ -41,8 +50,9 @@ from leanc.backends.inductive.library_calls import allocators_left
 from leanc.backends.inductive.lost_accesses import lost_access_problem
 from leanc.backends.inductive.preprocess import approved_harness_problem
 from leanc.backends.inductive.probes import expected_probes, is_probe, judge_probes
-from leanc.backends.inductive.problems import STAGE, BuildProblem, tool_error
+from leanc.backends.inductive.problems import STAGE, BuildProblem, inconclusive, of_the_tool, tool_error
 from leanc.backends.inductive.program import BuildMode
+from leanc.backends.inductive.remedies import in_the_words_of_the_code, with_remedies
 from leanc.backends.inductive.runs import (
     INDUCTIVE_CHECKS,
     CheckedRun,
@@ -59,6 +69,9 @@ from leanc.foundation.inductive_scope import SUBOBJECT_GAP_SHORT
 from leanc.foundation.models import Diagnostic, StageResult, ToolInvocation
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, outcome_to_status
+from leanc.rules.inserted_checks import KNOWN_OBJECT
+from leanc.rules.pointer_bytes import copied_pointers
+from leanc.rules.pointer_stores import LostStore
 from leanc.toolchain.context import BackendContext
 
 TOOL = "cbmc"
@@ -83,6 +96,7 @@ class _Runs:
     property_classes: dict[str, int] = field(default_factory=dict)
     checks: list[dict] = field(default_factory=list)
     probes: list[dict] = field(default_factory=list)
+    refuted: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -96,6 +110,8 @@ class _Gate:
     findings: list[Finding] = field(default_factory=list)
     runs: _Runs = field(default_factory=_Runs)
     misread_names: dict[str, list[Diagnostic]] = field(default_factory=dict)
+    exact_stores: frozenset[LostStore] = frozenset()
+    in_the_harness: list[str] = field(default_factory=list)
 
     def absorb_build(self, build: InductiveBuild) -> None:
         self.build = build
@@ -107,6 +123,7 @@ class _Gate:
                 "functions": list(self.ctx.spec.inductive.functions) if self.ctx.spec.inductive else [],
                 "harness_assumptions": list(build.harness_assumptions),
                 "check_classes": list(INDUCTIVE_CHECKS),
+                CLAIMS_DETAIL: None,
                 "raw": {},
                 "cost": {},
                 "solver": {},
@@ -117,7 +134,8 @@ class _Gate:
     def record_approved_file_problems(self, dependent: BuildProblem | None) -> None:
         harness = self.ctx.spec.inductive.harness
         in_the_harness = [call for call in self.build.refused_calls if call.location and call.location.file == harness]
-        self.details[APPROVED_FILE_PROBLEMS] = [*(call.describe() for call in in_the_harness), *self.misread_names]
+        loops = self.build.problem.in_the_harness if self.build.problem else ()
+        self.details[APPROVED_FILE_PROBLEMS] = [*(call.describe() for call in in_the_harness), *loops, *self.misread_names, *self.in_the_harness]
         harness_tree = self.build.trees[-1:] if self.details.get(UNKNOWN_POINTERS_DETAIL) else ()
         made = sorted(set(pointers_made_from_integers(harness_tree)))
         self.details[APPROVED_FILE_PROBLEMS] += [unknown_pointer_diagnostic(made).message] if made else []
@@ -144,7 +162,7 @@ class _Gate:
         self.details[STAGE_REASON_CODES_DETAIL] = [] if outcome is Outcome.PASS else reason_codes(self.findings)
         self.details["cbmc_version"] = self.runs.version
         self.details["unwind"] = self.runs.unwind or None
-        inputs = ScopeInputs(self.runs.unwind, self.runs.version, self.runs.platform, self.runs.loops)
+        inputs = ScopeInputs(self.runs.unwind, self.runs.version, self.runs.platform, self.runs.loops, self.details[CLAIMS_DETAIL])
         if self.ctx.spec.inductive is not None:
             self.details["scope"] = scope_details(self.ctx, self.build, inputs, self.runs.property_classes)
         if outcome is Outcome.PASS:
@@ -153,7 +171,7 @@ class _Gate:
             self.details["assumptions"] = [*statements, replayed, *solver_statements(self.details["solver"])]
         else:
             self.details["assumptions"] = no_claim_statements(outcome)
-        return StageResult(
+        result = StageResult(
             stage=STAGE,
             outcome=outcome,
             status=outcome_to_status(STAGE, outcome),
@@ -164,12 +182,15 @@ class _Gate:
             details=self.details,
             duration_s=round(time.monotonic() - self.started, 3),
         )
+        return in_the_words_of_the_code(result, self.build.names)
 
-    def stop(self, problem: BuildProblem) -> StageResult:
+    def stop(self, problem: BuildProblem, of_the_harness: BuildProblem | None = None) -> StageResult:
         earlier = list(self.findings)
         if GENERIC_REASONS.get(problem.outcome) is not problem.reason:
             self.findings.insert(0, Finding(problem.reason, problem.describe(), problem.location))
-        summary = problem.describe() + (ALSO + findings_summary(earlier) if earlier else "")
+        types = f" ({'; '.join(self.build.names.types_in_conflict)})" if self.build.names.types_in_conflict and problem.outcome is Outcome.ERROR else ""
+        summary = problem.describe() + types + (ALSO + findings_summary(earlier) if earlier else "")
+        summary += "" if of_the_harness is None else ALSO + of_the_harness.describe()
         return self.finish(problem.outcome, summary)
 
     def harness_text(self) -> str:
@@ -205,6 +226,7 @@ class _Gate:
             "undecided": len(tally.undecided),
             "unwinding_assertions": tally.unwinding_total,
         }
+        self.details[CLAIMS_DETAIL] = claims_of_the_approved_files(results, self.ctx.spec.sources.editable)
         self.details["harness_assertions"] = {"in_source": in_source, "cbmc_properties": listed}
         for problem in (
             undecided_problem(tally),
@@ -217,16 +239,25 @@ class _Gate:
         evidence = loop_evidence(results, self.build.contracts, harness)
         if evidence.problem is not None and evidence.problem.outcome is Outcome.ERROR:
             return evidence.problem
-        self.runs.loops = dict(evidence.loops)
+        self.runs.loops = evidence.loops
         if evidence.problem is not None:
             self.findings.append(Finding(evidence.problem.reason, evidence.problem.describe()))
         unmodelled = unmodelled_functions(checked.run.output, self.build.bodiless)
         self.details["unmodelled_bodiless"] = unmodelled
         self.findings += incomplete
         failed = [result for result in not_holding(results) if result.get("property") != COMPLETENESS_CHECK]
-        self.findings += property_findings(failed, frozenset(unmodelled), checked.run.raw_ref)
+        self.findings += with_remedies(property_findings(failed, frozenset(unmodelled), checked.run.raw_ref), self.build)
         self.findings += callee_findings(unmodelled)
+        self.find_arbitrary_values(checked)
         return None
+
+    def find_arbitrary_values(self, checked: CheckedRun) -> None:
+        values = arbitrary_values(checked.run.output.messages)
+        found = Finding(Reason.GATE_INCONCLUSIVE, no_certain_answer(values), values[0].location) if values else None
+        if found is not None and found not in self.findings:
+            self.details[ARBITRARY_VALUES] = [value.describe() for value in values]
+            self.findings.append(found)
+            self.in_the_harness += [found.detail] * any(value.location and value.location.file == self.ctx.spec.inductive.harness for value in values)
 
     def vacuity(self, steps: ToolSteps) -> BuildProblem | None:
         build = self.build
@@ -253,6 +284,7 @@ class _Gate:
         if judgement.problem is not None:
             return judgement.problem
         self.findings += judgement.findings
+        self.find_arbitrary_values(checked)
         return None
 
     def check(self, steps: ToolSteps) -> BuildProblem | None:
@@ -282,24 +314,67 @@ class _Gate:
     def check_programs(self, steps: ToolSteps) -> BuildProblem | None:
         start_vacuity(steps, self.build.vacuity.instrumented, self.runs.unwind)
         if not self.findings:
-            start_replay_build(self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.limits)
+            start_replay_build(
+                self.ctx, STAGE, self.ctx.spec.inductive.harness, self.build.harness_view, self.build.reach_sites, self.build.limits
+            )
         lost = self.lost_access(steps, self.build)
-        if lost is not None and lost.outcome is Outcome.INCONCLUSIVE and not self.findings:
-            with_checks = build_inductive(self.ctx, pointer_checks=True, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
-            if with_checks.built and self.lost_access(steps, with_checks) is None:
-                self.absorb_build(with_checks)
-                lost = None
-        return lost or self.verify(steps) or self.vacuity(steps)
+        if lost is not None and lost.lost_stores and not self.findings:
+            lost = self.build_again(steps, PointerChecks.NONE, lost)
+        copied = copied_pointers(self.build.trees)
+        if lost is None and not copied.exist:
+            return self.verify(steps) or self.vacuity(steps)
+        refusal = lost or inconclusive(Reason.GATE_INCONCLUSIVE, unknown_pointer_diagnostic(copied.listed(), are_copied=True).message)
+        if refusal.outcome is not Outcome.INCONCLUSIVE or refusal.lost_stores or self.findings:
+            return refusal
+        second = SecondRun.of(copied, is_refused=lost is not None, may_be_cut=not copied.names)
+        diagnostics = list(self.diagnostics)
+        for checks in second.ways:
+            self.findings, self.diagnostics, self.runs = [], list(diagnostics), _Runs(self.runs.unwind)
+            self.in_the_harness, self.details[ARBITRARY_VALUES] = [], []
+            still_lost = self.build_again(steps, checks, refusal, are_checked=second.proof is not Proof.BESIDE_A_CUT_POINTER)
+            if still_lost is None:
+                problem = self.verify(steps)
+                if problem is not None or checks is second.ways[-1] or all(map(_knows_the_object, self.runs.checks)):
+                    return problem or self.vacuity(steps)
+            elif still_lost.lost_stores:
+                refusal = still_lost
+        return refusal
 
-    def lost_access(self, steps: ToolSteps, build: InductiveBuild) -> BuildProblem | None:
-        return lost_access_problem(steps, build.verify.instrumented, self.runs.unwind, build.trees)
+    def build_again(self, steps: ToolSteps, checks: PointerChecks, lost: BuildProblem, *, are_checked: bool = False) -> BuildProblem | None:
+        while True:
+            self.exact_stores |= lost.lost_stores
+            build = build_inductive(self.ctx, checks, self.exact_stores, blocks_of_bytes=BLOCKS_OF_BYTES_NOTE in self.details["notes"])
+            found = self.lost_access(steps, build, are_checked=are_checked) if build.built else lost
+            if found is None:
+                self.absorb_build(build)
+            if found is None or found.lost_stores <= self.exact_stores:
+                return found
+            lost = found
+
+    def lost_access(self, steps: ToolSteps, build: InductiveBuild, *, are_checked: bool = False) -> BuildProblem | None:
+        program, unwind = build.verify.instrumented, self.runs.unwind
+        return lost_access_problem(
+            steps, program, unwind, build.trees, build.tables, names=build.names, are_checked=are_checked, has_exact_stores=bool(self.exact_stores)
+        )
+
+    def look_without_the_contracts(self, steps: ToolSteps) -> None:
+        unwind = self.ctx.spec.verification.unwind
+        look = look_without_contracts(steps, self.build.verify.linked, unwind)
+        self.details[LOOK_DETAIL] = {"unwind": unwind, "ended": look.ended}
+        if look.refuted:
+            shown = shown_refutations(look.refuted, unwind)
+            self.details[CONTRADICTION_DETAIL] = shown
+            self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, shown, location_from_cbmc(look.refuted[0].get("sourceLocation"))))
+            self.runs.refuted = list(look.refuted)
 
     def replay_natively(self) -> None:
         harness = CheckedHarness(
             source=self.ctx.spec.inductive.harness,
             view=self.build.harness_view,
             checks=self.runs.checks,
-            traces=[steps_of(probe["trace"]) for probe in self.runs.probes if probe.get("trace")],
+            traces=[steps_of(probe["trace"]) for probe in self.runs.refuted or self.runs.probes if probe.get("trace")],
+            probes=self.build.reach_sites,
+            static_objects_are_open=True,
         )
         replayed = replay_harness(self.ctx, STAGE, harness, self.invocations, self.build.limits)
         if isinstance(replayed, Diagnostic):
@@ -307,7 +382,7 @@ class _Gate:
             self.details[CONTRADICTION_DETAIL] = replayed.message
             self.findings.append(Finding(Reason.GATE_INCONCLUSIVE, replayed.message))
         else:
-            self.details[DETAIL_KEY] = replayed
+            self.details[DETAIL_KEY] = replayed.details
 
     def verdict(self) -> StageResult:
         if self.findings:
@@ -327,6 +402,10 @@ class _Gate:
             f"contracted loops proved by induction: {loops}; checks: {', '.join(INDUCTIVE_CHECKS)} only, plus the "
             f"harness assertions; all {probes} probe(s) reached; {PASS_GAPS}; VERIFIED_INDUCTIVE scope, not PROVED"
         )
+
+
+def _knows_the_object(result: dict) -> bool:
+    return result.get("description") != KNOWN_OBJECT or result.get("status") == PROPERTY_HOLDS
 
 
 def _grouped(findings: Sequence[Finding]) -> dict[Reason, list[Finding]]:
@@ -363,13 +442,19 @@ def run_inductive(ctx: BackendContext) -> StageResult:
         return gate.stop(build.problem)
     steps = ToolSteps.start(ctx, build.limits)
     problem = build.problem or gate.check(steps)
-    dependent = approved_harness_problem(steps, ctx.spec.inductive.harness, build.harness_unit)
+    harness = ctx.spec.inductive.harness
+    dependent = approved_harness_problem(steps, harness, build.harness_unit)
+    switched_off = switched_off_in_the_harness(ctx, steps.limits, STAGE, harness, steps.invocations)
+    if dependent is None and switched_off is not None:
+        dependent = replace(of_the_tool(switched_off), diagnostics=tuple(switched_off.diagnostics))
+    if problem is None and dependent is None and not gate.findings:
+        gate.look_without_the_contracts(steps)
     gate.absorb_steps(steps)
     gate.record_approved_file_problems(dependent)
-    if problem is None and not gate.findings:
-        problem = dependent
     if problem is not None:
-        return gate.stop(problem)
-    if not gate.findings:
+        return gate.stop(problem, dependent)
+    if dependent is not None and not gate.findings:
+        return gate.stop(dependent)
+    if not gate.findings or CONTRADICTION_DETAIL in gate.details:
         gate.replay_natively()
     return gate.verdict()

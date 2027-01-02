@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: nb7x-seventy-numbers-of-two-modes
+version: 1
+title: alarm of a finite limit, and known numbers
+requirement: |
+  Mode 0 says whether the limit of the open plan has fallen; it never falls against itself. Mode 1 says whether a number is known.
+language: {name: c, standard: c17}
+target:
+  function: w_alarm
+  signature: "unsigned w_alarm(unsigned plan, unsigned last, unsigned key, unsigned char op, unsigned mode)"
+  returns: {type: "unsigned", description: "value"}
+contract:
+  postconditions:
+    - {id: POST1, text: "0 or 1"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_w.c
+  cases: [{"name": "first", "args": []}]
+  sanitizers: ["address", "undefined", "leak"]
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 4
+  timeout_s: 300
+gates: ["compile", "static_analysis", "sanitizer", "cbmc"]

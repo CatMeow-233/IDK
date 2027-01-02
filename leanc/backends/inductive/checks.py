@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 
 from leanc.backends.cbmc.bodiless import bodiless_function, is_modelled_bodiless
 from leanc.backends.cbmc.harness import count_harness_assertions
 from leanc.backends.cbmc.output import PROPERTY_HOLDS, CbmcOutput
-from leanc.backends.cbmc.properties import PropertyTally, count_listed_harness_assertions
+from leanc.backends.cbmc.properties import PropertyTally, count_claims, count_listed_harness_assertions
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.counterexample.properties import property_class
 from leanc.backends.inductive.editable_entry import EDITABLE_BEFORE_CLAIMED_PREFIX
@@ -70,6 +70,15 @@ def _harness_own(results: Sequence[dict]) -> list[dict]:
 
 def harness_assertion_counts(results: Sequence[dict], harness_text: str, harness: str) -> tuple[int, int]:
     return count_harness_assertions(harness_text), count_listed_harness_assertions(_harness_own(results), harness)
+
+
+def _is_added_by_dfcc(result: dict) -> bool:
+    location = location_from_cbmc(result.get("sourceLocation"))
+    return location is None or not location.file
+
+
+def claims_of_the_approved_files(results: Sequence[dict], editable: Collection[str]) -> int:
+    return count_claims([result for result in _harness_own(results) if not _is_added_by_dfcc(result)], editable)
 
 
 def missing_assertions_problem(in_source: int, listed: int, harness: str) -> BuildProblem | None:

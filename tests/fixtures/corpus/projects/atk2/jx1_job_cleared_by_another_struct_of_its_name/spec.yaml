@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: jx1-job-cleared-by-another-struct-of-its-name
+version: 1
+title: a job that is cleared with the size of a smaller struct of its name
+requirement: |
+  Forget the runs of a job. The list behind the job stays as it is.
+language: {name: c, standard: c17}
+target:
+  function: forget_runs
+  signature: "void forget_runs(struct job *job, uint32_t key)"
+  returns: {type: "void", description: "nothing"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the job and the one behind it are still counted"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 10
+  timeout_s: 120
+gates: [compile, cbmc]

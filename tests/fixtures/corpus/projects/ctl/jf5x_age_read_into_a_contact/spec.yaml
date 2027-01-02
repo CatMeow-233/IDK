@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: jf5x-age-read-into-a-contact
+version: 1
+title: an age that is read into a contact of a list
+requirement: |
+  Read "name age" from a line into the contact; return 0 for any other line.
+language: {name: c, standard: c17}
+target:
+  function: parse_contact
+  signature: "int parse_contact(struct contact *c, const char *line, size_t length)"
+  returns: {type: "int", description: "1 if the line is a contact, else 0"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the oldest contact of the list is found after the line is read"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 12
+  timeout_s: 120
+gates: [compile, sanitizer, cbmc]

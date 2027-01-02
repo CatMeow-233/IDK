@@ -14,6 +14,7 @@ __all__ = [
     "RecordSet",
     "compare_layouts",
     "layout_difference",
+    "longest_member_before_padding",
     "record_label",
     "same_records",
     "show_bits",
@@ -175,6 +176,14 @@ def layout_difference(cbmc: Record, clang: Record, *, strict_names: bool) -> str
         only_clang = [extent for extent in right if extent not in left]
         return f"members differ (only CBMC: {_named_extents(cbmc, only_cbmc)}; only clang: {_named_extents(clang, only_clang)})"
     return _name_difference(cbmc, clang) if strict_names else None
+
+
+def longest_member_before_padding(union: Record) -> tuple[str, int] | None:
+    ends = [(member.bit_offset + member.bit_size, member.path[0]) for member in union.members if member.named]
+    if union.kind is not RecordKind.UNION or union.size_bits is None or not ends:
+        return None
+    end, name = max(ends)
+    return (name, end) if end < union.size_bits else None
 
 
 def _grouped(records: Sequence[Record]) -> dict[tuple, list[Record]]:

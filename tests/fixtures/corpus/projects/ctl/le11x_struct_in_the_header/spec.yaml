@@ -1,0 +1,38 @@
+leanc_spec: 1
+spec_id: le11x-struct-in-the-header
+version: 1
+title: A member of an object of the driver, whose struct the header writes out
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: allowed
+  signature: "int allowed(int speed)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 3
+  timeout_s: 90
+  object_bits: 11
+gates: [compile, static_analysis, sanitizer, cbmc]

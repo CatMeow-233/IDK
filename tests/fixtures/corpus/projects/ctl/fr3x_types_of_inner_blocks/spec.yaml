@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: fr3x-types-of-inner-blocks
+version: 1
+title: a list of two levels in a function that has its own types
+requirement: |
+  a list of two levels in a function that has its own types
+language: {name: c, standard: c17}
+target:
+  function: is_below
+  signature: "int is_below(int level)"
+  returns: {type: "int", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 10
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

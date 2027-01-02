@@ -1,27 +1,31 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 
 from leanc.lang.clang_ast import FUNCTION_DECL, STATIC_STORAGE, STORAGE_CLASS_KEY, VAR_DECL
 from leanc.rules.address_values import is_a_member_offset
 from leanc.rules.clang_nodes import (
-    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, called_function, evaluated_nodes,
+    ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, LOAD, REFERENCE, SUBSCRIPT, UNARY_OPERATOR, Unit, called_function, evaluated_nodes,
     functions_of_several_units, inner, is_automatic, nodes, parts_of_the_object, type_text,
 )
-from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, end_offset, source_offset, typedefs_of
+from leanc.rules.clang_tree import CASTS, PARENTHESES, Wrap, end_offset, source_offset, typedefs_of, without_casts
 from leanc.rules.harness_assumptions import ASSUME_BUILTINS
 from leanc.rules.inserted_checks import INSERTED_PREFIX
 
 __all__ = [
-    "INTEGER_TO_POINTER", "arbitrary_start_values", "compares_objects", "may_hold_a_pointer", "pointer_checks",
-    "points_to_an_object", "variables_that_start_arbitrary",
+    "INTEGER_TO_POINTER", "VECTOR_LENGTH", "arbitrary_start_values", "code_of_assumptions", "code_run_by_assumptions", "compares_objects", "comparisons_as_written",
+    "is_a_computed_address", "may_hold_a_pointer", "pointer_checks", "points_to_an_object", "points_to_data", "variables_that_start_arbitrary",
 ]
 
 FIRST, SECOND, RESULT, ANY_RESULT = (f"{INSERTED_PREFIX}pointer_{name}" for name in ("first", "second", "result", "any"))
-EQUALITIES = frozenset({"==", "!="})
-INTEGER_TO_POINTER = "IntegralToPointer"
-NUMBERS_AS_POINTERS = frozenset({"NullToPointer", INTEGER_TO_POINTER})
+EQUAL = "=="
+EQUALITIES = frozenset({EQUAL, "!="})
+COMPARISONS = EQUALITIES | {"<", ">", "<=", ">=", "-"}
+NULL_TO_POINTER, INTEGER_TO_POINTER = "NullToPointer", "IntegralToPointer"
+NUMBERS_AS_POINTERS = frozenset({NULL_TO_POINTER, INTEGER_TO_POINTER})
+VECTOR_LENGTH = " * sizeof("
+ENTRY_POINT = "main"
 SWITCH, BLOCK, DECLARATIONS = "SwitchStmt", "CompoundStmt", "DeclStmt"
 _POINTER_OR_RECORD_RE = re.compile(r"\*|\b(?:struct|union|typeof)\b")
 _WORD_RE = re.compile(r"\w+")
@@ -45,15 +49,28 @@ def _wrap(node: dict, opening: str, closing: str) -> Wrap:
     return Wrap(source_offset(node), end_offset(node), opening, closing)
 
 
-def _is_a_number(pointer: dict) -> bool:
+def _number_cast(pointer: dict) -> str | None:
     while pointer.get("castKind") not in NUMBERS_AS_POINTERS and pointer["kind"] in (PARENTHESES, *CASTS):
         [pointer] = inner(pointer)
-    return pointer.get("castKind") in NUMBERS_AS_POINTERS
+    return pointer["castKind"] if pointer.get("castKind") in NUMBERS_AS_POINTERS else None
+
+
+def points_to_data(operand: dict) -> bool:
+    spelled = type_text(operand).replace(VECTOR_LENGTH, "")
+    return "*" in spelled and _FUNCTION_POINTER_RE.search(spelled) is None
 
 
 def points_to_an_object(operand: dict) -> bool:
-    spelled = type_text(operand)
-    return "*" in spelled and _FUNCTION_POINTER_RE.search(spelled) is None and not _is_a_number(operand)
+    return points_to_data(operand) and _number_cast(operand) is None
+
+
+def is_a_computed_address(node: dict) -> bool:
+    return node.get("castKind") == INTEGER_TO_POINTER and any(part["kind"] == CALL or part.get("castKind") == LOAD for part in nodes(node))
+
+
+def _compares_data(node: dict) -> bool:
+    is_a_comparison = node["kind"] == BINARY_OPERATOR and node["opcode"] in COMPARISONS
+    return is_a_comparison and all(points_to_data(operand) and _number_cast(operand) != NULL_TO_POINTER for operand in inner(node))
 
 
 def compares_objects(node: dict) -> bool:
@@ -84,7 +101,7 @@ def _assumptions(root: dict) -> Iterator[dict]:
     return (node for node in nodes(root) if node["kind"] == CALL and called_function(node) in ASSUME_BUILTINS)
 
 
-def _code_of_assumptions(root: dict) -> set[int]:
+def code_of_assumptions(root: dict) -> set[int]:
     assumed = {id(part) for assumption in _assumptions(root) for part in nodes(assumption)}
     used_by = [
         (node["referencedDecl"]["name"], declaration.get("name"))
@@ -99,10 +116,23 @@ def _code_of_assumptions(root: dict) -> set[int]:
     return assumed | {id(part) for body in bodies for part in nodes(body)}
 
 
+def code_run_by_assumptions(units: Sequence[Unit]) -> Iterator[dict]:
+    bodies: dict[str | None, list[dict]] = {}
+    for unit in units:
+        for name, body in unit.functions.items():
+            bodies.setdefault(name, []).append(body)
+    pending = [argument for unit in units for declaration in unit.declarations for call in _assumptions(declaration) for argument in inner(call)[1:]]
+    while pending:
+        for node in nodes(pending.pop()):
+            yield node
+            if node["kind"] == CALL:
+                pending += bodies.pop(called_function(node), [])
+
+
 def pointer_checks(root: dict) -> tuple[Wrap, ...]:
     checks: list[Wrap] = []
     subscripted: set[int] = set()
-    assumed = _code_of_assumptions(root)
+    assumed = code_of_assumptions(root)
     for node, is_constant in evaluated_nodes(root):
         if node["kind"] == SUBSCRIPT:
             subscripted |= {id(operand) for operand in inner(node)}
@@ -113,6 +143,23 @@ def pointer_checks(root: dict) -> tuple[Wrap, ...]:
         elif _takes_an_address(node, subscripted):
             checks += [_wrap(array, "(", " + 0)") for array in _indexed_arrays(node)]
     return tuple(checks)
+
+
+def _reads_a_variable(pointer: dict) -> bool:
+    while pointer["kind"] in (PARENTHESES, *CASTS) and pointer.get("castKind") != LOAD:
+        [pointer] = inner(pointer)
+    return pointer.get("castKind") == LOAD
+
+
+def _gives_a_pointer_its_value(assumed: dict) -> bool:
+    return compares_objects(assumed) and assumed["opcode"] == EQUAL and any(map(_reads_a_variable, inner(assumed)))
+
+
+def comparisons_as_written(root: dict) -> list[dict]:
+    assumed, conditions = code_of_assumptions(root), (without_casts(inner(assumption)[1]) for assumption in _assumptions(root))
+    left_alone = {id(condition) for condition in conditions if _gives_a_pointer_its_value(condition)}
+    compared = (node for node, is_constant in evaluated_nodes(root) if not is_constant and _compares_data(node))
+    return [node for node in compared if id(node) not in left_alone and (id(node) in assumed or not compares_objects(node))]
 
 
 def may_hold_a_pointer(spelled: str, typedefs: dict[str, set[str]]) -> bool:
@@ -130,8 +177,10 @@ def _passed_to_a_call(declaration: dict) -> set[str]:
 
 
 def variables_that_start_arbitrary(root: dict) -> list[tuple[dict, dict]]:
-    has_assumptions = next(_assumptions(root), None) is not None
-    functions = [node for node in inner(root) if node["kind"] == FUNCTION_DECL] if has_assumptions else functions_of_several_units(root)
+    functions = [node for node in inner(root) if node["kind"] == FUNCTION_DECL]
+    is_a_harness = any(function["name"] == ENTRY_POINT for function in functions)
+    if not is_a_harness and next(_assumptions(root), None) is None:
+        functions = functions_of_several_units(root)
     typedefs = typedefs_of(root)
     code = [node for function in functions for node in nodes(function)]
     in_a_switch = {id(inner(node)[-1]) for node in code if node["kind"] == SWITCH}

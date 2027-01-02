@@ -4,17 +4,19 @@ import struct
 from pathlib import Path
 
 import pytest
-from native_replay_support import BIASED_HEADER, BIASED_SOURCE, HEADER, OWN_END, SIMPLE, SOURCE, replay_project, replayed, statement
+from native_replay_support import BIASED_HEADER, BIASED_SOURCE, HEADER, OWN_END, SIMPLE, SOURCE, ask_for_blocks_only, replay_project, replayed, statement
 
 from leanc.backends.cbmc import native_replay, run_cbmc
 from leanc.backends.cbmc.native_replay import (
-    CHANGED_COPIES, CONTRADICTION, FINISHED, MAX_RUNS_CUT_SHORT, NO_RESULT, NOT_STARTED, STOPPED_BECAUSE,
+    CHANGED_COPIES, CONTRADICTION, FINISHED, NO_RESULT, NOT_STARTED, STOPPED_BECAUSE,
 )
 from leanc.backends.cbmc.replay_inputs import HEADER as RECORD
 from leanc.backends.cbmc.replay_inputs import InputKind, InputSites, Place, ReplayInputs
 from leanc.backends.cbmc.replay_request import (
+    IMPOSSIBLE_BOOL,
     MAX_PATHS,
     MAX_REQUEST_BYTES,
+    MAX_RUNS_CUT_SHORT,
     NO_VALUE_SHOWN,
     ReplayLimits,
     RunEndings,
@@ -38,6 +40,7 @@ NEVER_ENDS = "while (BIAS != 0) { }"
 ENDS_LIKE_A_FINISHED_RUN = f"if (BIAS != 0) exit({FINISHED});"
 ENDS_LIKE_A_CONTRADICTION = f"if (BIAS != 0) exit({CONTRADICTION});"
 ABORTS = "if (BIAS != 0) abort();"
+LEAVES_THE_INPUT_OUT = "if (BIAS != 0) exit(0);"
 FILLS_THE_MEMORY = "if (BIAS != 0) { for (;;) { char *room = malloc(1 << 24); if (room != NULL) memset(room, 1, 1 << 24); } }"
 
 
@@ -51,8 +54,7 @@ def copies(result: StageResult) -> dict:
 
 
 def endings_printed(ctx: BackendContext) -> str:
-    (printed,) = (ctx.run_dir / "logs").glob("*cbmc-native_replay.stdout.txt")
-    return printed.read_text(encoding="utf-8")
+    return min((ctx.run_dir / "logs").glob("*cbmc-native_replay.stdout.txt")).read_text(encoding="utf-8")
 
 
 def test_a_changed_copy_finds_a_value_that_has_no_path_of_its_own(tmp_path, needs_toolchain):
@@ -64,6 +66,10 @@ def test_a_changed_copy_finds_a_value_that_has_no_path_of_its_own(tmp_path, need
     assert run_endings(endings_printed(ctx)).codes[-1] == CONTRADICTION and replayed(result) is None
 
 
+SPREAD_OVER_TWO_FUNCTIONS = SOURCE_START + """static unsigned mixed(unsigned code) { return code * 2654435761u; }
+static unsigned top(unsigned code) { return code >> 12; }
+int twice(int value) { return value * 2 + (top(mixed((unsigned)value)) == 123456 ? BIAS : 0); }
+"""
 COMPUTED = SOURCE_START + f"""int twice(int value)
 {{
     unsigned mixed = (unsigned)value;
@@ -83,6 +89,14 @@ def test_a_copy_finds_the_one_value_for_which_a_comparison_of_a_computed_value_h
 IN_THE_HARNESS_ONLY = f"""unsigned mixed = (unsigned)value;
     mixed ^= mixed >> 7;
     assert(mixed != {SPECIAL ^ SPECIAL >> 7}u || doubled == value + value);"""
+
+
+@pytest.mark.parametrize("option, outcome", [((), Outcome.INCONCLUSIVE), ((native_replay.NO_INLINING,), Outcome.PASS)])
+def test_a_comparison_that_inlining_makes_from_two_functions_is_followed(option, outcome, tmp_path, monkeypatch, needs_toolchain):
+    monkeypatch.setattr(native_replay, "REPORTS_COMPARISONS", (*native_replay.REPORTS_COMPARISONS, *option))
+    ask_for_blocks_only(monkeypatch)
+    result = run_cbmc(replay_project(tmp_path, WIDE.replace("100000", "1000000000"), SPREAD_OVER_TWO_FUNCTIONS, BIASED_HEADER))
+    assert result.outcome is outcome, result.summary
 
 
 def test_a_comparison_that_only_the_harness_makes_is_followed(tmp_path, needs_toolchain):
@@ -106,10 +120,19 @@ def test_two_equal_runs_give_the_same_result(tmp_path, needs_toolchain):
     assert endings_printed(contexts[0]) == endings_printed(contexts[1])
 
 
-@pytest.mark.parametrize("act", [ENDS_LIKE_A_FINISHED_RUN, ENDS_LIKE_A_CONTRADICTION, ABORTS])
-def test_a_copy_that_ends_before_the_end_of_main_has_no_result_and_the_others_do(act, tmp_path, monkeypatch, needs_toolchain):
+@pytest.mark.parametrize(
+    "act, how", [(ENDS_LIKE_A_FINISHED_RUN, f"exit status {FINISHED}"), (ENDS_LIKE_A_CONTRADICTION, f"exit status {CONTRADICTION}"), (ABORTS, "signal 6")]
+)
+def test_a_copy_that_ends_the_compiled_program_with_a_failure_is_a_contradiction(act, how, tmp_path, monkeypatch, needs_toolchain):
     monkeypatch.setattr(native_replay, "constants_spelled_in", lambda texts: [SPECIAL])
     result = run_cbmc(with_wide_inputs(tmp_path, act))
+    assert result.outcome is Outcome.INCONCLUSIVE and f"nondet_int()={SPECIAL}" in result.summary, result.summary
+    assert result.summary.endswith(f"the compiled program ends before the end of the harness with {how}")
+
+
+def test_a_copy_that_ends_before_the_end_of_main_has_no_result_and_the_others_do(tmp_path, monkeypatch, needs_toolchain):
+    monkeypatch.setattr(native_replay, "constants_spelled_in", lambda texts: [SPECIAL])
+    result = run_cbmc(with_wide_inputs(tmp_path, LEAVES_THE_INPUT_OUT))
     stopped = copies(result)["not_completed"]
     assert stopped[NO_RESULT] > MAX_RUNS_CUT_SHORT and NOT_STARTED not in stopped
     assert sum(stopped.values()) < copies(result)["inputs"] and f"{stopped[NO_RESULT]}: {NO_RESULT}" in statement(result)
@@ -229,8 +252,8 @@ A_STRUCT_BEFORE_A_STRUCT_WITH_A_BOOL = """
 def test_memory_of_malloc_with_the_bytes_of_another_type_is_no_finding(body, tmp_path, needs_toolchain):
     harness = f'int main(void)\n{{{body}\n    LEANC_REACH("end");\n    assert(twice(1) == 2);\n    return 0;\n}}\n'
     result = run_cbmc(replay_project(tmp_path, harness, SOURCE + COUNT_AND_SUM, HEADER + STRUCT_AND_ARRAY))
-    assert copies(result)["not_completed"].keys() == {native_replay.IMPOSSIBLE_BOOL}
-    assert f"and {CHANGED_COPIES - copies(result)['not_completed'][native_replay.IMPOSSIBLE_BOOL]} of {CHANGED_COPIES} copies" in statement(result)
+    assert copies(result)["not_completed"].keys() == {IMPOSSIBLE_BOOL}
+    assert f"and {CHANGED_COPIES - copies(result)['not_completed'][IMPOSSIBLE_BOOL]} of {CHANGED_COPIES} copies" in statement(result)
 
 
 UNSET_BOOL = """
@@ -308,7 +331,7 @@ def request_with(harness_text: str = "a", constants: tuple[int, ...] = ()) -> by
 def test_the_choice_of_values_depends_on_the_harness_text_only():
     seed = slice(0, 8)
     assert request_with("a", (1, 2))[seed] == request_with("a", (3,))[seed] != request_with("b")[seed]
-    head = struct.pack("<IIIIIIQQ", 1, 9, 1, 64, 500, 2000, len(ONE_PATH.data), 3)
+    head = struct.pack("<IIIIIIIIQQ", 1, 9, 1, 64, 500, 2000, 0, 0, len(ONE_PATH.data), 3)
     assert request_with("a", (3,))[8:] == head + ONE_PATH.data
 
 
@@ -341,6 +364,6 @@ def test_the_list_of_endings():
 
 def test_paths_beyond_the_limits_are_left_out():
     many = [ReplayInputs(bytes([number]), exact=True) for number in range(MAX_PATHS + 1)]
-    assert paths_that_fit(many) == many[:MAX_PATHS]
+    assert paths_that_fit(many, MAX_PATHS) == many[:MAX_PATHS]
     large = ReplayInputs(bytes(MAX_REQUEST_BYTES // 2), exact=True)
-    assert paths_that_fit([ONE_PATH, large, ONE_PATH]) == [ONE_PATH]
+    assert paths_that_fit([ONE_PATH, large, ONE_PATH], MAX_PATHS) == [ONE_PATH]

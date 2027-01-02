@@ -8,7 +8,7 @@ from cbmc_support import _fake_tools, make_cbmc_project
 from pydantic import ValidationError
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.foundation.models import FailureReport, Location, StageResult
+from leanc.foundation.models import Diagnostic, FailureReport, Location, StageResult
 from leanc.foundation.reasons import STAGE_REASON_CODES_DETAIL, Reason
 from leanc.foundation.status import Outcome, Status, outcome_to_status
 from leanc.pipeline.controller import INTEGRITY_FAILED, _skipped
@@ -80,6 +80,16 @@ def test_recorded_vacuous_run_gives_one_vacuous_harness_code_per_probe_failure(t
     assert [code.location for code in codes] == [failure.location for failure in vacuity_failures]
     assert codes[0].location.short() == "harness/h.c:19 in main()"
     assert 'LEANC_REACH("after_call")' in codes[0].detail
+
+
+@pytest.mark.parametrize("rule", ["cbmc-limit", "missing-return"])
+def test_a_limit_beside_another_reason_is_named_with_its_place(tmp_path, silent_gcc, rule):
+    limit = Diagnostic(tool=CBMC, rule_id=rule, severity="warning", message="why", location=LOOP)
+    beside, alone = _replayed(tmp_path, PASSING_VERIFY, "arr_get_contradictory.vacuity.json"), _replayed(tmp_path / "alone", PASSING_VERIFY)
+    *_, last = _codes_of(beside.model_copy(update={"diagnostics": [limit]}))
+    assert (last.code, last.location, last.detail) == (Reason.GATE_INCONCLUSIVE, LOOP, "why")
+    [only] = stage_reason_codes(alone.model_copy(update={"diagnostics": [limit], "outcome": Outcome.INCONCLUSIVE}))
+    assert (only.code, only.detail) == (Reason.GATE_INCONCLUSIVE, alone.summary)
 
 
 def test_recorded_parse_error_gives_tool_error(tmp_path, silent_gcc):

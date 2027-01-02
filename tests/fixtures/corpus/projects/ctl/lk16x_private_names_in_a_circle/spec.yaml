@@ -1,0 +1,34 @@
+leanc_spec: 1
+spec_id: lk16x-private-names-in-a-circle
+version: 1
+title: three files whose private names are shared by the two others
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: all_steps
+  signature: "int all_steps(int rounds)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/red.c, src/green.c, src/blue.c]
+  headers: [include/m.h, include/red.h, include/green.h, include/blue.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 5
+gates: [compile, static_analysis, sanitizer, cbmc]

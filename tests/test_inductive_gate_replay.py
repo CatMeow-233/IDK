@@ -24,7 +24,7 @@ from inductive_gate_support import (
 )
 from inductive_replay_support import mutated
 
-import leanc.backends.inductive.build as inductive_build
+import leanc.backends.inductive.linking as linking
 from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS, CHANGED_WITHOUT_EDITABLE_FILES, EDITABLE_DEPENDENCE_RULE_ID
 from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.cbmc.execution import STOPPED_RUN_RULE
@@ -52,7 +52,7 @@ OTHER_HARNESS_TEXT = {"stdout": "CBMC version 5.95.1\n"}
 
 @pytest.fixture(autouse=True)
 def a_failed_run_is_not_repeated(monkeypatch):
-    monkeypatch.setattr(inductive_build, "inductive_library", with_one_kind_of_block)
+    monkeypatch.setattr(linking, "inductive_library", with_one_kind_of_block)
 
 
 @pytest.fixture
@@ -153,7 +153,7 @@ def test_cbmc_runs_get_exactly_these_arguments(tmp_path, recording):
     probes = [entry["name"] for entry in names if entry["description"].startswith(PROBE_PREFIXES)]
     bound = [NO_LIBRARY, "--unwind", "4", "--unwinding-assertions"]
     mandatory = [CHECK_FLAGS[check] for check in MANDATORY_CHECKS]
-    assert verify[2:] == [NO_LIBRARY, *mandatory, *bound[1:], "--no-self-loops-to-assumptions", "--object-bits", "16", "--json-ui"]
+    assert verify[2:] == [NO_LIBRARY, *mandatory, "--retain-trivial-checks", *bound[1:], "--no-self-loops-to-assumptions", "--object-bits", "16", "--json-ui"]
     assert properties[2:] == [*bound, "--object-bits", "16", "--json-ui", "--show-properties"]
     selected = [argument for name in probes for argument in ("--property", name)]
     assert vacuity[2:] == [*bound, "--object-bits", "16", *selected, "--json-ui"] and len(probes) == 15

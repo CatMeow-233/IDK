@@ -203,7 +203,7 @@ def test_timeout_on_hard_problem(tmp_path, needs_cbmc, monkeypatch):
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.TIMEOUT, res.summary
     assert res.status is Status.TIMEOUT
-    assert "timed out after 2 s of CPU time" in res.summary
+    assert "timed out after 2 s of CPU time" in res.summary and res.summary.endswith(cbmc_execution.TIME_REMEDY)
     assert checking_runs(res)[0].timed_out
     assert res.duration_s < 30
     assert (ctx.raw_dir / "cbmc-verify.json").is_file()

@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: nb2-size-beside-its-low-word-not-tested
+version: 1
+title: store a size in an old header
+requirement: |
+  Write the low word of size to low; return size, or 1 where the low word is less than 2.
+language: {name: c, standard: c17}
+target:
+  function: w_store_size
+  signature: "uint64_t w_store_size(uint64_t size, uint32_t *low)"
+  returns: {type: "uint64_t", description: "size, or 1 where its low word is less than 2"}
+contract:
+  postconditions:
+    - {id: POST1, text: "size, or 1 where its low word is less than 2"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -O2]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+    - {name: second, args: [b]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 4
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

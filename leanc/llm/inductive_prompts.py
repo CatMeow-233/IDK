@@ -31,15 +31,17 @@ what assigns names, and decreases strictly decreases. The contracts live ONLY in
 {{"loops": [{{"file": "<editable C file>", "line": <line of the for/while keyword>, "invariant": ["<expression>"], \
 "assigns": ["<target>"], "decreases": "<expression>"}}]}}
 - Every entry needs all five keys; file must be one of sources.editable; one entry per (file, line). Contract \
-exactly the loops the gate reports as `loop_without_contract` (it gives file:line); only for and while loops whose \
-body is in braces can carry a contract.
+exactly the loops of sources.editable that the gate reports as `loop_without_contract` (it gives file:line); only for and while \
+loops whose body is in braces can carry a contract. A reported loop of the harness cannot have one: a human must rewrite it.
 - Clauses are side-effect-free C expressions over the names in scope at the loop: no calls, assignment, ++/--, \
 ?:, comma, address-of, sizeof, casts other than to integer types, quantifiers or macro names (write the number), \
 and no identifier that starts with `__` or `_` plus a capital letter, `nondet_`, `leanc_` or `LEANC_`. The only \
 built-ins are `__CPROVER_loop_entry(<lvalue>)` inside invariant entries and `__CPROVER_object_whole(<pointer>)` / \
 `__CPROVER_object_upto(<pointer>, <bytes>)` inside assigns entries; nowhere else (never in the C sources).
 - assigns names exactly what the loop writes, including what called functions write; for memory prefer \
-`__CPROVER_object_upto(ptr, bytes)` over the whole object when an outer invariant depends on its other fields.
+`__CPROVER_object_upto(ptr, bytes)` over the whole object when an outer invariant depends on its other fields. A loop \
+lists every entry of its inner loops too, also of loops in functions that it calls. Name the struct (`*c`), never a bit-field. \
+Where the truth value of a `_Bool` in assigns matters, the invariant needs `found == 0 || found == 1`.
 - Never let assigns cover a pointer that code writes through: keep the pointer fixed and move an index (`p[i]`), and name \
 the changed fields instead of the whole object that also holds the pointer. When a loop moves a \
 pointer, each iteration must finish its reads (`p[0]`, `p[1]`) before the pointer moves or memory changes. For part of one row \

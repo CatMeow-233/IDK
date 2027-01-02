@@ -19,6 +19,7 @@ __all__ = [
     "answered_in_full",
     "answers",
     "how_it_ran",
+    "own_solver_s",
     "second_solver",
     "solver_name",
     "solver_statements",
@@ -31,7 +32,8 @@ MESSAGE = f'"{MESSAGE_TEXT_KEY}": "'.encode()
 SOLVER_CALL = MESSAGE + b"Solving with "
 LAST_MESSAGE_BYTES = 256
 PATIENCE_S = 10
-PATIENCE_PER_CPU_SECOND_BEFORE_THE_CALL = 40
+PATIENCE_PER_CPU_SECOND_BEFORE_THE_CALL = 10
+PATIENCE_PER_CPU_SECOND_WITHOUT_A_PAUSE = 40
 SOLVER_REPORTS = ("Solver returned code: ", "result:")
 SATISFIABLE = ("Solver returned code: 10", "result:SATISFIABLE")
 UNSATISFIABLE = ("Solver returned code: 20", "result:UNSATISFIABLE")
@@ -42,6 +44,7 @@ FOUND_A_SOLUTION = "SAT checker: instance is SATISFIABLE"
 @dataclass
 class StuckSolver:
     timeout_s: float
+    waits: bool
     read_bytes: int = 0
     patience_ends_s: float = math.inf
 
@@ -52,7 +55,8 @@ class StuckSolver:
             end = output[-LAST_MESSAGE_BYTES:]
             if SOLVER_CALL in end and end.rfind(SOLVER_CALL) == end.rfind(MESSAGE):
                 before_the_call_s = cpu.at_most_s()
-                self.patience_ends_s = before_the_call_s + PATIENCE_S + PATIENCE_PER_CPU_SECOND_BEFORE_THE_CALL * before_the_call_s
+                per_second = PATIENCE_PER_CPU_SECOND_BEFORE_THE_CALL if self.waits else PATIENCE_PER_CPU_SECOND_WITHOUT_A_PAUSE
+                self.patience_ends_s = before_the_call_s + PATIENCE_S + per_second * before_the_call_s
         return self.patience_ends_s < min(cpu.sampled_s, self.timeout_s)
 
 
@@ -65,8 +69,8 @@ def answered_in_full(proc: ProcResult) -> bool:
     return read and bool(answers) and answers <= ANSWERS_FOR_EXIT_CODE.get(proc.exit_code, set())
 
 
-def answers(stopped: ProcResult, proc: ProcResult) -> bool:
-    return answered_in_full(proc) and not (proc.exit_code == 0 and FOUND_A_SOLUTION in stopped.stdout)
+def answers(printed_by_the_first: str, proc: ProcResult) -> bool:
+    return answered_in_full(proc) and not (proc.exit_code == 0 and FOUND_A_SOLUTION in printed_by_the_first)
 
 
 def second_solver(ctx: BackendContext) -> SecondTry | None:
@@ -85,13 +89,24 @@ def solver_name(ctx: BackendContext, proc: ProcResult) -> str:
     return _cadical(ctx) if EXTERNAL_SOLVER_FLAG in proc.display_argv else OWN_SOLVER
 
 
+def own_solver_s(proc: ProcResult) -> float:
+    earlier_s = sum(run.cpu_s for run in proc.earlier)
+    if EXTERNAL_SOLVER_FLAG in proc.display_argv:
+        return earlier_s
+    return proc.cpu_s - sum(run.cpu_s for run in proc.earlier if EXTERNAL_SOLVER_FLAG in run.display_argv)
+
+
 def how_it_ran(ctx: BackendContext, proc: ProcResult) -> str:
     if not proc.earlier:
         return ""
-    stopped = f"{OWN_SOLVER} was stuck and was stopped; {_cadical(ctx)}"
+    if solver_name(ctx, proc) != OWN_SOLVER:
+        return f"{OWN_SOLVER} was stuck and was stopped; {_cadical(ctx)} answered"
     if len(proc.earlier) == 1:
-        return f"{stopped} answered"
-    return f"{stopped} gave no usable answer in the time that was left; {OWN_SOLVER} ran again with the full time limit"
+        return f"{OWN_SOLVER} took long, so {_cadical(ctx)} took turns with it, and gave no usable answer"
+    return (
+        f"{OWN_SOLVER} was stuck and was stopped; {_cadical(ctx)} gave no usable answer in the time that was left; "
+        f"{OWN_SOLVER} ran again with the full time limit"
+    )
 
 
 def solver_statements(solvers: dict[str, str]) -> list[str]:

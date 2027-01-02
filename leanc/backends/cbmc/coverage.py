@@ -87,6 +87,15 @@ def _unreached_lines(goals_of_function: list[dict], file: str) -> set[int]:
     return unreached - ({closing_brace} & reached)
 
 
+def entered_functions(goals: list[dict], files: list[str]) -> dict[tuple[str, str], bool]:
+    entered: dict[tuple[str, str], bool] = {}
+    for goal in goals:
+        function = _function_of(goal)
+        if function is not None and function[0] in files:
+            entered[function] = entered.get(function, False) or goal.get("status") == SATISFIED_GOAL
+    return entered
+
+
 def unreached_code(goals: list[dict], files: list[str]) -> dict[str, dict]:
     unreached = {file: {"functions": [], "lines": set()} for file in files}
     goals_of: dict[tuple[str, str], list[dict]] = {}

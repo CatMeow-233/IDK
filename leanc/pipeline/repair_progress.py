@@ -3,21 +3,24 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from leanc.backends.cbmc.arbitrary_values import ARBITRARY_VALUES
 from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL
-from leanc.backends.cbmc.native_replay import CONTRADICTION_DETAIL
+from leanc.backends.cbmc.native_replay import CHOSEN_INPUT_RE, CONTRADICTION_DETAIL
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL
 from leanc.backends.counterexample import fingerprint
+from leanc.backends.inductive.gate import ALSO
 from leanc.backends.inductive.loop_state import LOOP_STATE_DETAIL
 from leanc.backends.wp.compile_flags import unapplied_compile_flags
 from leanc.backends.wp.model_gaps import gaps_outside_editable_code
 from leanc.foundation.models import FailureReport, ReasonCode, StageResult, VerificationResult
+from leanc.foundation.reasons import WAY_OUT
 from leanc.foundation.runner import CPU_TIME, WALL_CLOCK_TIME
 from leanc.foundation.status import DEFINITE_FAILURES, Outcome, Status, is_success, rank
 from leanc.pipeline.reason_codes import refused_library_calls, stage_reason_codes
 from leanc.specs.model import INDUCTIVE_GATE
 
 PROOF_GATES = ("wp", "lean", INDUCTIVE_GATE)
-DETAILS_NO_CONTRACT_REPAIRS = (EVALUATION_ORDER_DETAIL, UNKNOWN_POINTERS_DETAIL, LOOP_STATE_DETAIL, CONTRADICTION_DETAIL)
+DETAILS_NO_CONTRACT_REPAIRS = (EVALUATION_ORDER_DETAIL, UNKNOWN_POINTERS_DETAIL, LOOP_STATE_DETAIL, CONTRADICTION_DETAIL, ARBITRARY_VALUES)
 STAGES_PROGRESSING_BY_REASON_CODES = (INDUCTIVE_GATE,)
 INCONCLUSIVE_FAILURE_KINDS = ("unwind", "vacuity")
 _DEFINITE_OUTCOMES = (Outcome.PASS, Outcome.FAIL)
@@ -27,7 +30,9 @@ COMPILE_STAGE = "compile"
 DETAILS_OF_UNCHECKED_PARTS = ("timeouts", "tool_errors", "problems", "properties_unresolved", "properties_unmodelled")
 INCOMPLETE = " (incomplete)"
 _LINE_NUMBER_IN_FINGERPRINT_RE = re.compile(r"@(.*?):(?:\d+|\?):")
-_NUMBER_RE = re.compile(rf"\d+ (?:{CPU_TIME}|{WALL_CLOCK_TIME})|\d+")
+_NUMBER_RE = re.compile(rf"\d+ (?:{CPU_TIME}|{WALL_CLOCK_TIME})|-?\d+")
+_WAY_OUT_RE = re.compile(rf"(?:; | \(){WAY_OUT}.*?(?={re.escape(ALSO)}|\Z)", re.DOTALL)
+CHOSEN_INPUT = "an input"
 _NUMBER_PLACEHOLDER = "#"
 
 
@@ -37,7 +42,8 @@ def compare_key(failure: FailureReport) -> str:
 
 def _reason_code_key(code: ReasonCode) -> str:
     where = f"{code.location.file}:{code.location.function}" if code.location is not None else ""
-    return f"{code.stage}:{code.code.value}@{where}:{_NUMBER_RE.sub(_NUMBER_PLACEHOLDER, code.detail)}"
+    reason = CHOSEN_INPUT_RE.sub(CHOSEN_INPUT, _WAY_OUT_RE.sub("", code.detail))
+    return f"{code.stage}:{code.code.value}@{where}:{_NUMBER_RE.sub(_NUMBER_PLACEHOLDER, reason)}"
 
 
 def _lists_open_goals(stage: StageResult) -> bool:

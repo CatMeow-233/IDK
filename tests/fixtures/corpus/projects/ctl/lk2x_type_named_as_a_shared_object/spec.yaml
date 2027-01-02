@@ -1,0 +1,34 @@
+leanc_spec: 1
+spec_id: lk2x-type-named-as-a-shared-object
+version: 1
+title: two files share an object whose name is a type of a third one
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: price_class
+  signature: "int price_class(void)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/blink.c, src/classes.c, src/hall.c]
+  headers: [include/m.h, include/hall.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 10
+gates: [compile, static_analysis, sanitizer, cbmc]

@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/marked.c", "line": 5, "invariant": ["0 <= i", "i <= n"], "assigns": ["i", "table"], "decreases": "n - i"}, {"file": "src/entries.c", "line": 5, "invariant": ["0 <= i", "i <= n", "0 <= count", "count <= i"], "assigns": ["i", "count"], "decreases": "n - i"}]}

@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/blink.c", "line": 14, "invariant": ["i >= 0 && i <= times", "seen >= 0 && seen <= i"], "assigns": ["i", "seen", "lamp"], "decreases": "times - i"}]}

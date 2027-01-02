@@ -49,7 +49,8 @@ FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
         "htons", "htonl", "ntohs", "ntohl", "__bswap_16", "__bswap_32", "__bswap_64",
         "__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64", "__builtin_expect", "__builtin_constant_p",
         "__builtin_isnan", "__builtin_isinf", "__builtin_isinf_sign", "__builtin_isfinite", "__builtin_isnormal",
-        "__builtin_fpclassify",
+        "__builtin_fpclassify", "__builtin_isgreater", "__builtin_isgreaterequal", "__builtin_isless", "__builtin_islessequal", "__builtin_islessgreater",
+        "__builtin_isunordered",
         *CHARACTER_TABLES, *CHARACTER_FUNCTIONS,
         *(f"__builtin_{name}{suffix}" for name in ("clz", "ctz", "popcount", "parity", "ffs") for suffix in INTEGER_SUFFIXES),
         *(f"__builtin_{name}{suffix}" for name in ("inf", "nan", "huge_val", "signbit") for suffix in FLOATING_SUFFIXES),
@@ -63,6 +64,8 @@ FUNCTIONS_OF_THEIR_ARGUMENTS = frozenset(
 )
 ALLOCATORS = frozenset({"malloc", "calloc"})
 CHECKS_OF_THE_HARNESS = frozenset({"__CPROVER_assume", "__CPROVER_assert"})
+PRINTERS = frozenset({"printf", "puts", "putchar", "putchar_unlocked", "fprintf", "fputs", "fputc", "putc"})
+RELEASES = "free"
 
 
 class PlaceKind(Enum):
@@ -179,8 +182,11 @@ class Program:
         in_units = [node for unit in whole for node in unit.nodes()]
         uses_of_errno = [node for node in in_units if _names_a_function(node) and node["referencedDecl"][NAME_KEY] == ERRNO_FUNCTION]
         self.errno = ERRNO if whole and not _has_a_pointer_to_errno(uses_of_errno, in_units) else ALL_MEMORY
-        self.allocators = ALLOCATORS.difference(*(unit.functions for unit in units)) if whole else frozenset()
-        self.constant_tables = {CHARACTER_TABLE}.difference(*(unit.functions for unit in units))
+        own = frozenset().union(*(unit.functions for unit in units))
+        self.allocators = ALLOCATORS - own if whole else frozenset()
+        self.printers = PRINTERS - own if whole else frozenset()
+        self.releases = {RELEASES: 0} if whole and RELEASES not in own else {}
+        self.constant_tables = {CHARACTER_TABLE} - own
         self.changed_errno = frozenset({self.errno}) if uses_of_errno else frozenset()
         allocation = Effects(writes=self.changed_errno)
         without_effects = FUNCTIONS_OF_THEIR_ARGUMENTS | (CHECKS_OF_THE_HARNESS if whole else frozenset())
@@ -293,11 +299,30 @@ class FunctionPlaces:
         declared = [node for node in in_function if node[KIND_KEY] == VAR_DECL]
         stored += [(node["id"], inner(node)[0]) for node in declared if "init" in node]
         others = {name for name, value in stored if not self._is_a_new_block(value)}
-        self.fresh = ({name for name, _ in stored} - others) & self.private & {node["id"] for node in declared}
+        self.own = self.private & {node["id"] for node in declared}
+        self.fresh = ({name for name, _ in stored} - others) & self.own
+        self.stored = [(name, value) for name, value in stored if not is_a_null_pointer(value)]
 
     @cached_property
     def enclosing(self) -> dict[int, dict]:
         return {id(part): node for node in nodes(self.body) for part in inner(node)}
+
+    @cached_property
+    def inside_a_parameter(self) -> dict[str, str]:
+        known = dict.fromkeys(self.own & {name for name, _ in self.stored}, "")
+        parameters = {name: name for name in self.positions}
+        behind = [(name, self._pointee(value) or ALL_MEMORY) for name, value in self.stored if name in known]
+        starts = [(name, place.name if place.kind in BEHIND_A_VARIABLE else "") for name, place in behind]
+        for _ in known:
+            roots: dict[str, set[str]] = {}
+            for name, start in starts:
+                if start != name:
+                    roots.setdefault(name, set()).add((parameters | known).get(start, ""))
+            found = {name: min(sources) if len(sources) == 1 else "" for name, sources in roots.items()}
+            if found == known:
+                break
+            known = found
+        return parameters | known
 
     def _is_a_new_block(self, value: dict) -> bool:
         call = without_casts(value)
@@ -313,6 +338,9 @@ class FunctionPlaces:
         named = [part["referencedDecl"] for part in nodes(lvalue) if is_variable(part)] if location is None else []
         found = {location or ALL_MEMORY, *map(self._variable, named)}
         return frozenset(place._replace(memory=self.program.memory_of(lvalue)) for place in found)
+
+    def behind(self, pointer: dict) -> Location:
+        return self._pointee(pointer) or ALL_MEMORY
 
     def changes_what_it_initialises(self, variable: dict, effects: Effects) -> bool:
         named = (part["referencedDecl"]["id"] for part in nodes(variable) if is_variable(part))
@@ -342,7 +370,7 @@ class FunctionPlaces:
 
     def _for_the_caller(self, location: Location, writes: frozenset[Location]) -> Location:
         if location.kind in BEHIND_A_VARIABLE:
-            return Location(PlaceKind.ARGUMENT, self.positions.get(location.name, ""))
+            return Location(PlaceKind.ARGUMENT, self.positions.get(self.inside_a_parameter.get(location.name, ""), ""))
         if location.behind is None:
             return location
         pointer = Location(PlaceKind.OUTSIDE, location.behind.parameter, location.behind.path)

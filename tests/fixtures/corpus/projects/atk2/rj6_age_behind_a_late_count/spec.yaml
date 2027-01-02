@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: rj6-age-behind-a-late-count
+version: 1
+title: A row of one-byte cells whose length a store decides
+requirement: |
+  A row of one-byte cells whose length a store decides
+language: {name: c, standard: c17}
+target:
+  function: aged
+  signature: "unsigned aged(unsigned n)"
+  returns: {type: "int", description: "r"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 5
+  timeout_s: 90
+gates: [compile, cbmc]

@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: xj12x-records-swapped-by-bytes
+version: 1
+title: records swapped by bytes
+requirement: |
+  Swap the two records byte by byte, note the key in the parts of the second one, and return the cell of the first.
+language: {name: c, standard: c17}
+target:
+  function: w_swap
+  signature: "int w_swap(struct rec *box, uint16_t key)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the first record names the cell of the second"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 17
+  timeout_s: 300
+gates: [compile, cbmc]

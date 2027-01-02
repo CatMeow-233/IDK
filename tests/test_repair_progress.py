@@ -13,14 +13,21 @@ from inductive_repair_support import (
     wp_stage,
 )
 
-from leanc.foundation.models import FailureReport, RepairRound, StageResult, VerificationResult
-from leanc.foundation.reasons import Reason
+from leanc.backends.cbmc.execution import TIME_REMEDY
+from leanc.backends.cbmc.native_replay import CHANGED_COPY, CHOSEN_BY_CBMC, CONTRADICTION_TEXT, DISAGREE, INVENTED_PROBE
+from leanc.backends.inductive.build_result import InductiveBuild
+from leanc.backends.inductive.findings import Finding, reason_codes
+from leanc.backends.inductive.gate import ALSO
+from leanc.backends.inductive.remedies import ALLOCATION_CHECKS, with_remedies
+from leanc.foundation.models import FailureReport, ReasonCode, RepairRound, StageResult, VerificationResult
+from leanc.foundation.reasons import WAY_OUT, Reason
 from leanc.foundation.status import DEFINITE_FAILURES, Outcome, Status, outcome_to_status
 from leanc.pipeline.attempt_feedback import reverted_note
 from leanc.pipeline.controller import aggregate
 from leanc.pipeline.repair_outlook import RULED_OUT
 from leanc.pipeline.repair_progress import (
     PROOF_GATES,
+    _reason_code_key,
     compare_key,
     diff_failures,
     is_improvement,
@@ -153,6 +160,40 @@ def test_reaching_one_more_probe_is_progress_only_when_the_inductive_gate_ended_
     assert is_improvement(before, verification(_probes(Outcome.INCONCLUSIVE, *probes[:1])))
     timed_out = _with_counterexamples(_probes(Outcome.TIMEOUT, *probes))
     assert not is_improvement(timed_out, _with_counterexamples(_probes(Outcome.TIMEOUT, *probes[:1])))
+
+
+def _with_ways_out(*failures: FailureReport) -> VerificationResult:
+    findings = [Finding(Reason.PROPERTY_UNPROVED, f"{one.property_id}: {one.description}", one.location, one) for one in failures]
+    codes = reason_codes(with_remedies(findings, InductiveBuild()))
+    assert [WAY_OUT in code["detail"] for code in codes] == [True] + [False] * (len(failures) - 1)
+    stage = inductive_stage(Outcome.INCONCLUSIVE, extra_codes=codes)
+    return verification(stage.model_copy(update={"failures": list(failures)}))
+
+
+def test_a_way_out_that_now_stands_behind_the_next_property_is_no_new_reason():
+    freed, allocated = (unproved(f"total.assigns.{at}", text) for at, text in enumerate(ALLOCATION_CHECKS))
+    assert is_improvement(_with_ways_out(freed, allocated), _with_ways_out(allocated))
+
+
+def _keys_of(*details: str) -> set[str]:
+    return {_reason_code_key(ReasonCode(code=Reason.GATE_INCONCLUSIVE, stage=INDUCTIVE_GATE, detail=detail)) for detail in details}
+
+
+def test_a_way_out_changes_no_progress_key():
+    stopped, also = "timed out after 4 s of CPU time (timeout scale 1); no verdict", f"{ALSO}property_unproved x1: overflow in f(x)"
+    in_the_solver = f"{stopped}; {WAY_OUT}{TIME_REMEDY}"
+    assert len(_keys_of(stopped, in_the_solver)) == 1 and len(_keys_of(stopped + also, in_the_solver + also)) == 1
+    assert len(_keys_of(stopped, in_the_solver + also)) == 2
+    assert len(_keys_of("overflow in f(x)", f"overflow in f(x) ({WAY_OUT}list n in the clause; or m)")) == 1
+
+
+def test_the_input_that_shows_a_contradiction_changes_no_progress_key():
+    values = ("n=3, nondet_int()=-5", "n=-12, nondet_int()=0, buf={1, 2, ...}, and 4 more")
+    chosen = [form.format(values=value) for form in (CHOSEN_BY_CBMC, CHANGED_COPY) for value in values]
+    ends = ("fails the check `total(a) == b` at tests/harness.c:9", "stops with `signed integer overflow: -7 + 1`")
+    texts = [[CONTRADICTION_TEXT.format(conclusion=DISAGREE, inputs=inputs, finding=end) for inputs in chosen] for end in ends]
+    assert [len(_keys_of(*of_one_end)) for of_one_end in texts] == [1, 1] and len(_keys_of(*texts[0], *texts[1])) == 2
+    assert len(_keys_of(*(INVENTED_PROBE.format(place="tests/harness.c:9", values=value) for value in values))) == 1
 
 
 def _reverted(before: VerificationResult, after: VerificationResult) -> str:

@@ -237,6 +237,8 @@ def test_render_value():
     assert render_value(sparse) == "{[3]=7}"
     st = {"members": [{"name": "x", "value": {"data": "1"}}, {"name": "$pad0", "value": {"data": "0"}}]}
     assert render_value(st) == "{.x=1}"
+    unnamed = {"name": "$anon0", "value": {"name": "union", "member": {"name": "raw", "value": {"data": "7"}}}}
+    assert render_value({"members": [*st["members"], unnamed]}) == "{.x=1, .raw=7}"
     long = {"elements": [{"index": k, "value": {"data": "1234567890"}} for k in range(16)]}
     assert len(render_value(long, max_chars=50)) == 50 and render_value(long, max_chars=50).endswith("...")
     deep: dict = {"data": "1"}
@@ -247,20 +249,30 @@ def test_render_value():
 
 def test_internal_names_and_cleaning():
     for n in ("return_value_nondet_int", "return_value_nondet_size_t$0", "__CPROVER_dead_object",
-              "goto_symex$$return_value$$f", "tmp_if_expr", "x#2", "", None, "__VERIFIER_nondet", "lean_c_pointer_first", "f::1::1::lean_c_value"):
+              "goto_symex$$return_value$$f", "tmp_if_expr", "x#2", "", None, "__VERIFIER_nondet", "lean_c_pointer_first", "f::1::1::lean_c_value",
+              "m.$anon0", "m.u.$anon0.lean_c_union_mark_raw", "m.lean_c_union_start_text.length"):
         assert is_internal_name(n), n
-    for n in ("len", "storage[0l]", "q.x", "out_cell"):
+    for n in ("len", "storage[0l]", "q.x", "out_cell", "m.$anon0.raw", "m.u.$anon1.text.length"):
         assert not is_internal_name(n), n
     assert clean_name("storage!0@1") == "storage"
     assert clean_name("storage[3l]") == "storage[3]"
     assert clean_name("main::1::x") == "x"
+    assert clean_name("m.u.$anon1.$anon0.text.letters[3l]") == "m.u.text.letters[3]"
 
 
 def test_a_description_shows_no_name_that_only_the_checked_text_holds():
     found = {
         "array.w dynamic object upper bound in p->w[tmp_statement_expression$1]": "array.w dynamic object upper bound in p->w[(...)]",
         "dereference failure: pointer NULL in *((unsigned char *)lean_c_value)": "dereference failure: pointer NULL in *((unsigned char *)(...))",
+        "same object violation in lean_c_high - lean_c_low": "same object violation in a pointer difference",
+        "pointer relation: deallocated dynamic object in lean_c_low": "pointer relation: deallocated dynamic object in a pointer difference",
+        "arithmetic overflow on signed - in lean_c_higher - 1": "arithmetic overflow on signed - in (...) - 1",
         "arithmetic overflow on signed + in my_lean_c_value + 1": "arithmetic overflow on signed + in my_lean_c_value + 1",
+        "dereference failure: pointer NULL in *m.lean_c_union_start_text.next": "dereference failure: pointer NULL in *m.text.next",
+        "array upper bound in byte_extract_little_endian(byte_extract_little_endian(u.m[(signed long int)(i % 4)], 0l, union), 0l, char [208l])[1l]":
+            "array upper bound in byte_extract_little_endian(u.m[(signed long int)(i % 4)], 0l, char [208l])[1l]",
+        "pointer NULL in byte_extract_little_endian(byte_extract_little_endian(value->as, 0l, const union), 0l, const char *)":
+            "pointer NULL in byte_extract_little_endian(value->as, 0l, const char *)",
     }
     assert [result["description"] for result in interpret_output(json.dumps([{"result": [{"description": text} for text in found]}])).results] == [*found.values()]
     steps = [{"stepType": "failure", "property": "f.1", "reason": text} for text in found]

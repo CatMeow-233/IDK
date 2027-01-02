@@ -4,7 +4,7 @@ import pytest
 from inductive_build_support import TALLY, built, tally_context, tally_spec_data
 
 from leanc.backends.inductive import BuildMode
-from leanc.backends.inductive import build as inductive_build
+from leanc.backends.inductive import linking
 from leanc.backends.inductive.program import REDEFINITION_RULE
 from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
@@ -45,20 +45,20 @@ def test_editable_definition_of_a_trusted_name_is_an_error_before_linking(
 
 @pytest.mark.parametrize("harness, source", SILENTLY_LINKED)
 def test_goto_cc_links_the_redefinition_without_a_message_when_the_check_is_skipped(tmp_path, monkeypatch, harness, source):
-    monkeypatch.setattr(inductive_build, "redefinition_problem", lambda *args: None)
+    monkeypatch.setattr(linking, "redefinition_problem", lambda *args: None)
     build = redefining_build(tmp_path, harness, source)
     assert build.built, build.problem
 
 
 def test_the_vacuity_build_passes_through_the_same_check(tmp_path, monkeypatch):
     checked_modes = []
-    real_check = inductive_build.redefinition_problem
+    real_check = linking.redefinition_problem
 
     def only_vacuity(tables, mode, trusted):
         checked_modes.append(mode)
         return real_check(tables, mode, trusted) if mode is BuildMode.VACUITY else None
 
-    monkeypatch.setattr(inductive_build, "redefinition_problem", only_vacuity)
+    monkeypatch.setattr(linking, "redefinition_problem", only_vacuity)
     build = redefining_build(tmp_path, "defines_helper.c", "redefines_helper.c")
     assert checked_modes == list(BuildMode)
     assert build.problem.summary == f"{REDEFINITION_RULE} ({BuildMode.VACUITY.value} build)"

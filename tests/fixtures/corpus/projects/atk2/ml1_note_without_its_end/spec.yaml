@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: ml1-note-without-its-end
+version: 1
+title: note that is written after its link
+requirement: |
+  Find the first note of the list with this text, or return NULL.
+language: {name: c, standard: c17}
+target:
+  function: w_find
+  signature: "const struct w_note *w_find(const struct w_note *list, const char *text)"
+  returns: {type: "const struct w_note *", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is the first note with the text"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 11
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

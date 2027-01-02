@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w65-wp-row-as-long-as-the-array
+version: 1
+title: "A row of a table is taken to be as long as the whole table"
+requirement: |
+  Return the argument.
+language: {name: c, standard: c17}
+target:
+  function: w_table
+  signature: "int w_table(int v)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

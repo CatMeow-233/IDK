@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: xu3-sender-at-the-end-of-a-packet
+version: 1
+title: a sender at the end of a packet
+requirement: |
+  Write the sender and a mark at the end of the raw bytes, set the length, and return the bytes of the length as the raw bytes show them.
+language: {name: c, standard: c17}
+target:
+  function: packet_sign
+  signature: "uint32_t packet_sign(struct packet *p, const char *sender, uint16_t length)"
+  returns: {type: "uint32_t", description: "as the harness asserts"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+  timeout_s: 90
+gates: [compile, sanitizer, cbmc]

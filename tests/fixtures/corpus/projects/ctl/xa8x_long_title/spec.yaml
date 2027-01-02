@@ -1,0 +1,32 @@
+leanc_spec: 1
+spec_id: xa8x-long-title
+version: 1
+title: set a title
+requirement: |
+  Store the text as the title.
+language: {name: c, standard: c17}
+target:
+  function: w_long
+  signature: "int w_long(struct w_long *l, const char *text)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the counter keeps its value"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 5
+  unwindset: {strcpy.0: 65}
+  timeout_s: 300
+gates: [compile, cbmc]

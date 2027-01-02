@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import posixpath
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import reduce
 from operator import or_
@@ -11,12 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
-from leanc.backends.cbmc.argv import VERIFY_MODES, Mode
+from leanc.backends.cbmc.argv import APPROVED_BOUNDS, MODES_WITH_THE_TEXT_SCANS, VACUITY_MODES, Mode
 from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
-from leanc.backends.cbmc.operand_conversions import ReadUnit, WholeProgram, operands_converted
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
-from leanc.backends.cbmc.library_models import known_object_model, without_text_scans
+from leanc.backends.cbmc.insertions import PointerChecks, WholeProgram
+from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, hidden_place_model, known_object_model
+from leanc.backends.cbmc.listed_blocks import without_hidden_zeros
+from leanc.backends.cbmc.operand_conversions import ReadUnit, array_length_problem, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, CPROVER_PRAGMA_IN_TEXT, cprover_pragma_origins, output_problem, pinned_build_time,
     prefixed_literal_problem, preprocess_argv, without_banner,
@@ -34,7 +36,11 @@ from leanc.backends.clang import preprocess_argv as clang_preprocess_argv
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.array_lengths import Lengths, lengths_by_name, uses_of_unknown_objects
 from leanc.rules.clang_nodes import Unit as SyntaxTree
+from leanc.rules.clang_tree import Wrap
+from leanc.rules.named_arrays import has_array_checks
+from leanc.rules.pointer_stores import LostStore
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.rules.writable_literals import literal_test
 from leanc.toolchain.context import BackendContext
@@ -50,10 +56,15 @@ __all__ = [
     "checked_unit_path",
     "converted_unit_path",
     "cprover_declaration_problem",
+    "linked_in_order",
     "prepare_inputs",
     "preprocessed_harness",
     "record_program",
+    "texts_that_note_sizes",
+    "with_address_reads",
+    "with_exact_stores",
     "with_library_models",
+    "with_looks_in_the_harness",
     "with_pointer_checks",
 ]
 
@@ -63,12 +74,9 @@ WITH_DEFINE = " with LEANC_VACUITY_CHECK"
 VERIFY_DIR = "verify"
 VACUITY_DIR = "vacuity"
 CONVERTED_SUFFIX = "_converted"
-POINTERS_SUFFIX = "_pointers"
-MANDATORY_CHECKS_DIR = "mandatory_checks"
-POINTER_CHECKS_DIR = f"{MANDATORY_CHECKS_DIR}{POINTERS_SUFFIX}"
-OPERANDS_DIR = "operands"
+POINTERS_SUFFIX, STORES_SUFFIX, ARRAYS_SUFFIX, NUMBERED_SUFFIX = "_pointers", "_stores", "_arrays", "_numbered"
+OPERANDS_DIR, ADDRESS_READS_DIR = "operands", "address_reads"
 WHOLE_PROGRAM_FILE = "whole_program.json"
-VACUITY_MODE: Mode = "vacuity"
 PARENT_DIR = ".."
 EDITABLE_ROLE = "editable source"
 HARNESS_ROLE = "harness"
@@ -80,7 +88,11 @@ MAX_LISTED_PRAGMAS = 3
 INCLUDE_LIST_DIR = "includes"
 IR_INPUT_DIR = "project_text"
 LIBRARY_UNIT, LITERAL_TEST_UNIT, KNOWN_OBJECT_UNIT = "+library_models.i", "+literal_test.i", "+known_object.i"
-LIBRARY_OF_THE_PROBES_UNIT = "+library_models_of_the_probes.i"
+OF_THE_PROBES_SUFFIX, KNOWN_ZEROS_DIR = "_of_the_probes", "known_zeros"
+LIBRARY_THAT_NOTES_SIZES_UNIT = "+library_models_that_note_sizes.i"
+HIDDEN_PLACE_UNIT = "+hidden_place.i"
+ARRAY_CHECKS_UNIT = "+array_checks.i"
+NATIVE_PATHS_DIR, NATIVE_RUNS_UNIT = "native_paths", "+native_runs.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
 
@@ -98,6 +110,9 @@ class ProgramInputs:
     order: OpenOrder | None = None
     library: tuple[str, ...] = ()
     read_by_the_probes: Mapping[str, str] = field(default_factory=dict)
+    with_known_zeros: Mapping[str, str] = field(default_factory=dict)
+    zeros_are_known: bool | None = None
+    smaller_bounds: Mapping[str, int] = field(default_factory=lambda: APPROVED_BOUNDS)
     read: tuple[tuple[_Unit, ReadUnit], ...] = ()
     program: WholeProgram = WholeProgram()
 
@@ -105,11 +120,17 @@ class ProgramInputs:
     def declaring_units(self) -> tuple[str, ...]:
         return self.vacuity or self.verify
 
+    @property
+    def need_every_check(self) -> bool:
+        return self.unconverted is not None or bool(self.program.objects_that_change_unseen)
+
     def for_mode(self, mode: Mode) -> tuple[str, ...]:
-        if mode in VERIFY_MODES:
-            return self.verify + self.library
-        library = tuple(self.read_by_the_probes.get(path, path) for path in self.library)
-        if mode != VACUITY_MODE:
+        models = self.with_known_zeros if self.zeros_are_known else {}
+        library = tuple(models.get(path, path) for path in self.library)
+        if mode in MODES_WITH_THE_TEXT_SCANS:
+            return self.verify + library
+        library = tuple(self.read_by_the_probes.get(path, path) for path in library)
+        if mode not in VACUITY_MODES:
             return self.verify + library
         if not self.vacuity:
             raise ValueError("the vacuity run was not prepared: no vacuity translation units")
@@ -251,9 +272,11 @@ def checked_unit_path(ctx: BackendContext, source: str) -> Path | None:
     return None if target is None else _build_root(ctx) / VERIFY_DIR / target
 
 
-def converted_unit_path(ctx: BackendContext, source: str, *, pointer_checks: bool = False) -> Path | None:
-    target = _target(source)
-    return None if target is None else _build_root(ctx) / (POINTER_CHECKS_DIR if pointer_checks else MANDATORY_CHECKS_DIR) / target
+def converted_unit_path(
+    ctx: BackendContext, source: str, pointer_checks: PointerChecks = PointerChecks.NONE, *, every_array: bool = False
+) -> Path | None:
+    target, directory = _target(source), f"{pointer_checks.in_the_text.value}{ARRAYS_SUFFIX if every_array else ''}"
+    return None if target is None else _build_root(ctx) / directory / target
 
 
 def record_program(root: Path, units: Iterable[ReadUnit], order: OpenOrder | None = None) -> WholeProgram:
@@ -301,6 +324,12 @@ def _write(root: Path, target: str, text: str) -> str:
     return str(path)
 
 
+def _write_for_every_run(root: Path, target: str, text: str) -> dict[str, str]:
+    path, shorter = _write(root, target, text), for_the_probes(text)
+    stem, suffix = posixpath.splitext(target)
+    return {path: path if shorter == text else _write(root, f"{stem}{OF_THE_PROBES_SUFFIX}{suffix}", shorter)}
+
+
 def _collision(units: list[_Unit]) -> ToolProblem | None:
     seen: dict[str, str] = {}
     for unit in units:
@@ -314,7 +343,7 @@ def _collision(units: list[_Unit]) -> ToolProblem | None:
 
 
 def _operands_converted(
-    ctx: BackendContext, limits: Limits, unit: _Unit, invocations: list[ToolInvocation]
+    ctx: BackendContext, limits: Limits, unit: _Unit, invocations: list[ToolInvocation], lengths: Lengths
 ) -> ReadUnit:
     def run(what: str, argv: list[str], run_limits: Limits) -> ProcResult:
         proc = ctx.run(argv, limits=run_limits, cwd=snapshot_cwd(ctx))
@@ -323,7 +352,19 @@ def _operands_converted(
 
     whole = unit.verify if unit.vacuity is None else unit.vacuity
     directory = _build_root(ctx) / OPERANDS_DIR / unit.target
-    return operands_converted(ctx, limits, unit.source, whole, directory, run, ctx.spec.effective_cbmc_checks())
+    return operands_converted(ctx, limits, unit.source, whole, directory, run, ctx.spec.effective_cbmc_checks(), lengths)
+
+
+def _reads_a_length(listed: Collection[str], unit: SyntaxTree | None) -> bool:
+    known = lengths_by_name(listed)
+    return unit is not None and any(use["referencedDecl"]["name"] in known for _, use in uses_of_unknown_objects(unit.declarations, listed))
+
+
+def _read(ctx: BackendContext, limits: Limits, units: Iterable[_Unit], invocations: list[ToolInvocation]) -> list[ReadUnit]:
+    read = [(unit, _operands_converted(ctx, limits, unit, invocations, {})) for unit in units]
+    listed = frozenset().union(*(once.tells.array_lengths for _, once in read))
+    known = lengths_by_name(listed)
+    return [_operands_converted(ctx, limits, unit, invocations, known) if _reads_a_length(listed, once.tree) else once for unit, once in read]
 
 
 def _with_text(unit: _Unit, text: str) -> _Unit:
@@ -332,9 +373,18 @@ def _with_text(unit: _Unit, text: str) -> _Unit:
     return replace(unit, verify=normalised_vacuity_text(text), vacuity=text)
 
 
-def _inductive_texts(ctx: BackendContext, unit: ReadUnit) -> dict[str, ReadUnit]:
-    checked = unit.with_pointer_checks if ctx.spec.inductive else None
-    return {MANDATORY_CHECKS_DIR: unit, **({POINTER_CHECKS_DIR: checked} if checked else {})}
+def _inductive_texts(ctx: BackendContext, unit: ReadUnit) -> dict[PointerChecks, ReadUnit]:
+    asked = {checks.in_the_text for checks in PointerChecks} if ctx.spec.inductive else {PointerChecks.NONE}
+    texts = {checks: unit.with_pointer_checks(checks) for checks in PointerChecks if checks in asked}
+    return {checks: read for checks, read in texts.items() if read is not None}
+
+
+def _write_inductive_texts(ctx: BackendContext, units: Iterable[_Unit], read: Iterable[ReadUnit], program: WholeProgram, suffix: str = "") -> None:
+    for unit, with_operands in zip(units, read):
+        if isinstance(with_operands.checked, str):
+            for checks, checked in _inductive_texts(ctx, with_operands).items():
+                text = normalised_vacuity_text(checked.mandatory_checks_beside(program))
+                _write(_build_root(ctx) / f"{checks.value}{suffix}", unit.target, text)
 
 
 def _trees(converted: Iterable[ReadUnit]) -> tuple[SyntaxTree, ...] | None:
@@ -363,13 +413,26 @@ def prepare_inputs(
     run = _clang_run(ctx, limits, invocations)
     views = tuple(_clang_view(ctx, limits, unit, run) for unit in units)
     project_text = tuple((view.unit.source, _project_text(ctx, limits, view, run)) for view in views)
-    converted = [_operands_converted(ctx, limits, unit, invocations) for unit in units]
+    read_once = _read(ctx, limits, units, invocations)
+    converted = with_arrays_handed_over(read_once)
+    with_every_array = with_arrays_handed_over(read_once, by_any_harness=True) if ctx.spec.inductive else []
     trees = _trees(converted)
     order = open_order(trees) if trees else None
     if order is not None:
-        converted = [read.with_order_checks(order.checks_in(unit.source)) for unit, read in zip(units, converted)]
+        converted, with_every_array = (
+            [read.with_order_checks(order.checks_in(unit.source)) for unit, read in zip(units, texts)] for texts in (converted, with_every_array)
+        )
+    if any(isinstance(read.checked, ToolProblem) for read in converted):
+        converted = [read.beside_a_refused_unit() for read in converted]
     program = record_program(root, converted, order)
-    verify, vacuity, problems = [], [], []
+    ctx.read_units = {
+        (unit.source, every_array): replace(read, tree=None, following=None)
+        for every_array, texts in ((False, converted), (True, with_every_array))
+        for unit, read in zip(units, texts)
+    }
+    verify, vacuity, problems, arrays = [], [], [], {}
+    _write_inductive_texts(ctx, units, converted, program)
+    _write_inductive_texts(ctx, units, with_every_array, program, ARRAYS_SUFFIX)
     for unit, with_operands in zip(units, converted):
         text = with_operands.text_beside(program)
         if isinstance(text, ToolProblem):
@@ -377,13 +440,15 @@ def prepare_inputs(
             read = unit
         else:
             read = _with_text(unit, text)
-            for directory, checked in _inductive_texts(ctx, with_operands).items():
-                mandatory = checked.mandatory_checks_beside(program)
-                _write(root / directory, unit.target, normalised_vacuity_text(mandatory))
+            if has_array_checks(text):
+                arrays = _write_for_every_run(root, ARRAY_CHECKS_UNIT, array_check_model())
         suffix = "" if read == unit else CONVERTED_SUFFIX
         verify.append(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, read.verify))
         if read.vacuity is not None:
             vacuity.append(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, read.vacuity))
+    of_the_lengths = array_length_problem(trees, program.array_lengths) if trees and not problems else None
+    problems += [of_the_lengths] if of_the_lengths else []
+    literals = [_write(root, LITERAL_TEST_UNIT, literal_test(program.literals))] if program.literals else []
     return ProgramInputs(
         as_preprocessed=as_preprocessed,
         verify=tuple(verify),
@@ -392,35 +457,90 @@ def prepare_inputs(
         editable=tuple((unit.source, path) for unit, path in zip(units, verify) if unit.role == EDITABLE_ROLE),
         project_text=project_text,
         clang_views=views,
-        unconverted=problems[-1] if problems else None,
+        unconverted=next((problem for problem in problems if problem.outcome is Outcome.INCONCLUSIVE), problems[-1]) if problems else None,
         trees=trees,
         order=order,
-        library=(_write(root, LITERAL_TEST_UNIT, literal_test(program.literals)),) if program.literals else (),
-        read=tuple(zip(units, converted)),
+        library=(*arrays, *literals),
+        read_by_the_probes=arrays,
+        read=tuple((unit, replace(read, following=None)) for unit, read in zip(units, converted)),
         program=program,
     )
 
 
-def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs) -> ProgramInputs | None:
-    checked = [read.with_pointer_checks for _, read in inputs.read]
-    if inputs.unconverted is not None or None in checked:
-        return None
-    root = _build_root(ctx)
-    units = [_with_text(unit, read.text_beside(inputs.program)) for (unit, _), read in zip(inputs.read, checked)]
-    known_object = _write(root, KNOWN_OBJECT_UNIT, known_object_model())
+def linked_in_order(ctx: BackendContext, inputs: ProgramInputs, order: Sequence[int]) -> ProgramInputs:
+    def numbered(position: int, target: str) -> str:
+        directory, name = posixpath.split(target)
+        return posixpath.join(directory, f"{order.index(position):0{len(str(len(order)))}d}_{name}")
+
+    read = tuple((replace(unit, target=numbered(at, unit.target)), as_read) for at, (unit, as_read) in enumerate(inputs.read))
+    verify, vacuity = (
+        tuple(
+            _write(_build_root(ctx) / f"{directory}{NUMBERED_SUFFIX}", unit.target, Path(path).read_bytes().decode("utf-8"))
+            for (unit, _), path in zip(read, paths)
+        )
+        for directory, paths in ((VERIFY_DIR, inputs.verify), (VACUITY_DIR, inputs.vacuity))
+    )
+    return replace(inputs, verify=verify, vacuity=vacuity, read=read)
+
+
+def _written_again(ctx: BackendContext, inputs: ProgramInputs, reads: Iterable[ReadUnit], suffix: str, library: str) -> ProgramInputs:
+    root, read = _build_root(ctx), tuple((unit, again) for (unit, _), again in zip(inputs.read, reads))
+    units = [_with_text(unit, again.text_beside(inputs.program)) for unit, again in read]
     return replace(
         inputs,
-        verify=tuple(_write(root / f"{VERIFY_DIR}{POINTERS_SUFFIX}", unit.target, unit.verify) for unit in units),
-        vacuity=tuple(_write(root / f"{VACUITY_DIR}{POINTERS_SUFFIX}", unit.target, unit.vacuity) for unit in units if unit.vacuity is not None),
-        library=(*inputs.library, known_object),
+        verify=tuple(_write(root / f"{VERIFY_DIR}{suffix}", unit.target, unit.verify) for unit in units),
+        vacuity=tuple(_write(root / f"{VACUITY_DIR}{suffix}", unit.target, unit.vacuity) for unit in units if unit.vacuity is not None),
+        library=(*inputs.library, library),
+        zeros_are_known=None,
+        read=read,
     )
 
 
+def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs, checks: PointerChecks) -> ProgramInputs | None:
+    checked = [read.with_pointer_checks(checks) for _, read in inputs.read]
+    if inputs.unconverted is not None or None in checked:
+        return None
+    model = known_object_model(checks, inputs.program.literals)
+    return _written_again(ctx, inputs, checked, POINTERS_SUFFIX, _write(_build_root(ctx), KNOWN_OBJECT_UNIT, model))
+
+
+def with_exact_stores(ctx: BackendContext, inputs: ProgramInputs, lost: Collection[LostStore], records: Collection[str]) -> ProgramInputs:
+    exact = [read.with_exact_stores(lost, records) for _, read in inputs.read]
+    return _written_again(ctx, inputs, exact, STORES_SUFFIX, _write(_build_root(ctx), HIDDEN_PLACE_UNIT, hidden_place_model()))
+
+
+def with_address_reads(ctx: BackendContext, inputs: ProgramInputs) -> tuple[str, ...]:
+    texts = ((unit.target, normalised_vacuity_text(read.with_address_reads(inputs.program))) for unit, read in inputs.read)
+    models = tuple(inputs.read_by_the_probes.get(path, path) for path in inputs.library)
+    return (*(_write(_build_root(ctx) / ADDRESS_READS_DIR, target, text) for target, text in texts), *models)
+
+
 def with_library_models(ctx: BackendContext, inputs: ProgramInputs, text: str) -> ProgramInputs:
-    root, without_scans = _build_root(ctx), without_text_scans(text)
-    models = _write(root, LIBRARY_UNIT, text)
-    of_the_probes = {} if without_scans == text else {models: _write(root, LIBRARY_OF_THE_PROBES_UNIT, without_scans)}
-    return replace(inputs, library=(*(path for path in inputs.library if path != models), models), read_by_the_probes=of_the_probes)
+    root = _build_root(ctx)
+    models = _write_for_every_run(root, LIBRARY_UNIT, text)
+    with_known_zeros = _write_for_every_run(root / KNOWN_ZEROS_DIR, LIBRARY_UNIT, without_hidden_zeros(text))
+    return replace(
+        inputs,
+        library=(*(path for path in inputs.library if path not in models), *models),
+        read_by_the_probes={**inputs.read_by_the_probes, **models, **with_known_zeros},
+        with_known_zeros=dict(zip(models, with_known_zeros)),
+        zeros_are_known=None,
+    )
+
+
+def with_looks_in_the_harness(
+    ctx: BackendContext, inputs: ProgramInputs, looks: tuple[Wrap, ...], before: str, behind: str, native_runs: str
+) -> tuple[str, ...]:
+    root, last = _build_root(ctx) / NATIVE_PATHS_DIR, len(inputs.read) - 1
+    unit, read = inputs.read[last]
+    harness = _write(root, unit.target, before + read.with_looks(looks, inputs.program) + behind)
+    texts = inputs.for_mode("vacuity")
+    return (*texts[:last], harness, *texts[last + 1 :], _write(root, NATIVE_RUNS_UNIT, native_runs))
+
+
+def texts_that_note_sizes(ctx: BackendContext, inputs: ProgramInputs, text: str) -> tuple[str, ...]:
+    beside_the_models = (inputs.read_by_the_probes.get(path, path) for path in inputs.library if Path(path).name != LIBRARY_UNIT)
+    return (*inputs.verify, *beside_the_models, _write(_build_root(ctx), LIBRARY_THAT_NOTES_SIZES_UNIT, for_the_probes(text)))
 
 
 def preprocessed_harness(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> str | ToolProblem:

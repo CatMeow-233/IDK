@@ -7,9 +7,9 @@
 | `PROVED` | 0 | **只由 V2 的 `wp` 關卡產生**：Frama-C/WP 證明了已批准（寫在受保護標頭中）的 ACSL 契約的所有證明義務與所有執行期錯誤守衛（`-wp-rte`），smoke test 沒有發現矛盾的前置條件或死碼（2 秒時限的一次，加上每個 prover 各有 4 秒 CPU 時間的一次），WP 套用了每一項有語意影響的 `compile.flags` 以及建置的 `char` 有號性，Frama-C 前處理進入的快照檔案與 `clang -E` 依序相同（Frama-C 先搜尋 `sources.include_dirs`；不同或缺少前處理文字時 `wp` 為 `TOOL_ERROR`），所證明的專案文字以及其中的 `sizeof`、`_Alignof`、`offsetof` 與 clang 編譯的相同（不同時為 `TOOL_ERROR`；函式庫巨集的值與函式庫型別的寬度、有無號以 Frama-C 的標頭檔為準，不比較），程式碼沒有 WP 模型的缺口（有則為 `UNKNOWN`），且其他必要關卡全部通過。對所有滿足前置條件的輸入成立（不受 unwind 界限限制），但只相對於該契約、WP 的 Typed+nocast 記憶體模型（指標可能指到的全域變數都在記憶體中；指向不同純量型別的指標視為不重疊，此外不假設契約沒有寫明的指標分離）、x86_64 機器模型、Frama-C libc 規格、受保護標頭中的公理、匯入的 Why3 模組、admit 子句、內嵌組合語言列出的輸出與沒有函式本體的函式的契約（逐條列在 `assumptions`，連同 Frama-C 沒有使證明作廢的警告）與所列 prover；除非規格要求 termination，否則是部分正確性。CBMC（包括 `inductive` 關卡）與 Lean 都不會產生此狀態 | 必要的 `wp` 關卡 PASS 且其他必要關卡 PASS |
 | `COMPILE_ERROR` | 10 | 原始碼無法編譯，或無法與可信測試 driver 連結 | compile 關卡失敗；sanitizer 建置失敗；Lean 向量 driver 建置失敗 |
 | `STATIC_ANALYSIS_WARNING` | 11 | Clang Static Analyzer 回報問題且政策為 `block`；或強制的原始碼完整性關卡（`leanc-integrity`）發現驗證敵對構造 | static_analysis / integrity 關卡 FAIL |
-| `RUNTIME_TEST_FAILED` | 12 | 可信測試在 ASan/UBSan/LSan 下失敗（sanitizer 報告或結果與預期不符） | sanitizer 關卡 FAIL；lean 關卡 FAIL（向量 driver 的執行失敗：C 實作與 Lean 模型不符、sanitizer 報告、結束碼非 0 或輸出超過上限） |
+| `RUNTIME_TEST_FAILED` | 12 | 可信測試在 ASan/UBSan/LSan 下，或在專案自己的建置中失敗（sanitizer 報告或結果與預期不符） | sanitizer 關卡 FAIL；lean 關卡 FAIL（向量 driver 的執行失敗：C 實作與 Lean 模型不符、sanitizer 報告、結束碼非 0 或輸出超過上限） |
 | `COUNTEREXAMPLE_FOUND` | 13 | CBMC 找到具體反例（真實的執行路徑，即使 unwind 不足也成立）；或 `wp` 關卡中有 prover 把某個證明義務判為 INVALID（不是 CBMC 軌跡，也不一定是具體的執行路徑：該義務可能依賴可編輯的 loop invariant 或 helper 契約） | cbmc 關卡 FAIL；wp 關卡 FAIL（`inductive` 關卡從不 FAIL，它的失敗都是 kind `unproved`，不是反例） |
-| `UNKNOWN` | 20 | 無法下結論：unwind 不足、harness vacuous / 無探針 / vacuity 檢查停用、某個輸入在編譯後的程式中失敗而 CBMC 沒有找到違反（原生重放）、必要關卡被略過（例如沒有沙箱）、沒有形式化關卡（例如 C++ 規格）、WP 目標或 Lean 定理尚未證明、WP 的 smoke test 失敗（矛盾的契約、死碼，包括控制流永遠到不了的敘述）、WP 的所有目標都已證明但有 `compile.flags` 項目或建置目標的 `char` 有號性未被 Frama-C 套用（Frama-C 模型下的判決保留在 `wp` 階段的 `details.frama_c_model_verdict`）、WP 的所有目標都已證明但程式碼有 WP 模型的缺口（`details.model_gaps`：Frama-C 印出不在無害名單上的警告，例如 union 成員存取，或指向不同型別的指標之間的轉換；或 WP 會無聲誤讀的位元欄位、求值順序未定的運算式、去掉 `volatile` 的指標轉換、被後面的初始值取代且帶有副作用的初始值、可能移出 struct 成員的指標）、`inductive` 關卡 INCONCLUSIVE（迴圈沒有契約、契約被拒絕、歸納步驟或性質未證明、疑似不終止、探針不可達、函式未宣告） | 任一必要關卡 INCONCLUSIVE / SKIPPED；或成功被撤回（見下方「執行期間工作區被修改」） |
+| `UNKNOWN` | 20 | 無法下結論：unwind 不足、harness vacuous / 無探針 / vacuity 檢查停用、某個輸入在編譯後的程式中失敗而 CBMC 沒有找到違反（原生重放）、必要關卡被略過（例如沒有沙箱）、沒有形式化關卡（例如 C++ 規格）、WP 目標或 Lean 定理尚未證明、WP 的 smoke test 失敗（矛盾的契約、死碼，包括控制流永遠到不了的敘述）、WP 的所有目標都已證明但有 `compile.flags` 項目或建置目標的 `char` 有號性未被 Frama-C 套用（Frama-C 模型下的判決保留在 `wp` 階段的 `details.frama_c_model_verdict`）、WP 的所有目標都已證明但某個測試案例或 Lean C 產生的呼叫使已證明的子句為假或以 sanitizer 報告結束（證明與編譯後的程式不一致）、WP 的所有目標都已證明但程式碼有 WP 模型的缺口（`details.model_gaps`：Frama-C 印出不在無害名單上的警告，例如 union 成員存取，或指向不同型別的指標之間的轉換；或 WP 會無聲誤讀的位元欄位、求值順序未定的運算式、去掉 `volatile` 的指標轉換、被後面的初始值取代且帶有副作用的初始值、可能移出 struct 成員的指標）、`inductive` 關卡 INCONCLUSIVE（迴圈沒有契約、契約被拒絕、歸納步驟或性質未證明、疑似不終止、探針不可達、函式未宣告） | 任一必要關卡 INCONCLUSIVE / SKIPPED；或成功被撤回（見下方「執行期間工作區被修改」） |
 | `TIMEOUT` | 21 | 工具超時（CBMC 求解、測試執行、`inductive` 關卡的任一工具步驟、WP 的 Frama-C 執行…；逾時永遠不是部分通過） | 任一必要關卡 TIMEOUT |
 | `TOOL_ERROR` | 30 | 工具缺失、崩潰、輸出無法解析、記憶體耗盡、後端內部錯誤；`wp` 的 smoke test 中 prover 失敗；`inductive` 關卡 ERROR（`cbmc`、`goto-cc`、`goto-instrument` 不是經過測試的 5.95.1、違反 harness 規則或可信符號規則、CBMC 無法判定的性質）；也包括 provider 失敗：已建立的 provider 在生成時出錯或生成的程式碼被拒絕（`generate`、`run`），`run` 無法為生成建立 provider，或需要修復時無法建立 provider（`repair`、`run`；驗證判定保留在 `initial_status` / `verification.status`，原因在 `messages`） | 任一必要關卡 ERROR；或上述 provider / 生成失敗 |
 | `SPEC_UNAPPROVED` | 40 | 沒有可信任的規格：未批准、規格/harness/測試/標頭被改、簽章無效。**報告中的任何結果都不是驗證結果** | spec 關卡 |
@@ -49,7 +49,8 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 下列情況 CBMC 可能印出 `VERIFICATION SUCCESSFUL`，但 Lean C 回報 `UNKNOWN`：
 
 * **unwind 不足**：`*.unwind.N` 失敗表示有路徑超過界限；在該界限下的「成功」不涵蓋整個輸入空間。
-  提高界限需要新版本的已批准規格（修復代理不能改）。
+  提高界限需要新版本的已批准規格（修復代理不能改）。關卡自己選的較小界限不改變這個意義：只有展開斷言在這些界限下全部成立的執行才算成功，
+  而且範圍說明會列出它們。
   若 CBMC trace 中該迴圈的最後幾次迭代只執行可編輯檔案的程式碼（不經過可能讀取新輸入的 harness 樁函式、標頭檔或函式庫模型，
   程式也沒有呼叫沒有本體的函式），而且寫入與前一次完全相同的值，失敗說明、階段摘要與修復訊息會附註
   「最後的迭代沒有改變任何東西」，提示先檢查迴圈是否有進展。這只是提示，不是不終止的證明；狀態與可否修復都不變。
@@ -64,10 +65,11 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   含有 CBMC 可能讀法不同的列舉或位元欄位的單元改讀轉換後的副本（`verify_converted/`、`vacuity_converted/`）：CBMC 把列舉運算元當作 `int`，建置則用該列舉的整數型別，
   排在放不進 `int` 的列舉常數之後的常數與位元欄位的指定值，兩邊的型別也不同，所以這些運算元、常數與值外加上明確的轉換；初始化 `_Bool` 位元欄位的值也一樣（CBMC 只保留最低位元）。無法證明 CBMC 的運算與建置相同時
   （也包括 union 與其他值共用大括號的初始值、結果型別放不下運算元的溢位內建函式、當作數使用的位址、保留下來的指向傳回結構中陣列的指標、計算的 `goto`、迴圈條件或步進中的 `break` 或 `continue`，以及跳過宣告後仍使用該變數的 `goto` 或 `case`；`operand-types` 診斷，記在 `details["operand_problem"]`），
-  原本會通過的關卡為 `TOOL_ERROR`（工具逾時則為 `TIMEOUT`），反例照常回報。專案之外的標頭中沒有任何程式碼會執行的 `static` 函式不會造成這個結果。
+  原本會通過的關卡為 `TOOL_ERROR`（工具逾時則為 `TIMEOUT`），反例照常回報。CBMC 會算錯而使反例也不可信的寫法（沒有長度的陣列、其他大小可變的型別、靜態物件遺失或太晚設定的初始值、存到別處的初始值、改變複合常值、在函式內重新宣告、或在條件與參數列中定義的 struct、當作普通指標使用的 `va_list`、`nan("1")`）則不執行 CBMC，關卡為 `UNKNOWN`。專案之外的標頭中沒有任何程式碼會執行的 `static` 函式不會造成這個結果。
   這些單元中浮點值到整數的每個轉換都加上範圍檢查：NaN 或放不進該型別的值是反例（`COUNTEREXAMPLE_FOUND`）。
-  CBMC 可能捨入錯誤的除法（次正規數除以 -0.5 與 0.5 之間的數）加上另一種檢查，不成立時是 `UNKNOWN`（`cbmc-limit` 診斷，`details["cbmc_limits"]`），不是反例；同時找到的反例照常回報。
-  CBMC 的檢查類別漏掉的錯誤（成員陣列與二維陣列一列的索引、除以 `-0.0`、位元組既非 0 也非 1 的 `_Bool`、寫入字串常值、要求 `unsigned-overflow` 時無號數的 `-x` 等，見規格格式的
+  CBMC 可能捨入錯誤的除法（次正規數除以 -0.5 與 0.5 之間的數）加上另一種檢查，不成立時是 `UNKNOWN`（`cbmc-limit` 診斷，`details["cbmc_limits"]`），不是反例；同時找到的反例照常回報。程式會執行到的組合語言敘述也一樣，因為 CBMC 略去它的作用。交給函式之後再次使用、或在函式持有期間以另一個名稱改變的 `va_list` 也一樣，因為 CBMC 不讓它前進（請用 `va_copy()`）。
+  CBMC 無法計算某個運算式時會改用任意值，只輸出警告：判定所依據的執行或 vacuity 執行中有這樣的值時是 `UNKNOWN`（`cbmc-arbitrary-value` 診斷，`details["arbitrary_values"]`；`inductive` 關卡為 `INCONCLUSIVE`），既不是成功，也不是反例。
+  CBMC 的檢查類別漏掉的錯誤（成員陣列與二維陣列一列的索引、除以 `-0.0`、位元組既非 0 也非 1 的 `_Bool`、寫入字串常值或 `const` 物件、要求 `unsigned-overflow` 時無號數的 `-x` 等，見規格格式的
   「CBMC 檢查類別」）也以加入的檢查回報為反例；不能加入檢查的寫法為 `TOOL_ERROR`（同一個 `operand-types` 診斷）。
   `cbmc --preprocess` 在前處理器失敗時仍以 0 結束：stderr 有 `PREPROCESSING ERROR` 行、輸出不是有效 UTF-8
   或沒有該原始檔本身的 linemarker 時為 `TOOL_ERROR`（inductive 關卡也一樣）。
@@ -86,9 +88,11 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   可編輯原始檔、受保護標頭檔或 harness 中的運算式，其結果取決於 C 未規定的求值順序（`x + next(&x)`：CBMC 與 clang、gcc 的順序不同），或初始值改變它所初始化的物件、賦值的結構字面值讀取可能已被取代的成員（`s = (struct pair){s.b, s.a}`）時，`cbmc` 與 `inductive` 關卡為
   `INCONCLUSIVE`，摘要與 `details.evaluation_order` 指出檔案與行號，反例仍是反例；只是兩個指標或索引可能指向同一位置時（`b->bytes[b->used++] = data[i]`）改為在每次執行中檢查，有執行讓兩者相遇才為 `INCONCLUSIVE`；clang 印不出完整的語法樹時，原本會通過的關卡為 `TOOL_ERROR`（逾時則為 `TIMEOUT`）。
   CBMC 不知道某個指標指向哪個物件（值為任意，只由假設或條件決定）時，經由它的寫入會消失，所以 `cbmc` 與 `inductive` 關卡為 `INCONCLUSIVE`。
-  只因另一個指標可能為 `NULL` 而不知道物件時（`p->q->r` 之前有空指標檢查），關卡會在每次存取前加上檢查並再驗證一次；檢查都成立時由該次執行給出判定，否則拒絕不變並指出行號。
-  `cbmc` 關卡的摘要與 `details.unknown_pointers` 指出該指標（交給 `memcpy()` 這類函式的，則指出呼叫的檔案與行號），反例仍是反例。`inductive` 關卡拒絕每個由整數做出的指標（只有這些列在它的 `details.unknown_pointers`），以及經由可能是任意位址的指標（迴圈移動的、某條路徑上未指定值的）的寫入和重複讀取；
+  只因另一個指標可能為 `NULL` 而不知道物件時（`p->q->r` 之前有空指標檢查），或走訪記錄自帶文字的串列或樹、CBMC 還走到最後一筆記錄之後時，關卡會在每次存取前加上檢查並再驗證一次；檢查都成立時由該次執行給出判定，否則拒絕不變並指出行號；程式可能只寫入某個連結的一部分時也拒絕，並指出是哪一處（`details.links_may_be_cut`）。
+  `cbmc` 關卡的摘要與 `details.unknown_pointers` 指出該指標（交給 `memcpy()` 這類函式的，則指出呼叫的檔案與行號），反例仍是反例；只有當證明了每個指標的另一次執行沒有發現它時，它才不算反例，並在摘要中指明（語料 `ctl/ja7x`）。`inductive` 關卡拒絕每個由整數做出的指標（只有這些列在它的 `details.unknown_pointers`），以及經由可能是任意位址的指標（迴圈移動的、某條路徑上未指定值的）的寫入和重複讀取；
   這些只在摘要中指出檔案、行號與指標（在函式庫函式中則為該函式）。
+  一般寫入從一個成員中間開始、到後一個成員結尾，在 CBMC 中會遺失位元組（`*(struct pair *)((char *)&m + 4) = p`）時，關卡以精確的寫入再驗證一次，note 指出行號，判定（包括反例）只取自含精確寫入的執行；
+  改寫後仍遺失、或 CBMC 列不出它的寫入時，原本會通過的 `cbmc` 關卡為 `INCONCLUSIVE` 或 `TOOL_ERROR`（`details.store_problem`），反例仍是反例；`inductive` 關卡為 `INCONCLUSIVE`，摘要指出行號。
   快照中兩個檔案的修改時間落在同一秒時，integrity 為 `TOOL_ERROR`（gcc 會把位元組相同的 `#pragma once` 標頭檔當成已讀過）。
   規格列出的兩個檔案在專案中是硬連結時，integrity 也是 `TOOL_ERROR`（快照分別複製，`#pragma once` 標頭檔會進入兩次）。
   vacuity 文字中的每個探針位置都要在同一檔案、行與標籤上被 CBMC 回報，否則為 vacuous（`UNKNOWN`）；
@@ -107,11 +111,15 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   （例如包含 `<immintrin.h>` 的單元），佈局問題記在 `details["record_layout_problem"]`；佈局有差異時，該反例是按 CBMC 的佈局算出的，與沒有本步驟時相同。
   受保護標頭檔中由 harness 與可編輯程式碼（或兩個可編輯檔）共同編譯的外部定義，在各單元符號表中的型別與值（連同它用到的檔案內區域名稱與型別）必須相同，
   且它用到的非 `const` 檔案內區域物件（或它指向的非 `const` 複合字面值）不得被其他程式碼使用；否則原本會通過的關卡為 `TOOL_ERROR`（診斷 `shared-definition-differs`，`details["shared_definition_problem"]`），反例同樣照常回報。
-  一個檔案的 `static` 名稱與另外兩個檔案共用的外部名稱相同時，CBMC 給這兩個檔案各自的物件，原本會通過的關卡為 `TOOL_ERROR`（診斷 `static-name-detaches-shared-one`，`details["detached_name_problem"]`）。
+  一個檔案私有的名稱（`static`、用到的 `typedef`、帶本體的 `extern inline`）與另外兩個檔案共用的外部名稱相同時，Lean C 讓該檔案在另一個檔案之後才連結，共用的物件便保持完整；
+  沒有這樣的順序時（私有名稱互相形成環，或名稱屬於歸納 harness），關卡在任何分析之前以 `TOOL_ERROR` 停止（`cbmc` 關卡附診斷 `private-name-splits-shared-one`；兩個檔案共用以 `leanc_` 開頭的名稱時為 `shared-name-of-lean-c`）：此時每個值都不可信，所以不回報反例。
+  各檔案對同一函式或物件的宣告型別不相容（包括以 `float` 呼叫參數為 `float` 的舊式定義，它收到的是 `double`；診斷 `incompatible-declarations`，`details["declaration_problem"]`），或物件在定義處為 `const` 而另一個檔案的宣告不是（診斷 `const-object-declared-without-const`，`details["constant_object_problem"]`）時，
+  原本會通過的關卡為 `TOOL_ERROR`；反例照常回報，型別不相容時一併說明。結構的對齊（超過 8 位元組）也要相同，以值傳遞時它決定引數的位置。未比較：`volatile`、`_Atomic`、`packed` 與物件本身的對齊。
+  歸納關卡以工具錯誤給出同樣的文字，不附這些診斷代號。呼叫方式屬性（`ms_abi` 等）只寫在部分宣告中時，兩個關卡都是 `UNKNOWN`（診斷 `symbol-name`）。
   關卡原本會通過時，最後還要核對專案文字（可編輯單元與 harness）中每個 `sizeof`、`_Alignof`、`__alignof__` 與 `offsetof` 的值：clang 與 CBMC 算出
   不同的常數（例如 `sizeof(va_list)` 為 24 與 8；`constant-agreement` 診斷）、clang 算不出常數（harness 中變長陣列的大小、或那裡下標為變數的 `offsetof`）或運算元範圍無法判讀時為
   `TOOL_ERROR`，工具逾時為 `TIMEOUT`；結果記在 `details["constants"]`，問題記在 `details["constant_problem"]`。
-  佈局、列舉、`compile.flags` 選項、共用定義、分離的 `static` 名稱、依賴可編輯檔的 harness 與大小常數中有數項同時使關卡不能通過時，摘要逐一列出，結果取第一項的（依此處的順序）。
+  佈局、列舉、`compile.flags` 選項、共用定義、宣告的型別、`const` 物件、依賴可編輯檔的 harness 與大小常數中有數項同時使關卡不能通過時，摘要逐一列出，結果取第一項的（依此處的順序）。
 * **已批准檔案不得依賴可編輯檔**：`cbmc`、`inductive`、`sanitizer` 與 Lean 測試向量於只含受保護檔的 `approved/` 目錄中再讀一次 harness 或再編譯一次驅動程式；
   前處理文字或目的檔不同、或其中任一個進入可編輯檔（或以經過 `/proc`、`/dev` 的路徑進入任何檔案；harness 經過 `/proc`、`/dev` 時，完整性關卡（`STATIC_ANALYSIS_WARNING` 或 `TOOL_ERROR`）或 `cbmc` 的文字比對（`UNKNOWN`）先得出結果）時，原本會通過的關卡為 `TOOL_ERROR`，逾時為 `TIMEOUT`。測試失敗、反例與 `UNKNOWN` 不受影響，但此問題仍以 `editable-dependence` 診斷列出，除非關卡在這項比對之前就已停止（例如契約檔被拒絕）；
   編輯可編輯檔無法消除它（連結問題 `driver-bindings` 亦同），所以各關卡把它與 harness 自身的讀法差異、會指定的條件、只由其假設選定物件的指標一併列在 `details.approved_file_problems`：第一次驗證已有這種問題時，`run` 與 `repair` 不呼叫 provider；到後續回合才出現時寫入該回合的 `note`，修復就此結束。
@@ -119,20 +127,34 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   無法讀取連結對映時也是。integrity 關卡編譯驅動程式的時限為 `compile.timeout_s`；各關卡的連結與上述檢查另外共用一個 `compile.timeout_s`，逾時為 `TIMEOUT`。
 * **harness 的條件會指定**：`assert(rc = E)`、`LEANC_ASSUME(n = 8)` 改寫物件而不是比較它。harness 或不可編輯的標頭檔中的這種條件是 `harness-condition-assigns`
   診斷（`details.assigned_conditions`、原因代碼 `harness_condition_assigns`），關卡不會 PASS；找到的反例照常回報。inductive harness 中是 `ERROR`。
+* **harness 以結束回報失敗**：CBMC 在 `abort()`、`exit()`、`_Exit()` 處不出聲地結束路徑，也不理會 `main()` 的傳回值，所以 Lean C 在 harness 的文字（包括它使用的受保護標頭檔）中檢查它們：
+  `abort()` 與非 0 狀態是反例（`reported-failure`），`exit(0)` 與 `return 0` 排除該輸入。在 `inductive` 關卡中，`main()` 最後的 `return` 的非 0 值是未證明的性質。
+  `details.claims_of_the_approved_files`（`cbmc` 與 `inductive` 關卡）是 CBMC 檢查的主張數（受保護檔案中的斷言與失敗的結束）；為 0 時驗證範圍寫明錯誤的結果不會被回報，狀態不變。
+* **沒有 `return` 就結束的函式**：有執行到達一個有傳回值的函式的右大括號，或其中沒有值的 `return;` 時，關卡為 `INCONCLUSIVE`（診斷 `missing-return`），不是反例：C 只在呼叫者使用該值時才稱之為未定義行為。由 CBMC 判定，所以 harness 排除掉的輸入不算。
+* **`NDEBUG` 與測試驅動程式**：`compile.defines` 或 `compile.flags` 定義 `NDEBUG` 時，測試驅動程式與 Lean 向量驅動程式以 `-UNDEBUG` 編譯，可編輯原始檔不變。受保護標頭檔因此有不同的程式碼、或驅動程式用到的巨集因此不同時，
+  `sanitizer` 關卡為 `INCONCLUSIVE`（Lean 測試向量為 `TOOL_ERROR`），診斷 `driver-assertions`，並列在 `details.approved_file_problems`。
+  專案檔案自己定義 `NDEBUG` 時，再讀一次以另一個名稱代替它的副本：驅動程式或 harness 的某一行，或它們會執行到的專案標頭檔函式的某一行因此不同，就沒有成功；
+  `cbmc` 與 `inductive` 關卡的診斷是 `harness-assertions`（`details.switched_off_assertion`）。
 * **沒有任何執行到達的程式碼**：`cbmc` 關卡通過時另跑一次 `cbmc --cover location`，在驗證範圍（assumptions）中列出可編輯原始檔與 harness 檔中「至少」哪些函式從未進入、
-  哪些行含有從未到達的程式碼。這只是揭露，不改變狀態：harness 中到不了的斷言「成立」只是因為沒有執行去計算它，但關卡不拒絕它（正確的函式可能從不走錯誤路徑，而證明一行不可到達可能比整個驗證更久）。
+  哪些行含有從未到達的程式碼。這只是揭露，只有一種情況改變狀態：它顯示沒有任何執行進入 `target.function` 時（`details.target_entered` 為 `false`，診斷 `target-never-entered`），或 `main()` 根本無法呼叫目標時（不需要這次執行），關卡為 `INCONCLUSIVE`（`UNKNOWN`）；沒有答案時範圍說明寫明不知道是否進入目標。harness 中到不了的斷言「成立」只是因為沒有執行去計算它，但關卡不拒絕它（正確的函式可能從不走錯誤路徑，而證明一行不可到達可能比整個驗證更久）。
   每一行只看其中最先的程式碼，所以寫在一行上的 `if (rc != OK) assert(..);` 不會列出。同樣不會列出：阻斷所有路徑的假設之後的程式碼、與函式右大括號同在一行的程式碼、沒有任何地方引用的 static 函式、帶有 `__CPROVER_HIDE` 標籤的函式、標頭檔中的斷言。執行失敗、逾時（時限為 verify 執行所用的 CPU 時間，至少 3 秒；verify 執行動用過第二個 SAT 求解器時為完整的 `timeout_s`）時寫明 not determined。
-* **原生重放**：`cbmc` 關卡將要通過時，最後把 CBMC 自己選出的輸入（涵蓋各程式碼區塊的路徑與到達探針的路徑），以及它們的 512 個改動過的副本，放到編譯後的程式（已批准的 harness，
-  ASan；加上可編輯原始檔，ASan 與 UBSan）中執行。前 256 個副本隨機改動，其餘由程式所做的整數比較選出（使兩側相等或相差一的輸入值）；隨機數由 harness 檔的雜湊值開始，所以相同的執行嘗試相同的副本；被假設拒絕的副本丟棄並計數，其餘每一個都在 CBMC 的結果涵蓋之內
-  （關卡只在 unwinding assertions 都成立時通過，所以沒有任何被接受的輸入會超出展開上限）。斷言失敗或 ASan 回報錯誤表示 CBMC 與編譯後的程式不一致，UBSan 回報錯誤表示可編輯程式碼有 CBMC 沒有回報的未定義行為；兩者都使關卡改為 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-replay` 寫明輸入值與位置；
+* **原生重放**：`cbmc` 關卡將要通過時，最後把 CBMC 自己選出的輸入（涵蓋各程式碼區塊的路徑與到達探針的路徑），以及它們的 512 個改動過的副本，再加上每個條件兩種值的輸入，放到編譯後的程式（已批准的 harness，
+  ASan；加上可編輯原始檔，ASan 與 UBSan）中執行；CBMC 所選的輸入另在不內嵌函式的第二個程式中執行；`compile.flags` 含有最佳化等級時，每個執行到底的輸入與副本再於第三個程式中執行一次，其中可編輯原始檔完全照專案的方式編譯（compile 關卡的目的檔，沒有 sanitizer；`details.native_replay.own_build`，其中 `runs_not_kept` 是輸入太大而沒有保存、因此沒有再執行的次數），只在那裡失敗的檢查同樣使關卡成為 `INCONCLUSIVE`。前 256 個副本隨機改動，其餘由程式所做的整數比較選出（使兩側相等或相差一的輸入值）；隨機數由 harness 檔的雜湊值開始，所以相同的執行嘗試相同的副本；被假設拒絕的副本丟棄並計數，其餘每一個都在 CBMC 的結果涵蓋之內
+  （關卡只在 unwinding assertions 都成立時通過，所以沒有任何被接受的輸入會超出展開上限）。斷言失敗、ASan 回報錯誤、以 SIGABRT 之類的訊號或非 0 結束狀態結束，表示 CBMC 與編譯後的程式不一致，UBSan 回報錯誤表示可編輯程式碼有 CBMC 沒有回報的未定義行為；兩者都使關卡改為 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-replay` 寫明輸入值與位置；
+  CBMC 只用編譯後的程式不會有的值才到達的 `LEANC_REACH`（它自己的路徑在編譯後的程式中停在某個假設，也沒有其他執行到得了）同樣使關卡成為 `INCONCLUSIVE`；harness 假設了某個位址的值，或 inductive harness 用到非 `const` 的靜態物件（那裡從任何值開始，重放從初始值開始）時不作此判斷。
   其他結局（逾時、超過記憶體上限、假設不成立、配置失敗、無法照 CBMC 的選擇提供的值）只計入「not completed」，不改變狀態。重放只會讓結果變差，而且只是證據：驗證範圍（assumptions）寫明有多少輸入與副本執行到底、有多少副本由比較選出，一個都沒有時也明說。`inductive` 關卡通過之前也對 inductive harness 做同樣的重放：
   它的結論涵蓋該 harness 的 `main()` 的每一次執行，所以在編譯後的程式中失敗的輸入同樣使關卡成為 `INCONCLUSIVE`（沒有失敗報告，不是反例；`details.native_contradiction`）。修復不能只靠修改迴圈契約越過它：開始時已有這種失敗就不請求提供者，
   回合中出現時結束只能修改契約的回合，同一份 C 程式碼也不會換一份契約再驗證。
+* **CBMC 也必須有的執行**：重放之後，`cbmc` 關卡在 CBMC 的公式中尋找其中最多 16 次執行到底的執行：同樣的 `nondet_*` 值，而且直到 `main()` 結束，harness 斷言中與它的變數在探針處同樣的數值、同樣多個。少了一次就是 `INCONCLUSIVE`（`UNKNOWN`），診斷 `native-path` 寫明輸入，以及 CBMC 沒有算出的第一個數值與它的位置，
+  因為 CBMC 的結論涵蓋每一次執行。`details.native_paths` 為 `compared` / `missing`，或以 `not_compared` 寫明為什麼沒有比較（沒有數值可比、編譯後的程式沒有規定任何一個數值、太耗時、探針的執行達到上限、沒有重放），這不改變狀態。
+  專案把結構或指標的位元組當作數值檢視時（`memcpy`、型別轉換、union），少了的執行先以同樣的輸入在第三個程式中重複 16 次（未設定的記憶體為零，堆疊、堆積與靜態物件位於其他位址）：會改變的數值（初始化之後結構的填充位元組與未命名的位元、複製到位元組中的位址、由位址算出的數值）列在 `details.native_paths.not_fixed`，不比較；其餘的再找一次，仍然少了才成為 `INCONCLUSIVE`。
+  不比較的數值：指標、`long double`；探針處變數中的列舉、位元欄位、union 成員、`register` 變數、標籤有兩個定義的 struct、型別以 `typeof` 寫出的元素、陣列第 8 個之後的元素與第 32 個之後的數值；一次執行中第 128 個之後的數值；harness 看不到的數值。
+* **反例的輸入也重放**：`details.counterexamples_natively` 與每個反例的說明寫明編譯後的程式用同樣的輸入是否也失敗；重放檢查不到的性質（記憶體洩漏、無號溢位、轉換、同一物件內越過成員陣列、浮點溢位、NaN、指標運算、列舉範圍，以及 harness 自己程式碼中的溢位、除法、移位與索引）不寫「不失敗」。狀態仍是 `COUNTEREXAMPLE_FOUND`：從未設定的記憶體、sanitizer 不回報的未定義行為，或 CBMC 算錯的值，都可能使編譯後的程式不失敗。
 * **沒有探針 / 停用 vacuity 檢查**：無法排除 vacuity，因此只能是 `UNKNOWN`。
 * **inductive 關卡**：只有在每個契約都對應恰好一個 CBMC 迴圈且五個迴圈性質類別（`loop_invariant_base`、`loop_invariant_step`、
   `loop_decreases`、`loop_assigns`、`loop_step_unwinding`）都成立、所有性質都成立、而且 vacuity 執行到達每個 `LEANC_REACH`、
   每個 claimed 函式入口的 `leanc_function:<f>`、每個帶契約迴圈本體的 `leanc_loop:<file>:<line>` 與每次 claimed 呼叫之後的
-  `leanc_return:<f>` 探針時才 PASS。DFCC 之後仍沒有契約的迴圈（harness 與 CBMC 函式庫之外）是 `loop_without_contract`，
+  `leanc_return:<f>` 探針時才 PASS。DFCC 之後仍沒有契約的迴圈（CBMC 函式庫之外；harness 的迴圈只算帶契約的迴圈會執行的，它不能有契約，要由人改寫該 harness 函式）是 `loop_without_contract`，
   CBMC 不會執行（展開它只會得到有界的結果）。未成立的性質從任意狀態出發，可能在真實執行中無法到達，所以是 kind `unproved`、
   原因代碼 `inductive_step_failed` / `suspected_non_termination` / `unwind_insufficient` / `unmodelled_callee` / `property_unproved`，
   永遠不是反例。
@@ -147,13 +169,14 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   無法分類的位置（包括以 asm label 或 alias 屬性取得這個名稱的函式，這種第二個名稱也使關卡為 INCONCLUSIVE）使該條寫成「not listed」。`verification.input_bounds` 只照原樣寫出，沒有與 harness 比對。
 * **可編輯程式碼的靜態狀態**：可編輯原始檔定義非 const、靜態儲存期的物件或使用 `errno` 時（`details.static_state`），逐一列出名稱與位置。這些物件在呼叫之間保留值，
   而結果只涵蓋 harness 所做的呼叫順序，從它們的初始值開始（`errno` 為 0）。
-* **函式庫函式**：以 Lean C 自己的模型而非 CBMC 的模型回答的函式逐一列出（`details.library_models.own`）；CBMC 弄錯堆積區塊的大小或該次執行失敗，而以位元組陣列重跑時，
+* **函式庫函式**：以 Lean C 自己的模型而非 CBMC 的模型回答的函式逐一列出（`details.library_models.own`）；CBMC 弄錯堆積區塊的大小或該次執行失敗，而以位元組陣列重跑時，或改用每種大小各一個的區塊重跑時，
   `details.notes` 有說明。模型的範圍與已知缺口見
   [trust-model.md](trust-model.md) 的「函式庫模型」。
 * **未對齊的存取（未偵測）**：`cbmc` 與 `inductive` 關卡沒有對齊檢查。經由沒有對齊其型別的指標存取（`*(const int *)(buf + 1)`）是未定義行為，
   只有 UBSan 會回報，而且只在測試或原生重放執行到的輸入上。需要對齊的向量載入目前會被拒絕，但只是記錄佈局比對的副作用。
 * **讀取未初始化的記憶體（未偵測）**：CBMC 給這種值一個任意值，讀取本身不回報（只有依賴該值的檢查會失敗）；ASan、UBSan、LSan 不偵測它
   （沒有使用 MemorySanitizer）；`wp` 也不檢查。靜態分析器只找得到其中一部分。
+* **其他未偵測的未定義行為**：在比較中使用已釋放指標的值；傳入的元素少於 `int a[static 4]` 所要求的數量；所有編譯器都同樣摺疊的常數溢位（`case` 標籤、陣列大小）；沒有 `va_end` 的 `va_start`。
 
 ## `VERIFIED_INDUCTIVE` 的範圍
 
@@ -172,11 +195,15 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   `contract.safety` 中額外的檢查類別（例如 `unsigned-overflow`）。
 * **模型假設**：`memcpy`、`memmove`、`memset` 由模型取代（檢查範圍後讓目的內容變成任意值）；非 const 的 static 物件從任意值
   開始；記憶體配置永不失敗（`verification.malloc_may_fail: true` 與本關卡一起使用會被拒絕）。
-* **已知缺口（D8，未偵測）**：離開成員陣列但仍在同一物件內的存取，經由指標運算（`*(p->a + i)`）、取自成員的指標（`q = p->a; q[i]`）、
-  經指標到達的 struct 的最後一個陣列的末端或複製模型時不會被回報；有界的 `cbmc` 關卡也一樣
-  （`s.a[i]` 與 `p->a[i]` 的索引以陣列檢查）。
-* **已知缺口（D20，fail closed）**：呼叫含迴圈的 CBMC 函式庫模型（`strlen`、`strcpy`、`strncpy`、`strncat`）會使迴圈契約的
-  寫入集檢查失敗，這種程式碼永遠無法通過本關卡（`INCONCLUSIVE`）。
+* **已知缺口（D8，未偵測）**：離開成員陣列但仍在同一物件內的存取，程式經由存在記憶體、整數、靜態變數或位址被取用的變數中的指標，經由
+  轉成 struct 指標（或同一變數的另一個值如此轉換）的指標，經由函式指標或可變引數傳遞的指標，或在含複合字面值的運算式中讀寫元素時不會被
+  回報；經由函式指標呼叫的函式庫函式，以及經由程式當作數字改動（在 union 中）的指標的函式庫呼叫也不會；經由存在記憶體中的指標呼叫 `strcat` 與 `strncat` 以外的函式庫函式時，若程式把它當作 struct 指標讀取，或也存有一個由別的東西
+  （整個 struct 的位元組、union 的另一個成員）做出、指向同一陣列的指標，或呼叫由陣列的末端開始而另一個存起來的指標也指向該處，也不會；由表格的一列走到
+  另一列、經指標到達的 struct 的最後一個陣列的末端、離開不是陣列的成員的存取（`memcpy(&p->count, s, 8)`）也一樣；有界的 `cbmc` 關卡也一樣（`s.a[i]`、`p->a[i]`、`*(p->a + i)`、`q = p->a; q[i]` 與函式庫呼叫以陣列檢查，經由參數或函式傳回值也是）。
+* **第二道檢查的範圍**：關卡即將通過時，CBMC 不帶契約檢查同一個連結後的程式，迴圈在 `verification.unwind` 處截斷，最多約 10 秒。失敗的檢查是真實的執行，
+  會取消成功；沒有失敗或沒有答案都不算證據，超過該界限才出現的錯誤它看不到。
+* **已知缺口（D20，fail closed）**：呼叫含迴圈的函式庫模型（`strlen`、`strcmp`、`strncmp`、`strcasecmp`、`strncasecmp`、`strcpy`、`strncpy`、`strcat`、`strncat`、`strchr`、`strrchr`）會使迴圈契約的
+  寫入集檢查失敗，這種程式碼永遠無法通過本關卡（`INCONCLUSIVE`）；請把該迴圈寫在自己的程式碼中並給它契約。
 * **不是 `PROVED`**：`PROVED` 只來自必要且通過的 `wp` 關卡。
 
 ## 證明修復（V2 與 inductive）
@@ -195,7 +222,7 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
 不開始這種回合：程式碼要由人修改。另外，`inductive` 關卡在修復開始時不是 PASS 時，**任何**回合中 C 程式碼（`inductive.contracts` 以外的
 可編輯檔）與修復開始時不同、而且通過 `inductive` 關卡的候選，在驗證後被拒絕（`INDUCTIVE_CODE_EDIT`）：不接受、不寫回，原始碼
 保存在 `repair/round-<n>/blocked-candidate/` 供人審查；代價是正確的程式碼修正也要由人套用。判定 inductive 證明修復的進展時，
-`inductive` 階段的原因代碼（數字以 `#` 取代、不含行號）與失敗一起比較；修復 prompt 附上失敗的迴圈類別與位置、被拒絕的子句與原因。
+`inductive` 階段的原因代碼（數字以 `#` 取代；不含行號、`way out:` 之後的解決辦法與原生重放所用的輸入）與失敗一起比較；修復 prompt 附上失敗的迴圈類別與位置、被拒絕的子句與原因。
 這些規則只限制修復代理：人寫的、在大尺寸下放棄正確性的程式碼，在弱 harness 下仍可能得到 `VERIFIED_INDUCTIVE`。
 
 ## 原因代碼（`reason_codes`）

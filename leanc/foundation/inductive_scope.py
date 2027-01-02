@@ -21,12 +21,22 @@ HARNESS_NARROWING = (
 )
 UNREACHED_STATES = "states the harness as written does not reach"
 SUBOBJECT_GAP = (
-    "an access that overflows a member array into a neighbouring field or the padding of the same object (through "
-    "pointer arithmetic such as *(p->a + i), a pointer taken from the member such as q = p->a; q[i], the end of the last "
-    "array of a struct reached through a pointer, which may be a flexible one, or the memcpy, memmove and memset models) "
-    "is not reported: CBMC checks these against the whole object only (an index of the "
-    "array itself, s.a[i] or p->a[i], is checked against the array)"
+    "an access that overflows a member array into a neighbouring field or the padding of the same object is not reported "
+    "where Lean C does not know the array that the pointer comes from: the program reads or writes an element through a "
+    "pointer that it keeps in memory, in an integer, in a static variable or in a variable whose address it takes, that it "
+    "casts to a struct pointer (or another value of the same variable) or passes through a function pointer or a variable "
+    "argument list, or in an expression with a compound literal; nor is a library function that is called through a "
+    "function pointer, a library call through a pointer that the program changes as a number, a library call other than "
+    "strcat and strncat through a pointer kept in memory, if the program reads it as a pointer to a struct or also "
+    "keeps a pointer into the same array that it made from something else (the bytes of the whole struct, another member of "
+    "a union), or if the call starts at the end of the array, where another stored pointer points too, "
+    "a step from one row of a table into another, the end of the last array of a struct with the length [], [0] or [1] "
+    "reached through a pointer, which may be a flexible one, or an access that leaves a member that is no array: CBMC "
+    "checks these against the whole object only (an index of the array itself, s.a[i] or p->a[i], accesses through an "
+    "expression, a local pointer, a parameter or the result of a function that was made from it, and library calls are "
+    "checked against the array)"
 )
 SUBOBJECT_GAP_SHORT = (
-    "accesses through a pointer made from a member array and copies that overflow the array inside its object are not reported"
+    "elements beyond a member array inside its object are not reported where the pointer was kept in memory or went "
+    "through a struct pointer"
 )

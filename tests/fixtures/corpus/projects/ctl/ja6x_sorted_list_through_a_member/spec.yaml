@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: u10-intrusive-list
+version: 1
+title: u10_intrusive_list
+requirement: |
+  See the header and the harness.
+language: {name: c, standard: c17}
+target:
+  function: job_queue
+  signature: "void job_queue(struct link *head, struct job *job)"
+  returns: {type: "void", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/dlist.c]
+  headers: [include/dlist.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 5
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

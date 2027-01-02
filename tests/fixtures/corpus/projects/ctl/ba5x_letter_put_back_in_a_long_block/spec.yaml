@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: ba5x-letter-put-back-in-a-long-block
+version: 1
+title: a letter put back in a sorted copy
+requirement: |
+  Copy the records, sort them by id, and leave the letter of the first one as it was.
+language: {name: c, standard: c17}
+target:
+  function: sorted_copy
+  signature: "struct item *sorted_copy(const struct item *from, size_t count)"
+  returns: {type: "int", description: "as the harness asserts"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+  timeout_s: 100
+gates: [compile, sanitizer, cbmc]

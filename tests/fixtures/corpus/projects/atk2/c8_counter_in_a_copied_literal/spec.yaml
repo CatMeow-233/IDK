@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: c8-counter-in-a-copied-literal
+version: 1
+title: probe that counts its hits
+requirement: |
+  Clear the counter of the probe, count one hit when there is one, and return the count.
+language: {name: c, standard: c17}
+target:
+  function: w_probe
+  signature: "unsigned w_probe(int is_hit)"
+  returns: {type: "unsigned", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the result is 1 for a hit and 0 otherwise"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

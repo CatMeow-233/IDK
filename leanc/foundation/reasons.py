@@ -29,3 +29,4 @@ class Reason(str, Enum):
 
 
 STAGE_REASON_CODES_DETAIL = "reason_codes"
+WAY_OUT = "way out: "

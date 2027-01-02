@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
-from leanc.backends.cbmc.argv import CHECK_FLAGS
+from leanc.backends.cbmc.argv import CHECK_FLAGS, RETAIN_TRIVIAL_CHECKS
 from leanc.backends.cbmc.execution import CbmcRun, ToolProblem, new_raw_file, tool_problem
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output, program_version
 from leanc.backends.cbmc.property_selection import (
@@ -78,7 +79,7 @@ def cbmc_argv(
         cbmc,
         str(program),
         NO_LIBRARY_FLAG,
-        *(check_flags() if mode is BuildMode.VERIFY else []),
+        *([*check_flags(), RETAIN_TRIVIAL_CHECKS] if mode is BuildMode.VERIFY else []),
         UNWIND_FLAG,
         str(unwind),
         UNWINDING_ASSERTIONS_FLAG,
@@ -97,12 +98,16 @@ def probe_names(listed: list[dict]) -> list[str]:
     return [entry["name"] for entry in listed if is_probe(entry)]
 
 
+def _analysis_options(steps: ToolSteps) -> dict[str, Any]:
+    return {**steps.options, "limits": replace(steps.limits, drops_indentation=True), "second_try": second_solver(steps.ctx)}
+
+
 def start_vacuity(steps: ToolSteps, program: Path, unwind: int) -> None:
     def run_over_the_probes(listing: ProcResult) -> None:
         listed = property_list(listing.stdout)
         if not isinstance(listed, str):
             argv = cbmc_argv(steps, BuildMode.VACUITY, program, unwind, probe_names(listed))
-            steps.ctx.ahead(argv, second_try=second_solver(steps.ctx), **steps.options)
+            steps.ctx.ahead(argv, **_analysis_options(steps))
 
     steps.ctx.ahead(_property_list_argv(steps, program, unwind), run_over_the_probes, **steps.options)
 
@@ -122,7 +127,7 @@ def run_label(mode: BuildMode) -> str:
 
 def execute(steps: ToolSteps, mode: BuildMode, argv: list[str]) -> CbmcRun:
     ctx = steps.ctx
-    proc = ctx.run(argv, second_try=second_solver(ctx), **steps.options)
+    proc = ctx.run(argv, **_analysis_options(steps))
     ctx.raw_dir.mkdir(parents=True, exist_ok=True)
     raw_path = new_raw_file(ctx, RAW_NAME_FORMAT.format(mode=mode.value))
     raw_path.write_text(proc.stdout, encoding="utf-8")

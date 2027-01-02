@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 from check_agreement_support import (
-    BOUNDS, CONVERSION, FLOATS, INFINITE, NOT_A_NUMBER, RANGES, SHIFT, SIGNED, WRAP, ZERO, Difference, Shape, differences, limits_of, number,
+    BOUNDS, CONVERSION, FLOATS, INFINITE, NOT_A_NUMBER, RANGES, SHIFT, WRAP, ZERO, Difference, Shape, differences, limits_of, number,
 )
 
 pytestmark = pytest.mark.usefixtures("needs_cbmc", "needs_clang")
@@ -95,9 +95,10 @@ def test_no_error_of_an_integer_operation_is_missed(tmp_path):
     assert {found for _, _, found, _ in unfounded} == NOT_REPORTED_BY_CLANG
 
 
-def test_no_error_of_a_step_is_missed_but_a_narrow_one_has_two_names(tmp_path):
+def test_no_error_of_a_step_is_missed_but_a_narrow_unsigned_one_has_two_names(tmp_path):
     missed, unfounded = differences(tmp_path, [Shape(code, (name,)) for name in RANGES for code in ("a++;", "--a;", f"{name} r = a++;")])
-    assert {found for _, _, found, _ in missed} == {CONVERSION} and {found for _, _, found, _ in unfounded} == {SIGNED, WRAP}
+    assert {found for _, _, found, _ in missed} == {CONVERSION} and {found for _, _, found, _ in unfounded} == {WRAP}
+    assert {operands for _, operands, _, _ in missed} == {("unsigned char",), ("unsigned short",)}
     assert sorted(difference._replace(found="") for difference in missed) == sorted(difference._replace(found="") for difference in unfounded)
 
 

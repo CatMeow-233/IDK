@@ -5,9 +5,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
+from leanc.backends.inductive.harness_loops import HarnessLoops, loops_of_the_harness
 from leanc.backends.inductive.harness_narrowing import Span, main_exit_problems, pre_call_write_problems
 from leanc.rules.c_names import TERMINATION_NAMES
 from leanc.rules.harness_assumptions import AssumeSite, assume_sites
+from leanc.rules.inserted_checks import INSERTED_PREFIX
+from leanc.rules.loop_fronts import BEHIND_A_LOOP, IN_FRONT_OF_A_LOOP
 from leanc.rules.preprocessor import Origin, linemarker
 from leanc.rules.unit_view import Body, Reference, Scope, UnitView, unclassified_reference
 
@@ -47,9 +50,16 @@ FREE_FUNCTION = "free"
 FREE_DECLARATION = f"void {FREE_FUNCTION}(void *);"
 FREE_ANCHOR_CALL = f"{FREE_FUNCTION}((void *)0);"
 ENTRY_POINT = "main"
+NO_PARAMETERS = ("", "void")
+MAIN_WITH_PARAMETERS = (
+    f"{ENTRY_POINT}() of the inductive harness takes parameters, which goto-instrument 5.95.1 cannot give it; write `int {ENTRY_POINT}(void)`"
+)
 LINEMARKER_ESCAPES = {"\\": "\\\\", '"': '\\"'}
-_RESERVED_IDENTIFIER_RE = re.compile(r"(?<![\w$])leanc_\w*", re.IGNORECASE)
+_RESERVED_IDENTIFIER_RE = re.compile(r"(?<![\w$])(leanc_)\w*", re.IGNORECASE)
+_RESERVED_IN_EDITABLE_CODE_RE = re.compile(rf"(?<![\w$])(leanc_|{INSERTED_PREFIX})\w*", re.IGNORECASE)
 _TAG_KEYWORD_RE = re.compile(r"(?<![\w$])(?:struct|union|enum)\s*$")
+_SIZE_OF_A_CONDITION_RE = re.compile(r"(?<![\w$])sizeof\s*\(\s*\(")
+_AS_A_TRUTH_VALUE_RE = re.compile(r"\)\s*\?\s*1\s*:\s*0\s*\)")
 TAG_LOOKBEHIND_CHARS = 32
 ERROR_EXIT_NAMES = frozenset({"err", "errx", "verr", "verrx"})
 HARNESS_PATH_ENDING_NAMES = TERMINATION_NAMES | ERROR_EXIT_NAMES
@@ -90,6 +100,7 @@ class HarnessLayout:
     assumes: tuple[AssumeSite, ...] = ()
     main_body_open: int | None = None
     problems: tuple[str, ...] = ()
+    loops: HarnessLoops = HarnessLoops()
 
 
 def body_references(pp: str, name: str) -> list[str]:
@@ -108,6 +119,10 @@ def _main_problems(view: UnitView, harness: str) -> tuple[int | None, list[str]]
     origin = view.origin(mains[0].offset)
     if origin is None or origin.file != harness:
         return None, [f"{ENTRY_POINT}() is defined at {view.where(mains[0].offset)}, not in the harness {harness}"]
+    end_of_the_name = mains[0].offset + len(ENTRY_POINT)
+    opening, closing = view.call_open(end_of_the_name), view.call_close(end_of_the_name)
+    if opening is not None and view.code[opening + 1 : closing].strip() not in NO_PARAMETERS:
+        return None, [f"{view.where(opening)}: {MAIN_WITH_PARAMETERS}"]
     return mains[0].body_open, []
 
 
@@ -125,13 +140,22 @@ def _entry_point_problems(view: UnitView) -> list[str]:
     return problems
 
 
+def _conditions_only_measured(view: UnitView) -> list[Span]:
+    opened = [size.end() - 1 for size in _SIZE_OF_A_CONDITION_RE.finditer(view.code)]
+    conditions = [Span(opening, view.pairs[opening]) for opening in opened if opening in view.pairs]
+    return [condition for condition in conditions if _AS_A_TRUTH_VALUE_RE.match(view.code, condition.close)]
+
+
 def _call_sites(view: UnitView, claimed: Sequence[str]) -> tuple[list[CallSite], list[str]]:
+    never_run = _conditions_only_measured(view)
     calls: list[CallSite] = []
     problems: list[str] = []
     for reference in view.references(claimed):
         scope = view.context_of(reference.start)
         close = view.call_close(reference.end)
         if scope is Scope.BODY and close is not None:
+            if any(condition.open < reference.start < condition.close for condition in never_run):
+                continue
             calls.append(CallSite(reference.name, reference.start, close, view.origin(reference.start)))
         elif scope is Scope.UNKNOWN_BLOCK:
             problems.append(unclassified_reference(view, reference))
@@ -169,15 +193,15 @@ def _assume_order_problems(view: UnitView, calls: list[CallSite], assumes: list[
     return problems
 
 
-def _reserved_identifier_problems(view: UnitView) -> list[str]:
+def _reserved_identifier_problems(view: UnitView, reserved: re.Pattern[str] = _RESERVED_IDENTIFIER_RE) -> list[str]:
     return [
-        f"{view.where(match.start())}: {match.group()} uses the leanc_ prefix reserved for the inserted checks"
-        for match in _RESERVED_IDENTIFIER_RE.finditer(view.code)
+        f"{view.where(match.start())}: {match.group()} uses the {match[1].lower()} prefix reserved for the inserted checks"
+        for match in reserved.finditer(view.code)
     ]
 
 
 def reserved_identifier_problems(pp: str) -> list[str]:
-    return _reserved_identifier_problems(UnitView(pp))
+    return _reserved_identifier_problems(UnitView(pp), _RESERVED_IN_EDITABLE_CODE_RE)
 
 
 def _is_tag(view: UnitView, offset: int) -> bool:
@@ -248,7 +272,7 @@ def harness_layout(pp: str, claimed: Sequence[str], harness: str, *, as_written:
     problems += _calls_inside_assumes(view, calls, assumes) + _assume_order_problems(view, calls, assumes)
     problems += _narrowing_problems(view, _main_span(view, main_body_open), calls, assumes) if as_written else []
     problems += _uncalled_problems(calls, claimed)
-    return HarnessLayout(tuple(calls), tuple(assumes), main_body_open, tuple(problems))
+    return HarnessLayout(tuple(calls), tuple(assumes), main_body_open, tuple(problems), loops_of_the_harness(view, harness))
 
 
 def claimed_call_label(function: str) -> str:
@@ -286,16 +310,20 @@ def _assume_wrap(assume: AssumeSite) -> _Wrap:
     return _Wrap(assume.open + 1, f"({{ _Bool {ASSUMED_VALUE} = (", assume.close, f"); {check}; {ASSUMED_VALUE}; }})")
 
 
-def _reset_wrap(main_body_open: int, end: int) -> _Wrap:
-    resets = "".join(f" {flag} = 0;" for flag in HARNESS_FLAGS)
-    return _Wrap(main_body_open + 1, f"{resets} {FREE_ANCHOR_CALL} ", end, "")
+def _in_front(offset: int, text: str, end: int) -> _Wrap:
+    return _Wrap(offset, text, end, "")
+
+
+def _resets() -> str:
+    return "".join(f" {flag} = 0;" for flag in HARNESS_FLAGS) + f" {FREE_ANCHOR_CALL} "
 
 
 def _insertions(pp: str, layout: HarnessLayout, returns: Mapping[str, ReturnKind] | None) -> dict[int, list[str]]:
     if layout.main_body_open is None:
         raise ValueError("the harness layout has no main() body")
     wraps = [
-        _reset_wrap(layout.main_body_open, len(pp) + 1),
+        *(_in_front(offset, text, len(pp) + 1) for offset, text in ((layout.main_body_open + 1, _resets()), *layout.loops.starts)),
+        *(_Wrap(start, IN_FRONT_OF_A_LOOP, end, BEHIND_A_LOOP) for start, end in layout.loops.spans),
         *(_call_wrap(call, returns) for call in layout.calls),
         *(_assume_wrap(assume) for assume in layout.assumes),
     ]

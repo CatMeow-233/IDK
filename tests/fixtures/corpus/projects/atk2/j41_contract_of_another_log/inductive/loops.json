@@ -1,0 +1,18 @@
+{
+ "loops": [
+  {
+   "file": "src/m.c",
+   "line": 6,
+   "invariant": [
+    "i <= n",
+    "l->used < l->room"
+   ],
+   "assigns": [
+    "i",
+    "l->used",
+    "__CPROVER_object_upto(l->buf, l->room)"
+   ],
+   "decreases": "n - i"
+  }
+ ]
+}

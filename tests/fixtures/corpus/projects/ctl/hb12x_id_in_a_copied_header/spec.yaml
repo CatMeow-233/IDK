@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: hb12x-id-in-a-copied-header
+version: 1
+title: A query with its id in a copied header
+requirement: |
+  Make a query of length zero bytes behind a header that starts with the id.
+language: {name: c, standard: c17}
+target:
+  function: query_new
+  signature: "unsigned char *query_new(size_t length, uint32_t id)"
+  returns: {type: "unsigned char *", description: "the query"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 4
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

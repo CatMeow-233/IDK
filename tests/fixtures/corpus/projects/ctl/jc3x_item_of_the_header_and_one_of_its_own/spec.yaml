@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: jc3x-item-of-the-header-and-one-of-its-own
+version: 1
+title: weight of two items
+requirement: |
+  See the header.
+language: {name: c, standard: c17}
+target:
+  function: weight
+  signature: "int weight(const int *row, int n)"
+  returns: {type: "int", description: "see the header"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c, src/n.c, src/o.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 52
+  timeout_s: 90
+inductive:
+  harness: harness/i.c
+  contracts: inductive/loops.json
+  functions: [weight]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

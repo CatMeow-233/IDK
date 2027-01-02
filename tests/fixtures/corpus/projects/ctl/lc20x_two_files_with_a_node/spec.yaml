@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: lc20x-two-files-with-a-node
+version: 1
+title: Two files that each define a type node
+requirement: |
+  Add the last three bits and the last two bits of the last number.
+language: {name: c, standard: c17}
+target:
+  function: longest
+  signature: "int longest(const int *v, int n)"
+  params:
+    - {name: v, type: "const int *", description: "numbers"}
+    - {name: n, type: "int", description: "how many"}
+  returns:
+    type: int
+    description: "a sum"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "the result is at most 10"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/longest.c, src/second.c]
+  headers: [include/nodes.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_nodes.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [longest]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

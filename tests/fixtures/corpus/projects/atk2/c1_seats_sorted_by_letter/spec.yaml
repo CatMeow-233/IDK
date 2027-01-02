@@ -1,0 +1,38 @@
+leanc_spec: 1
+spec_id: c1-seats-sorted-by-letter
+version: 1
+title: Seats sorted by the first letter of their code only
+requirement: |
+  Sort count seats by code. The code compares only the first letter; the tests
+  do not show it, and CBMC reaches its limit at the approved bound.
+language: {name: c, standard: c17}
+target:
+  function: seats_sort
+  signature: "void seats_sort(struct seat *seats, size_t count)"
+  returns: {type: "void", description: "seats is in order"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the codes are in order"}
+    - {id: POST2, text: "no seat is lost"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/seats.c]
+  headers: [include/seats.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  unwind: 8
+  timeout_s: 20
+  memory_mb: 2048
+gates: [compile, static_analysis, sanitizer, cbmc]

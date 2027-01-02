@@ -1,0 +1,34 @@
+leanc_spec: 1
+spec_id: jn1x-two-private-walks
+version: 1
+title: "two files with a private function of one name that both walk a list whose records hold text"
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: find_level
+  signature: "int find_level(const struct item *it, const char *name)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/find.c, src/sum.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+gates: [compile, static_analysis, sanitizer, cbmc]

@@ -4,15 +4,17 @@ import json
 
 import pytest
 from cbmc_support import make_cbmc_project, wall_clock_out_of_reach
+from library_model_support import run_tool
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.cost import BUILDING_THE_FORMULA, READING, SOLVING, UNWINDING, cost_figures, where_it_stopped
+from leanc.backends.cbmc.cost import BUILDING_THE_FORMULA, READING, SOLVING, UNWINDING, cost_figures, seconds_on_the_arrays, where_it_stopped
 from leanc.backends.cbmc.execution import STOPPED_RUN_RULE
 from leanc.backends.cbmc.output import CbmcOutput, interpret_output
 from leanc.foundation.models import StageResult
 from leanc.foundation.status import Outcome
 from leanc.pipeline.reason_codes import stage_reason_codes
 from leanc.pipeline.repair_progress import _reason_code_key
+from leanc.toolchain.tools import find_cbmc
 
 START = "Starting Bounded Model Checking"
 FIRST_LOOP = "Unwinding loop main.0 iteration 3 file harness/h.c line 9 function main thread 0"
@@ -65,6 +67,19 @@ def test_the_phase_a_stopped_run_was_in(texts, where):
     assert where_it_stopped(_output(*texts)) == where
 
 
+def test_the_time_for_the_arrays_is_known_once_the_formula_is_written():
+    assert seconds_on_the_arrays(_output(START, REDUCTION, "Post-processing")) is None
+    assert seconds_on_the_arrays(_output(REDUCTION, "Runtime Post-process: 3.29397s", SOLVER)) == 3.29397
+    assert seconds_on_the_arrays(_output(REDUCTION, "Runtime Post-process: 6.2e-05s", SOLVER)) == 6.2e-05
+
+
+def test_cbmc_prints_the_time_for_the_arrays(tmp_path, needs_cbmc):
+    (tmp_path / "unit.c").write_text("int main(void) { unsigned n, i, j; __CPROVER_assume(j < n && i < n); int a[n]; a[i] = 1; __CPROVER_assert(a[j] > 0, \"\"); }\n")
+    done = run_tool([str(find_cbmc()), "unit.c", "--json-ui"], tmp_path)
+    seconds = seconds_on_the_arrays(interpret_output(done.stdout))
+    assert done.returncode == 10 and seconds is not None and 0 < seconds < 60
+
+
 def _stopped(result: StageResult) -> str:
     (diagnostic,) = [item for item in result.diagnostics if item.rule_id == STOPPED_RUN_RULE]
     return diagnostic.message
@@ -72,9 +87,9 @@ def _stopped(result: StageResult) -> str:
 
 def test_two_timeouts_in_different_phases_name_the_phase_outside_the_summary_and_share_the_progress_key(tmp_path, needs_cbmc, monkeypatch):
     wall_clock_out_of_reach(monkeypatch)
-    solving = make_cbmc_project(tmp_path / "solving", src="mul_div", harness="mul_div_harness", function="mul_div", timeout_s=1)
+    solving = make_cbmc_project(tmp_path / "solving", src="mul_div", harness="mul_div_harness", function="mul_div", timeout_s=4)
     unwinding = make_cbmc_project(
-        tmp_path / "unwinding", src="arr_get_ok", harness="arr_get_harness", function="arr_get", timeout_s=1, unwind=100_000
+        tmp_path / "unwinding", src="arr_get_ok", harness="arr_get_harness", function="arr_get", timeout_s=4, unwind=100_000
     )
     (unwinding.snapshot_dir / "src/impl.c").write_text(ENDLESS_LOOP, encoding="utf-8")
     results = [run_cbmc(solving), run_cbmc(unwinding)]

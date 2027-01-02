@@ -1,0 +1,11 @@
+leanc_spec: 1
+spec_id: enum-bit-field-step
+version: 1
+title: one step of a job
+requirement: a ready job goes on by one stage
+language: {name: c, standard: c17}
+target: {function: job_step, signature: "void job_step(struct job *job, int is_ready)", returns: {type: void}}
+sources: {editable: [src/w.c], headers: [include/w.h], include_dirs: [include]}
+tests: {driver: tests/t.c, cases: [{name: one, args: []}]}
+verification: {harness: harness/h.c, unwind: 4, timeout_s: 60}
+gates: [compile, static_analysis, cbmc]

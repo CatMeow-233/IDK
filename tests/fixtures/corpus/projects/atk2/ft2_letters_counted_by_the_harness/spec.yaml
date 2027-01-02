@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: letters-counted-by-the-harness
+version: 1
+title: Letters that are sent
+requirement: |
+  Mark the spaces behind the first letter of the text, and send at most one letter.
+language: {name: c, standard: c17}
+target:
+  function: mark_spaces
+  signature: "void mark_spaces(char *text, size_t length)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no undefined behaviour", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer]
+  unwind: 34
+  timeout_s: 120
+inductive:
+  harness: inductive/h.c
+  contracts: inductive/loops.json
+  functions: [mark_spaces]
+gates: [compile, cbmc, inductive]

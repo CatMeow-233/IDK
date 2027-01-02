@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j49-route-with-half-a-pointer
+version: 1
+title: count of a route
+requirement: |
+  Count one hop in the counter of the route. The counter of another route keeps its value until its own route counts.
+language: {name: c, standard: c17}
+target:
+  function: w_hop
+  signature: "void w_hop(struct w_route *route, int *shared, int is_shared)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the counter of the other route keeps its value"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

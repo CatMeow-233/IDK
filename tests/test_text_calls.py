@@ -46,9 +46,10 @@ ROOM = {
     'sprintf(packed.item.hack, "x")': (1, "0"), 'sprintf(packed.none.tail, "x")': (0, "0"), 'sprintf((&packed.none)->tail, "x")': None,
     'sprintf((char *)((void *)p->name + k), "x")': (8, "0 + k"), 'sprintf(out = p->name, "x")': (8, "0"), 'sprintf(out = out + 1, "x")': None, 'snprintf(k ? out : p->name, 9, "x")': ("lean_c_length0", "0"),
     'snprintf(p->name, strlen(out) + 1, "%s", out)': (8, "0"),
-    'sprintf(p->name + strlen(p->name), "x")': (8, "0 + strlen(p->name)"), 'sprintf(p->name + next(), "x")': (8, "0 + next()"),
+    'sprintf(p->name + strlen(out), "x")': (8, "0 + strlen(out)"), 'sprintf(p->name + next(), "x")': (8, "0 + next()"),
     'sprintf(&p->name[p->used++], "x")': (8, "0 + p->used++"), 'sprintf(p->name + (k = 1), "x")': (8, "0 + (k = 1)"),
 }
+THE_WHOLE_TABLE = "(lean_c_array0 = (const char *)&(p->rows)[0], lean_c_size0 = 12ul, (char (*)[4])lean_c_array0)"
 TEXTS_IN_AN_ARRAY = {
     "atoi(p->name)": ("p->name", "0", "8"), "strtol((char *)p->raw + k, &out, 10)": ("(char *)p->raw + (lean_c_step0 = (k))", "0 + lean_c_step0", "6"),
     "puts(p->name + p->used++)": ("p->name + (lean_c_step0 = (p->used++))", "0 + lean_c_step0", "8"), "atoi((k++, (const char *)p->raw))": ("(k++, (const char *)p->raw)", "0", "6"),
@@ -57,11 +58,11 @@ TEXTS_IN_AN_ARRAY = {
     "atoi(k ? p->name : &out[k])": ("k ? (lean_c_length0 = 8, p->name) : &(*({ &out[k]; }))", "0", "lean_c_length0"),
     "atoi(&(k ? p->name : e->end)[c])": ("&(*({ &(k ? (lean_c_length0 = 8, p->name) : (lean_c_length0 = 4, e->end))[(lean_c_step0 = (c))]; }))", "0 + lean_c_step0", "lean_c_length0"),
     "atoi(&*(p->name + k))": ("&*({ (p->name + (lean_c_step0 = (k))); })", "0 + lean_c_step0", "8"), "atoi(({ k++; p->name; }))": ("({ k++; p->name; })", "0", "8"),
-    "atoi(({ if (c) goto end; k++; end: p->name; }))": ("({ if (c) goto end; k++; end: p->name; })", "0", "8"), "atoi(({ __attribute__((nomerge)) (next(), p->name); }))": ("({ __attribute__((nomerge)) (next(), p->name); })", "0", "8"),
+    "atoi(({ if (c) goto end; k++; end: p->name; }))": ("({ if (c) goto end; k++; end: p->name; })", "0", "8"), "atoi(({ __attribute__((nomerge)) (next(), p->name); }))": ("({ __attribute__((nomerge)) (next(), ((char *)(p->name))); })", "0", "8"),
     "atoi(({ k ? p->name : out; }))": ("({ k ? (lean_c_length0 = 8, p->name) : out; })", "0", "lean_c_length0"), "atoi(__extension__ (p->name + k))": ("__extension__ (p->name + (lean_c_step0 = (k)))", "0 + lean_c_step0", "8"),
     "atoi(__extension__ p->name)": ("__extension__ p->name", "0", "8"),
     "atoi(__builtin_choose_expr(1, &*p->name, out))": ("__builtin_choose_expr(1, &*(lean_c_length0 = 8, p->name), out)", "0", "lean_c_length0"),
-    "atoi(p->name ?: out)": ("(lean_c_length0 = 8, p->name) ?: out", "0", "lean_c_length0"), "atoi((char *)(&p->rows[0] + k))": ("(char *)(&(p->rows + 0)[0] + k)", "0", "4"),
+    "atoi(p->name ?: out)": ("(lean_c_length0 = 8, p->name) ?: out", "0", "lean_c_length0"), "atoi((char *)(&p->rows[0] + k))": (f"((const char *)(lean_c_place0 = (const char *)((char *)(&({THE_WHOLE_TABLE} + 0)[0] + k))))", "0", "4"),
     'printf("%d%.3s", k, k ? p->name : out)': ("k ? (lean_c_length0 = 8, p->name) : out", "0", "lean_c_length0", "3ul"),
     'printf("%.s", p->name + k)': ("p->name + (lean_c_step0 = (k))", "0 + lean_c_step0", "8", "0ul"),
     'printf("%*.*s", 1, k, p->name + k)': ("p->name + (lean_c_step0 = (k))", "0 + lean_c_step0", "8", "(lean_c_precision0 < 0 ? ~0ul : (unsigned long)lean_c_precision0)"),
@@ -103,14 +104,15 @@ LENGTHS = {
     'snprintf(out, 9, "%.*s", k, (*p).rows[1])': '"%.*s" "\\0" "lean_c_lengths:1=4"',
     'printf("%s%s%s%s", &p->name[0], table[1] + 2, p->name + 3 - 1, p->name + 9)': '"%s%s%s%s" "\\0" "lean_c_lengths:0=8,1=3,2=6"',
     'printf("%s%s%s%s", out, plain, p->last, "x")': '"%s%s%s%s"', 'printf("%s", p->name + k)': '"%s"', 'printf(p->name, table[1])': "printf(({ p->name; }), ", 'printf(p->name, out)': "printf(p->name, out)",
-    'printf(__extension__ "%s", p->name)': '__extension__ "%s" "\\0" "lean_c_lengths:0=8"', 'printf(__builtin_choose_expr(1, "%s", "%d"), p->name)': '({ __builtin_choose_expr(1, "%s", "%d"); })',
+    'printf(__extension__ "%s", p->name)': '__extension__ "%s" "\\0" "lean_c_lengths:0=8"', 'printf(__builtin_choose_expr(1, "%s", "%d"), p->name)': '({ __builtin_choose_expr(1, (&*("%s")), (&*("%d"))); })',
     'printf("%s", (__typeof__(c) *)p->name)': '"%s" "\\0" "lean_c_lengths:0=8"',
     'printf("%s%s%s", (char *)p->cells, (char *)(p->cells + k), (char *)(p->cells + k) + 1)': '"%s%s%s" "\\0" "lean_c_lengths:0=8,1=4,2=3"', 'printf("%s", p->codes)': '"%s" "\\0" "lean_c_lengths:0=12"', 'printf("%s", (char *)(p->codes + 1))': '"%s" "\\0" "lean_c_lengths:0=8"',
 }
 ROWS = {
     "puts(p->rows[k])": "3", "atoi(k ? p->rows[2 * k] : out)": "3", 'snprintf(table[k], 5, "x")': "2", "atoi((char *)(&p->cells[k]))": "2", 'printf("%s", p->rows[k] + 1)': "3",
     "puts((char *)(&p->name + k))": "1", 'printf("%s", (&p->cards[1].text)[k])': "1", 'snprintf(*(k + &p->one), 4, "x")': "1", "atoi((char *)&*(&p->cells[k]))": "2", "atoi((char *)(p->rows + k))": "3", "puts(*(k + p->rows) + 1)": "3",
-    'printf("%p", p->rows[k])': None, "atoi(&p->name[k])": None, "strlen(p->rows[k])": None,
+    "strlen(p->rows[k])": "3", 'printf("%.1s", p->rows[k])': "3", 'printf("%p", p->rows[k])': None, "atoi(&p->name[k])": None,
+    'printf("%.0s", p->rows[k])': None, 'printf("%.*s", k, p->rows[k])': None, 'snprintf(p->rows[k], k, "x")': None,
 }
 _NAME_RE = re.compile(r"(lean_c_[a-z]+)\d+(?:_\d+)?")
 _ROOM_RE = re.compile(r"__CPROVER_assert\((?P<length>\w+) < 0 \|\| \(\((?P<place>[^&]*)\) >= 0 && ")
@@ -152,7 +154,7 @@ def test_a_text_that_is_read_is_checked_against_the_array_that_the_call_names(tm
         assert "lean_c_result0" not in text
         return
     kept, place, length, *most = TEXTS_IN_AN_ARRAY[code]
-    assert _kept(text, "lean_c_text0") == kept and _kept(text, "lean_c_result0").startswith(code.partition("(")[0])
+    assert _kept(text, "lean_c_text0") == kept and code.partition("(")[0] in _kept(text, "lean_c_result0")
     judged = f'__CPROVER_assert({TEXT_ENDS}(lean_c_text0, ({place}), {length}, {[*most, "~0ul"][0]}), "{TEXT_WITHOUT_AN_END} `'
     assert judged in text and text.partition(judged)[2].partition(" names")[2].startswith('"), lean_c_result0); })')
     assert ("(lean_c_precision0 = (((int)(k))))" in text) == ("%*.*s" in code)
@@ -224,7 +226,7 @@ def test_a_compound_literal_of_a_checked_call_lives_as_long_as_in_the_program(tm
     in_a_loop = _with_short_names(_checked(tmp_path, "({ while (k--) { atoi(k ? p->name : (out = (char[]){0})); } 0; })"))
     assert "({ while (k--) { int lean_c_result0; " in in_a_loop
     without_a_blank = _with_short_names(_checked(tmp_path, "({ while (k--) {atoi(k ? p->name : (out = (char[]){0}));} 0; })"))
-    assert "({ while (k--) { int lean_c_result0; " in without_a_blank and "; (lean_c_text0 = 0, " in without_a_blank
+    assert "({ while (k--) { int lean_c_result0; " in without_a_blank and ";(lean_c_text0 = 0, " in without_a_blank
 
 
 def test_a_function_of_a_header_is_changed_alike_in_every_unit(tmp_path):
@@ -396,7 +398,7 @@ WRONG = {
     "a number of a row without an end": (
         'w_filled(line.cells[0], total % 5);\n    return atoi((const char *)(line.cells + total % 2)) >= 0 ? total : 9999;', TEXT_WITHOUT_AN_END,
     ),
-    "a text beyond its row": ('snprintf((char *)(line.cells + total % 2), sizeof line.cells, "%u", 1000 + total);\n    return total;', TEXT_BEYOND_THE_ARRAY),
+    "a text beyond its row": ('snprintf((char *)(line.cells + total % 1), sizeof line.cells, "%u", 1000 + total);\n    return total;', TEXT_BEYOND_THE_ARRAY),
     "a key without an end": ('memset(key, \'x\', sizeof key);\n    printf("%s\\n", key);\n    return total;', STRING_ENDS),
 }
 REFUSED = {

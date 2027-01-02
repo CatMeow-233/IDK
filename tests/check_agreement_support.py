@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -13,8 +13,13 @@ from front_end_words_support import run_in
 from leanc.backends.cbmc.argv import CHECK_FLAGS
 from leanc.backends.cbmc.evaluation_order import open_order
 from leanc.backends.cbmc.execution import cbmc_limits
-from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
+from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted, with_arrays_handed_over
+from leanc.backends.cbmc.library_models import array_check_model, library_models
+from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.counterexample.properties import property_class
+from leanc.rules.library_models import EXACT_QUOTIENTS, TEXT_ENDS
+from leanc.rules.named_arrays import COMPARED_BYTES, has_array_checks
+from leanc.rules.stored_arrays import APPENDING
 from leanc.rules.writable_literals import literal_test
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -47,6 +52,7 @@ RANGES = {
 FLOATS = {"float": "3e38f", "double": "1.7e308"}
 SUFFIXES = {"unsigned": "u", "long": "L", "unsigned long": "UL"}
 LARGEST_CONSTANT_DISTANCE = 200
+NO_ARRAY, COMPARISONS = ObjectSizes(0, 0, 1, True, True, False), ("strcmp", "strncmp", "strcasecmp", "strncasecmp")
 CASES_OF_A_PROGRAM = 400
 NATIVE_START = """#include <setjmp.h>
 #include <signal.h>
@@ -129,7 +135,8 @@ def _program(cases: list[tuple[Shape, tuple]], declarations: str, native: bool) 
     if native:
         signals = "signal(SIGFPE, stopped); signal(SIGSEGV, stopped);"
         return f"{start}{functions}\nint main(void) {{ {signals} {' '.join(f'RUN(case_{index})' for index in range(len(cases)))} return 0; }}\n"
-    return f"{start}{functions}\nint main(void) {{ {' '.join(f'case_{index}();' for index in range(len(cases)))} return 0; }}\n"
+    calls = " ".join(f"if (chosen == {index}) case_{index}();" for index in range(len(cases)))
+    return f"{start}{functions}\nint main(void) {{ int chosen; {calls} return 0; }}\n"
 
 
 def _class_of_a_report(message: str) -> str:
@@ -162,7 +169,8 @@ def native_errors(directory: Path, cases: list[tuple[Shape, tuple]], declaration
 
 def checked_text(directory: Path, text: str, checks: Iterable[str] = OPTIONAL_CHECKS) -> ReadUnit:
     ctx = enum_context(directory)
-    return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "checks", DirectRuns(ctx, []), tuple(checks))
+    [read] = with_arrays_handed_over([operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "checks", DirectRuns(ctx, []), tuple(checks))])
+    return read
 
 
 def with_order_checks(read: ReadUnit) -> ReadUnit:
@@ -171,18 +179,26 @@ def with_order_checks(read: ReadUnit) -> ReadUnit:
     return read.with_order_checks(order.checks_in(SOURCE))
 
 
-def whole_program(read: ReadUnit) -> str:
+def whole_program(read: ReadUnit, own_models: Collection[str] = ()) -> str:
     assert isinstance(read.text, str), read.text.summary
-    return read.text + (literal_test(read.tells.literals) if read.tells.literals else "")
+    added = [literal_test(read.tells.literals)] if read.tells.literals else []
+    added += [array_check_model()] if has_array_checks(read.text) else []
+    called = {name for name in (*COMPARISONS, *sorted(APPENDING), COMPARED_BYTES, TEXT_ENDS, *EXACT_QUOTIENTS, *own_models) if name in read.text}
+    is_seen, needs_models = read.tells.every_text_is_seen, called & {COMPARED_BYTES, TEXT_ENDS, *EXACT_QUOTIENTS, *own_models}
+    models = library_models(called, (), malloc_may_fail=False, objects=lambda: NO_ARRAY, every_text_is_seen=is_seen) if needs_models else None
+    return "".join([read.text, *added, models.text if models else ""])
 
 
-def model_errors(directory: Path, cases: list[tuple[Shape, tuple]], declarations: str, as_written: bool = False) -> list[set[str]]:
+def model_errors(
+    directory: Path, cases: list[tuple[Shape, tuple]], declarations: str, as_written: bool = False, unwind: int = 3, checks: tuple[str, ...] = OPTIONAL_CHECKS
+) -> list[set[str]]:
     text = _program(cases, declarations, native=False)
     if not as_written:
-        text = whole_program(checked_text(directory, text))
+        text = whole_program(checked_text(directory, text, checks))
     (directory / "model.i").write_text(text, encoding="utf-8")
-    flags = [flag for check, flag in CHECK_FLAGS.items() if check not in ("memory-leak", "enum-range", "pointer-primitive")]
-    done = run_in(directory, [str(find_cbmc()), "model.i", *flags, "--unwind", "3", "--unwinding-assertions"])
+    left_out = {"memory-leak", "enum-range", "pointer-primitive", *OPTIONAL_CHECKS}.difference(checks)
+    flags = [flag for check, flag in CHECK_FLAGS.items() if check not in left_out]
+    done = run_in(directory, [str(find_cbmc()), "model.i", *flags, "--unwind", str(unwind), "--unwinding-assertions"])
     assert "VERIFICATION" in done.stdout, done.stdout[-1500:] + done.stderr[-1500:]
     found: list[set[str]] = [set() for _ in cases]
     for failure in PROPERTY_RE.finditer(done.stdout):

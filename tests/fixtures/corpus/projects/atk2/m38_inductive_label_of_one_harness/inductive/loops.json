@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/w.c", "line": 6, "invariant": ["0 <= i", "i <= n"], "assigns": ["i", "__CPROVER_object_whole(marks)"], "decreases": "n - i"}]}

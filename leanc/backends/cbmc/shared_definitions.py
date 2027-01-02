@@ -16,19 +16,18 @@ from leanc.backends.cbmc.symbol_table import (
     source_place,
 )
 
-__all__ = ["UnitTable", "detached_names", "differing_definitions", "external_definitions"]
+__all__ = ["UnitTable", "differing_definitions", "external_definitions", "holders_of_shared_names", "shown_in_both"]
 
 ID_KEY = "id"
 IDENTIFIER_KEY = "identifier"
 TYPE_KEY = "type"
-INCOMPLETE_KEY = "incomplete"
 COMPOUND_LITERAL_ID = "compound_literal"
 LOCATION_KEYS = frozenset({SOURCE_LOCATION_KEY, "#end_location"})
 PARAMETER_NAME_KEYS = frozenset({"#base_name", "#identifier"})
 ABSENT = "absent"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class UnitTable:
     label: str
     symbols: SymbolTable
@@ -66,10 +65,6 @@ def _symbol_mismatch(here: Symbol, there: Symbol, referenced: set[str]) -> str |
     )
 
 
-def _incomplete_type(symbol: Symbol) -> bool:
-    return symbol.is_type and named_sub(symbol.type_node, INCOMPLETE_KEY) is not None
-
-
 def _literal_types(value: Any) -> Iterator[Any]:
     pending = [value]
     while pending:
@@ -88,7 +83,7 @@ def _writable_object_of_one_file(symbol: Symbol) -> bool:
     return not all(map(is_constant_type, (symbol.type_node, *_literal_types(symbol.value_node))))
 
 
-def _shown(name: str, left: UnitTable, right: UnitTable) -> str:
+def shown_in_both(name: str, left: UnitTable, right: UnitTable) -> str:
     places = [
         f"{unit.label} {unit.symbols[name].where() if name in unit.symbols else ABSENT}" for unit in (left, right)
     ]
@@ -103,16 +98,16 @@ def _first_difference(root: str, left: UnitTable, right: UnitTable, alike: set[s
         if name in alike or name in compared or (here is None and there is None):
             continue
         if here is None or there is None:
-            return f"it uses {_shown(name, left, right)}"
+            return f"it uses {shown_in_both(name, left, right)}"
         if name != root and here.has_external_name and there.has_external_name:
             continue
         compared.add(name)
-        if _incomplete_type(here) or _incomplete_type(there):
+        if here.is_incomplete_type or there.is_incomplete_type:
             continue
         referenced: set[str] = set()
         place = _symbol_mismatch(here, there, referenced)
         if place is not None:
-            return f"{'' if name == root else f'it uses {_shown(name, left, right)}, which '}differs at {place}"
+            return f"{'' if name == root else f'it uses {shown_in_both(name, left, right)}, which '}differs at {place}"
         pending.extend(sorted(referenced))
     alike |= compared
     return None
@@ -143,13 +138,19 @@ def _pair_differences(left: UnitTable, right: UnitTable, names: Iterable[str]) -
     for name in sorted(names):
         difference = _first_difference(name, left, right, alike)
         if difference is not None:
-            found.append(f"{_shown(name, left, right)}: {difference}")
+            found.append(f"{shown_in_both(name, left, right)}: {difference}")
     ways = set() if found else _ways_to_own_copies(left.symbols, alike)
     for unit in (left, right) if ways else ():
         use = _outside_use(unit, alike, ways)
         if use is not None:
-            found.append(f"{_shown(use[0], left, right)}: each file has its own writable copy, and {use[1]} of {unit.label} also uses it")
+            found.append(f"{shown_in_both(use[0], left, right)}: each file has its own writable copy, and {use[1]} of {unit.label} also uses it")
     return found
+
+
+def holders_of_shared_names(units: Sequence[UnitTable]) -> dict[str, list[UnitTable]]:
+    named = {name for unit in units for name, symbol in unit.symbols.items() if symbol.has_external_name}
+    holders = {name: [unit for unit in units if name in unit.symbols and unit.symbols[name].has_external_name] for name in sorted(named)}
+    return {name: sharing for name, sharing in holders.items() if len(sharing) > 1}
 
 
 def _functions(table: SymbolTable) -> set[str]:
@@ -163,15 +164,4 @@ def differing_definitions(harness: UnitTable, editable: Sequence[UnitTable]) -> 
     ]
     for left, right in combinations(editable, 2):
         found += _pair_differences(left, right, _functions(left.symbols) & _functions(right.symbols))
-    return found
-
-
-def detached_names(units: Sequence[UnitTable]) -> list[str]:
-    found = []
-    for name in sorted({name for unit in units for name in unit.symbols}):
-        named = [(unit.label, unit.symbols[name]) for unit in units if name in unit.symbols]
-        own = [f"{label} {symbol.where()}" for label, symbol in named if symbol.is_global_name and symbol.file_local and not symbol.is_type]
-        shared = [f"{label} {symbol.where()}" for label, symbol in named if symbol.has_external_name]
-        if own and len(shared) > 1:
-            found.append(f"{name} (static: {', '.join(own)}; shared by {', '.join(shared)})")
     return found

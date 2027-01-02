@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: xb1x-lower-number-of-two-texts
+version: 1
+title: the lower of two numbers
+requirement: |
+  Return the lower of the two one-digit numbers and set the end pointer of its line only.
+language: {name: c, standard: c17}
+target:
+  function: w_lower
+  signature: "int w_lower(const char lines[2][4], char *ends[2])"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the number is the lower one and the end of its line is kept"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, cbmc]

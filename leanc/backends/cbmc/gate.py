@@ -1,19 +1,28 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import partial
 
+from leanc.backends.cbmc.argv import Mode
+from leanc.backends.cbmc.block_size_search import cpu_s_of_the_first_try, limits_of_the_first_try
 from leanc.backends.cbmc.bodiless import split_violations, undecided_explained_by_unmodelled
+from leanc.backends.cbmc.bounded_runs import shown_bounds
 from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platform_architecture
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.cost import stopped_in_the_solver
-from leanc.backends.cbmc.coverage import coverage_by_file, unreached_code
+from leanc.backends.cbmc.coverage import coverage_by_file, entered_functions, unreached_code
+from leanc.backends.cbmc.exact_stores import run_with_exact_stores, use_blocks_that_hold_every_store
 from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
+    DECLARED_TYPES,
     OPERAND_AGREEMENT,
     UNAPPLIED_FLAGS,
     ViolationFindings,
+    compare_with_the_compiled_program,
     counterexample_verdict,
+    ends_at_a_limit,
     insufficient_unwind_text,
+    misreading_problems,
     model_gap_reasons,
     record_dependent_violations,
     report_counterexamples,
@@ -21,29 +30,40 @@ from leanc.backends.cbmc.findings import (
     unapplied_flags_reasons,
     undecided_verdict,
     without_limits_of_cbmc,
+    without_uncertain_violations,
 )
 from leanc.backends.cbmc.flag_effects import unapplied_flags, unapplied_flags_problem
 from leanc.backends.cbmc.front_end_words import FrontEndWords, check_front_end_words
 from leanc.backends.cbmc.gate_state import CbmcGate, HeldProblemKind
 from leanc.backends.cbmc.harness import count_harness_assertions
+from leanc.backends.cbmc.harness_assertions import switched_off_in_the_harness
 from leanc.backends.cbmc.harness_definitions import (
-    detached_name_problem,
+    constant_object_problem,
+    incompatible_declaration_problem,
+    linked_program_problem,
+    misread_union_problem,
     shadowed_definition_problem,
     shared_definition_problem,
+    split_name_problem,
     unit_symbol_tables,
 )
 from leanc.backends.cbmc.implicit_int import ImplicitIntCheck, check_implicit_int
 from leanc.backends.cbmc.known_objects import run_with_known_objects
-from leanc.backends.cbmc.library_models import WRONG_BLOCK_SIZE
-from leanc.backends.cbmc.native_replay import native_disagreement, reason_not_to_replay, start_replay_build
+from leanc.backends.cbmc.known_zeros import keep_the_zeros
+from leanc.backends.cbmc.link_order import contested_names, link_order
+from leanc.backends.cbmc.native_paths import missing_native_run
+from leanc.backends.cbmc.native_replay import reason_not_to_replay, replay_natively, start_replay_build
 from leanc.backends.cbmc.program_inputs import (
     ProgramInputs,
     approved_harness_problem,
     cprover_declaration_problem,
+    linked_in_order,
     prepare_inputs,
 )
 from leanc.backends.cbmc.properties import (
+    CLAIMS_DETAIL,
     PropertyTally,
+    count_claims,
     count_listed_harness_assertions,
     tally_properties,
 )
@@ -51,7 +71,9 @@ from leanc.backends.cbmc.record_layouts import RecordLayouts, check_record_layou
 from leanc.backends.cbmc.shared_definitions import UnitTable
 from leanc.backends.cbmc.static_state import editable_static_objects
 from leanc.backends.cbmc.symbol_names import misread_names
+from leanc.backends.cbmc.target_entry import read_the_calls, record_the_target
 from leanc.backends.cbmc.vacuity_stage import check_vacuity, start_vacuity, vacuity_run_wanted
+from leanc.backends.cbmc.verdict_runs import run_for_the_verdict
 from leanc.foundation.models import Diagnostic, Location, StageResult
 from leanc.foundation.runner import MIB, Limits
 from leanc.foundation.status import Outcome
@@ -60,6 +82,7 @@ from leanc.toolchain.context import BackendContext
 VERDICT_EXIT_CODES = (0, 10)
 UNREACHED_CODE_MIN_TIMEOUT_S = 3.0
 MAX_PATHS_BYTES = 64 * MIB
+LINKED_PROGRAM = "linked program"
 
 CBMC_NOT_FOUND = (
     "cbmc executable not found (install CBMC, e.g. `apt-get install cbmc`, or set LEANC_CBMC); "
@@ -79,9 +102,12 @@ SHARED_MEANING = HeldProblemKind(
     detail_key="shared_definition_problem",
     consequence="CBMC keeps one body for a definition that several files compile, so this gate cannot pass",
 )
-DETACHED_NAMES = HeldProblemKind(
-    detail_key="detached_name_problem",
-    consequence="CBMC does not join the files of the program as the linker does, so this gate cannot pass",
+CONSTANT_OBJECTS = HeldProblemKind(
+    detail_key="constant_object_problem",
+    consequence="CBMC performs a store that the build does not survive, so this gate cannot pass",
+)
+SWITCHED_OFF = HeldProblemKind(
+    detail_key="switched_off_assertion", consequence="an assertion of the approved files is no part of the program that CBMC checks, so this gate cannot pass"
 )
 APPROVED_MEANING = HeldProblemKind(
     detail_key="approved_harness_problem",
@@ -117,7 +143,7 @@ def _reject_neutralised_harness_assertions(gate: CbmcGate, results: list[dict], 
         Outcome.ERROR,
         "harness assertions missing from CBMC's property list (assert machinery overridden?): "
         f"{harness} main() contains {in_source} assertion(s), CBMC checked {listed}; "
-        "no verdict is possible",
+        "no verdict is possible" + _also([problem.summary for problem in gate.held_problems]),
     )
 
 
@@ -148,7 +174,7 @@ def _target_without_body(gate: CbmcGate, tally: PropertyTally) -> StageResult:
 def _extra_run_limits(gate: CbmcGate, verify_run: CbmcRun) -> Limits:
     if verify_run.proc.earlier:
         return gate.limits
-    cap_s = max(UNREACHED_CODE_MIN_TIMEOUT_S, verify_run.proc.cpu_s)
+    cap_s = max(UNREACHED_CODE_MIN_TIMEOUT_S, verify_run.proc.cpu_s + cpu_s_of_the_first_try(gate))
     return replace(gate.limits, timeout_s=min(gate.limits.timeout_s, cap_s))
 
 
@@ -160,12 +186,22 @@ def _paths_limits(limits: Limits) -> Limits:
     return replace(limits, max_output_bytes=MAX_PATHS_BYTES)
 
 
+def _run_that_prints_paths(gate: CbmcGate, mode: Mode, verify_run: CbmcRun) -> tuple[CbmcRun, ToolProblem | None]:
+    run, problem = gate.execute_checked(mode, limits=_paths_limits(_extra_run_limits(gate, verify_run)))
+    failure = problem.summary if problem is not None else messages_excerpt(run.output, run.proc.stderr) if run.output.errors else ""
+    if failure:
+        gate.note(f"covering {mode} for the native replay (non-blocking): {failure}")
+    return run, problem
+
+
+def _ask_for_both_values_of_every_condition(gate: CbmcGate, verify_run: CbmcRun) -> None:
+    if "paths" in gate.runs and gate.runs["paths"].proc.ok:
+        _run_that_prints_paths(gate, "conditions", verify_run)
+
+
 def _covering_run(gate: CbmcGate, verify_run: CbmcRun, limits: Limits) -> tuple[CbmcRun, ToolProblem | None]:
     if reason_not_to_replay(gate.ctx) is None:
-        run, problem = gate.execute_checked("paths", limits=_paths_limits(_extra_run_limits(gate, verify_run)))
-        failure = problem.summary if problem is not None else messages_excerpt(run.output, run.proc.stderr) if run.output.errors else ""
-        if failure:
-            gate.note(f"covering paths for the native replay (non-blocking): {failure}")
+        run, problem = _run_that_prints_paths(gate, "paths", verify_run)
         if run.output.goals is not None and not run.output.errors:
             return run, None
         if not gate.ctx.spec.verification.coverage and run.proc.timed_out and stopped_in_the_solver(run.output):
@@ -196,6 +232,7 @@ def _record_unreached_code(gate: CbmcGate, verify_run: CbmcRun) -> None:
         return
     harness = gate.ctx.spec.verification.harness
     gate.details["unreached_code"] = {"files": unreached_code(goals, [*editable, harness])}
+    record_the_target(gate, entered_functions(goals, editable))
     if gate.ctx.spec.verification.coverage:
         _record_coverage(gate, coverage)
 
@@ -216,10 +253,12 @@ def _also(reasons: list[str]) -> str:
 
 def _pass_summary(gate: CbmcGate, tally: PropertyTally) -> str:
     verification = gate.ctx.spec.verification
+    smaller = len(gate.runs["verify"].smaller)
+    unwound = f"all loops fully unwound{f', {smaller} of them at smaller bounds that CBMC checked' if smaller else ''}"
     probe_count = len(gate.details["vacuity"].get("properties", {}))
     return (
         f"CBMC: all {tally.checked} properties hold for the approved harness within unwind {verification.unwind} "
-        f"(all loops fully unwound; all {probe_count} vacuity probe(s) reachable; "
+        f"({unwound}; all {probe_count} vacuity probe(s) reachable; "
         f"checks: {', '.join(gate.ctx.spec.effective_cbmc_checks())})"
     )
 
@@ -232,6 +271,7 @@ class _ChecksBesideTheVerifyRun:
     shadowed: ToolProblem | None
     dependent: ToolProblem | None = None
     implicit: ImplicitIntCheck | ToolProblem | None = None
+    switched_off: ToolProblem | None = None
 
 
 def _checks_beside_the_verify_run(
@@ -248,35 +288,34 @@ def _checks_beside_the_verify_run(
     if checks.shadowed is not None:
         return checks
     dependent = approved_harness_problem(ctx, limits, inputs, invocations)
-    return replace(checks, dependent=dependent, implicit=check_implicit_int(ctx, limits, inputs, invocations))
+    switched_off = switched_off_in_the_harness(ctx, limits, STAGE, ctx.spec.verification.harness, invocations)
+    return replace(checks, dependent=dependent, implicit=check_implicit_int(ctx, limits, inputs, invocations), switched_off=switched_off)
 
 
-def _start_solver_runs(gate: CbmcGate, harness_text: str) -> None:
+def _join_the_files(gate: CbmcGate, units: list[UnitTable]) -> ToolProblem | None:
+    if contested_names(units):
+        order = link_order(units)
+        gate.inputs = linked_in_order(gate.ctx, gate.inputs, order)
+        units = [units[position] for position in order]
+    return split_name_problem(gate.ctx, units)
+
+
+def _start_solver_runs(gate: CbmcGate, harness_text: str, verify_limits: Limits) -> None:
+    keep_the_zeros(gate)
     gate.reserve_record("verify")
-    gate.start_ahead("verify")
+    gate.start_ahead("verify", verify_limits)
     if vacuity_run_wanted(gate.ctx.spec.verification, harness_text) and not gate.stops_at_a_refused_call:
         start_vacuity(gate)
     if gate.gap_reasons or gate.inputs.unconverted is not None:
         return
     if reason_not_to_replay(gate.ctx) is None:
         gate.start_ahead("paths", _paths_limits(gate.limits))
-        start_replay_build(gate.ctx, STAGE, gate.ctx.spec.verification.harness, gate.inputs.clang_views[-1], gate.limits)
+        start_replay_build(
+            gate.ctx, STAGE, gate.ctx.spec.verification.harness, gate.inputs.clang_views[-1], gate.inputs.sites, gate.limits
+        )
+        gate.start_ahead("conditions", _paths_limits(gate.limits))
     else:
         gate.start_ahead("coverage")
-
-
-def _verify(gate: CbmcGate, harness_text: str) -> tuple[CbmcRun, ToolProblem | None]:
-    run, problem = gate.execute_checked("verify")
-    if problem is None:
-        results = gate.results_that_count(run)
-        if results is not None:
-            run.output.results = results
-            return run, None
-        problem = ToolProblem(Outcome.ERROR, WRONG_BLOCK_SIZE)
-    if problem.outcome is Outcome.TIMEOUT or not gate.use_blocks_of_bytes():
-        return run, problem
-    _start_solver_runs(gate, harness_text)
-    return _verify(gate, harness_text)
 
 
 def run_cbmc(ctx: BackendContext) -> StageResult:
@@ -293,6 +332,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         return gate.stopped(inputs)
     gate.use_inputs(inputs)
     gate.read_texts(inputs)
+    if inputs.unconverted is not None and inputs.unconverted.outcome is Outcome.INCONCLUSIVE:
+        gate.hold_problem(OPERAND_AGREEMENT, inputs.unconverted)
+        return gate.fail_with(inputs.unconverted)
     words = check_front_end_words(ctx, inputs)
     gate.details["front_end_words"] = words.listed()
     gate.gap_reasons.extend(words.gap_reasons())
@@ -302,19 +344,27 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if inputs.trees is not None and inputs.order is not None:
         gate.report_order(inputs.order)
         gate.refuse_names(misread_names(inputs.trees))
+        read_the_calls(gate)
     tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
     if not isinstance(tables, ToolProblem):
         harness_table, editable_tables = tables
-        tables = cprover_declaration_problem(unit.symbols for unit in (harness_table, *editable_tables)) or tables
+        symbols = [unit.symbols for unit in (harness_table, *editable_tables)]
+        unions = misread_union_problem(ctx, symbols) if inputs.unconverted is None else None
+        tables = cprover_declaration_problem(symbols) or unions or tables
     if not isinstance(tables, ToolProblem):
+        apart = _join_the_files(gate, [*editable_tables, harness_table])
+        if apart is not None:
+            return gate.stopped(apart)
+        incompatible = incompatible_declaration_problem(ctx, [*editable_tables, harness_table]) if inputs.unconverted is None else None
         gate.use_library_models(harness_table, editable_tables)
-        _start_solver_runs(gate, harness_text)
+        use_blocks_that_hold_every_store(gate)
+        _start_solver_runs(gate, harness_text, limits_of_the_first_try(gate))
         beside = _checks_beside_the_verify_run(gate, inputs, harness_table, editable_tables)
-    verify_run, problem = _verify(gate, harness_text)
-    if problem:
-        return gate.stopped(problem)
+    verify_run, problem = run_for_the_verdict(gate, "verify", partial(_start_solver_runs, gate, harness_text))
     if isinstance(tables, ToolProblem):
-        return gate.stopped(tables)
+        return gate.stopped(problem or tables)
+    if problem:
+        return gate.stopped(incompatible or problem)
     if isinstance(beside.layouts, ToolProblem):
         gate.hold_problem(LAYOUT_AGREEMENT, beside.layouts)
     else:
@@ -332,11 +382,15 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     differing = shared_definition_problem(ctx, harness_table, editable_tables) if inputs.unconverted is None else None
     if differing is not None:
         gate.hold_problem(SHARED_MEANING, differing)
-    detached = detached_name_problem(ctx, harness_table, editable_tables)
-    if detached is not None:
-        gate.hold_problem(DETACHED_NAMES, detached)
+    if incompatible is not None:
+        gate.hold_problem(DECLARED_TYPES, incompatible)
+    written_constants = constant_object_problem(ctx, [harness_table, *editable_tables])
+    if written_constants is not None:
+        gate.hold_problem(CONSTANT_OBJECTS, written_constants)
     if beside.dependent is not None:
         gate.hold_problem(APPROVED_MEANING, beside.dependent)
+    if beside.switched_off is not None:
+        gate.hold_problem(SWITCHED_OFF, beside.switched_off)
     implicit = beside.implicit
     if isinstance(implicit, ToolProblem):
         return gate.stopped(implicit)
@@ -345,8 +399,14 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     gate.gap_reasons.extend(implicit.gap_reasons())
     gate.diagnostics.extend(implicit.diagnostics())
     gate.record_warnings(verify_run)
+    gate.report_entries_without_effect(verify_run)
+    verify_run, problem = run_with_exact_stores(gate, verify_run)
+    if problem is not None:
+        return gate.stopped(problem)
     first_run, as_written = verify_run, gate.inputs
     verify_run = run_with_known_objects(gate, first_run)
+    gate.use_bounds(shown_bounds(verify_run))
+    gate.refuse_two_names(verify_run)
     gate.refuse_assigned_conditions(implicit.assigned_conditions)
     results = verify_run.output.results or []
     no_body_callers = gate.record_no_body_properties(results)
@@ -354,17 +414,20 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     if rejected is not None:
         return rejected
     tally = tally_properties(results)
+    gate.details[CLAIMS_DETAIL] = count_claims(results, ctx.spec.sources.editable)
     _record_tally(gate, tally, verify_run)
     if ctx.spec.target.function in gate.bodiless_functions:
         return _target_without_body(gate, tally)
 
     unmodelled_set = frozenset(gate.unmodelled_functions())
-    split = split_violations(without_limits_of_cbmc(gate, tally.violated), unmodelled_set)
+    violated = without_uncertain_violations(gate, without_limits_of_cbmc(gate, tally.violated), verify_run)
+    split = split_violations(violated, unmodelled_set)
     record_dependent_violations(gate, split.dependent)
     counterexamples = report_counterexamples(gate, split.real, verify_run)
     unwind_reports = report_unwind_failures(gate, tally, verify_run)
-    unwind_text = insufficient_unwind_text(gate, unwind_reports)
+    unwind_text = insufficient_unwind_text(gate, unwind_reports, verify_run)
     if counterexamples:
+        compare_with_the_compiled_program(gate, split.real, counterexamples)
         return counterexample_verdict(gate, ViolationFindings(counterexamples, split, unwind_text), tally, verify_run)
     if tally.undecided:
         unexplained = ran_out_of_memory(verify_run) or any(
@@ -373,18 +436,18 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         if unexplained:
             return undecided_verdict(gate, tally, verify_run)
 
+    leaves_vacuity_open = gate.stops_at_a_refused_call or ends_at_a_limit(gate, tally.violated)
     vacuity_problem, vacuity_reasons = (
-        (None, []) if gate.stops_at_a_refused_call else check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_reports))
+        (None, []) if leaves_vacuity_open else check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_text))
     )
     inconclusive = model_gap_reasons(gate, split) + ([unwind_text] if unwind_text else []) + vacuity_reasons
     if vacuity_problem is not None:
         return gate.fail_with(vacuity_problem, vacuity_problem.summary + _also(inconclusive))
-    if tally.checked == 0 and not inconclusive:
+    if tally.checked_in_the_program == 0 and not inconclusive:
         inconclusive.append(NOTHING_CHECKED)
     if inconclusive:
         inconclusive += unapplied_flags_reasons(gate.details)
-        operands = gate.details.get(OPERAND_AGREEMENT.detail_key)
-        also = _also([operands] if operands else [])
+        also = _also(misreading_problems(gate.details))
         return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(inconclusive) + also)
     constants = check_constants(ctx, gate.limits, inputs, gate.invocations)
     if isinstance(constants, ToolProblem):
@@ -393,9 +456,19 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         gate.details["constants"] = constants
     if gate.held_problems:
         return gate.fail_with(gate.held_problems[0], "; ".join(problem.summary for problem in gate.held_problems))
-    gate.inputs = as_written
+    if verify_run.mode == "verify" and len(editable_tables) > 1:
+        apart = linked_program_problem(ctx, gate.limits, gate.inputs.verify, LINKED_PROGRAM, gate.invocations)
+        if apart is not None:
+            return gate.stopped(apart)
+    judged, gate.inputs = gate.inputs, as_written
+    gate.use_bounds(shown_bounds(first_run))
     _record_unreached_code(gate, first_run)
-    disagreement = native_disagreement(gate)
+    if gate.gap_reasons:
+        return gate.finish(Outcome.INCONCLUSIVE, "CBMC verdict inconclusive: " + "; ".join(gate.gap_reasons))
+    _ask_for_both_values_of_every_condition(gate, first_run)
+    disagreement = replay_natively(gate)
+    if not isinstance(disagreement, Diagnostic):
+        disagreement = missing_native_run(gate, judged, disagreement)
     if disagreement is not None:
         gate.diagnostics.append(disagreement)
         return gate.finish(Outcome.INCONCLUSIVE, f"CBMC verdict inconclusive: {disagreement.message}")

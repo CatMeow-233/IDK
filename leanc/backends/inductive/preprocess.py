@@ -1,18 +1,28 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from enum import Enum
+from functools import partial
 
 from leanc.backends.approved_view import dependence_diagnostic, text_dependence
+from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.insertions import PointerChecks
+from leanc.backends.cbmc.operand_conversions import ReadUnit
 from leanc.backends.cbmc.preprocess import (
     CBMC_BANNER_PREFIX, output_problem, pinned_build_time, prefixed_literal_problem, preprocess_argv, without_banner,
 )
-from leanc.backends.cbmc.program_inputs import checked_unit_path, converted_unit_path
+from leanc.backends.cbmc.program_inputs import checked_program, checked_unit_path, converted_unit_path
 from leanc.backends.cbmc.shell_text import shell_text_problem
-from leanc.backends.inductive.problems import BuildProblem, tool_error
+from leanc.backends.cbmc.vacuity_divergence import normalised_vacuity_text
+from leanc.backends.inductive.problems import BuildProblem, of_the_tool, tool_error
 from leanc.backends.inductive.steps import ToolSteps
+from leanc.foundation.status import Outcome
 from leanc.lang.c_lexer import CSource
+from leanc.rules.clang_tree import RefusedCode
+from leanc.rules.loop_names import LoopNames
+from leanc.rules.pointer_stores import LostStore
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.toolchain.context import BackendContext, leanc_runtime_dir
 from leanc.toolchain.cprover import CproverTool
@@ -102,8 +112,33 @@ def checked_text_problem(ctx: BackendContext, source: str, text: str) -> BuildPr
     return None
 
 
-def converted_text(ctx: BackendContext, source: str, *, pointer_checks: bool) -> str | BuildProblem:
-    converted = converted_unit_path(ctx, source, pointer_checks=pointer_checks)
+def text_as_read(ctx: BackendContext, source: str) -> str | None:
+    read = ctx.read_units.get((source, False))
+    return read.checked if read is not None and isinstance(read.checked, str) else None
+
+
+def _written_again(
+    ctx: BackendContext, source: str, read: ReadUnit | None, names: LoopNames, checks: PointerChecks, lost: Collection[LostStore]
+) -> str | None:
+    program = checked_program(ctx)
+    checked = read and read.with_loop_names(names.wraps[source], program, partial(names.in_a_copy, source)).with_pointer_checks(checks)
+    if checked is None:
+        return None
+    return normalised_vacuity_text((checked.with_exact_stores(lost) if lost else checked).mandatory_checks_beside(program))
+
+
+def converted_text(
+    ctx: BackendContext, source: str, names: LoopNames, *, checks: PointerChecks, lost: Collection[LostStore] = (), every_array: bool = False
+) -> str | BuildProblem:
+    read = ctx.read_units.get((source, every_array))
+    if read is not None and isinstance(read.checked, ToolProblem) and read.checked.outcome is Outcome.INCONCLUSIVE:
+        return of_the_tool(read.checked)
+    if lost or names.wraps[source]:
+        try:
+            return _written_again(ctx, source, read, names, checks, lost) or tool_error(f"{source} {NO_CONVERTED_TEXT}")
+        except RefusedCode as crossing:
+            return tool_error(f"{source}: {crossing}")
+    converted = converted_unit_path(ctx, source, checks, every_array=every_array)
     if converted is None or not converted.is_file():
         return tool_error(f"{source} {NO_CONVERTED_TEXT}")
     return converted.read_text(encoding="utf-8")

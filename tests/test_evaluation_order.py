@@ -47,6 +47,7 @@ static struct inner turned(struct inner v) { struct inner w = {v.cap, v.len}; re
 static struct inner *place(unsigned i) { return &first.in + i; }
 static unsigned nondet_step(void) { count += 1; return count; }
 """
+COPIED_BY_A_CURSOR = "static unsigned copied(char *to, const char *from) { char *at = to; while (*from) *at++ = *from++; *at = 0; return (unsigned)(at - to); } "
 ORDER_DOES_NOT_MATTER = {
     "inputs of a harness": "unsigned f(void) { unsigned v[2] = {nondet_unsigned(), nondet_unsigned()}; return v[0]; }",
     "library functions of their arguments": "int f(const char *s) { return tolower(s[0]) - tolower(s[1]) + (fabs(1.0) > fabs(s[2])); }",
@@ -90,6 +91,11 @@ ORDER_DOES_NOT_MATTER = {
     "a static counter no pointer reaches": "static char kept[8]; static unsigned used; void f(const char *d) { kept[used++] = *d; }",
     "a local variable and what a parameter points to": "void f(struct sink *s) { unsigned v = 1; next(&v); *s->data++ = (char)v; }",
     "a local variable and a parameter of another type": "unsigned f(struct sink *s) { unsigned v = 1; next(&v); return v + (((struct inner *)s)->len = 1); }",
+    "a text copied by a cursor": COPIED_BY_A_CURSOR + "int f(void) { char a[4], b[4] = \"ab\"; return copied(a, b) == strlen(b); }",
+    "a cursor that steps by an assignment": "static unsigned put(unsigned *p, unsigned n) { unsigned *at = p; while (n--) { *at = n; at = at + 1; } return 0; } "
+    "unsigned f(void) { unsigned a[3], b = 2; return b + put(a, 3); }",
+    "a cursor from another one": "static unsigned cleared(struct sink *s) { unsigned *at = &s->in.len, *end, *next = NULL; end = at + 2; next = at; while (next < end) *next++ = 0; return 0; } "
+    "unsigned f(void) { struct sink a = {0}, b = {0}; return b.in.len + cleared(&a); }",
     "a copy to a local array": "unsigned f(struct sink *s, const char *d) { char t[4]; return s->len + (memcpy(t, d, 4) != 0); }",
 }
 ORDER_MATTERS = {
@@ -117,6 +123,17 @@ ORDER_MATTERS = {
     "the member after another one, by a subscript": "unsigned f(struct inner *s) { return s->cap + ((&s->len)[1] = 1); }",
     "the member before another one, by an offset": "unsigned f(void) { struct inner v = {1, 2}; return v.len + (*(&v.cap - 1) = 3); }",
     "an offset from an array beside the next member": "struct row { unsigned cell[2]; unsigned after; }; unsigned f(struct row *r, unsigned i) { return r->after + (*(r->cell + i) = 1); }",
+    "a text copied by a cursor over the one that is read": COPIED_BY_A_CURSOR + "int f(void) { char a[4], b[4] = \"ab\"; return copied(a, b) == strlen(a); }",
+    "a cursor into one of two places": "static unsigned put(unsigned *p, unsigned *q) { unsigned *at = p; if (*p) at = q; *at = 5; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return b + put(&a, &b); }",
+    "a cursor that never starts": "static unsigned put(void) { unsigned *at; at = at + 1; *at = 5; return 0; } unsigned f(void) { return count + put(); }",
+    "a cursor another function may move": "static unsigned put(struct sink *s) { struct sink *at = s; follow(&at); at->len = 1; return 0; } unsigned f(void) { return second.len + put(&first); }",
+    "a cursor to the next one": "static unsigned put(struct sink *s) { struct sink *at = s->next; at->len = 1; return 0; } unsigned f(void) { return second.len + put(&first); }",
+    "a cursor from a replaced parameter": "static unsigned put(unsigned *p, unsigned *q) { p = q; unsigned *at = p; *at = 5; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return b + put(&a, &b); }",
+    "a place written before its parameter is replaced": "static unsigned put(unsigned *p, unsigned *q) { *p = 5; p = q; *p = 5; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return a + put(&a, &b); }",
+    "a parameter that is replaced only if it is null": "static unsigned put(unsigned *p, unsigned *q) { if (!p) p = q; *p = 5; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return a + put(&a, &b); }",
+    "a cursor from a parameter that is replaced later": "static unsigned put(unsigned *p, unsigned *q) { unsigned *at = p; p = q; *at = *p; return 0; } unsigned f(void) { unsigned a = 1, b = 2; return a + put(&a, &b); }",
+    "cursors that take each other's place": "static unsigned put(unsigned *p, unsigned *q) { unsigned *at = p, *to = q; while (*p--) { unsigned *old = at; at = to; to = old; } *at = 5; return 0; } "
+    "unsigned f(void) { unsigned a = 1, b = 2; return b + put(&a, &b); }",
     "variable arguments": "int f(int n, ...) { va_list a; va_start(a, n); int r = va_arg(a, int) - va_arg(a, int); va_end(a); return r; }",
     "a release beside a read": "unsigned f(struct sink *s) { return s->total + drop(s); }",
     "two steps behind one pointer": "void f(unsigned *p) { *p = (*p)++; }",
@@ -183,6 +200,14 @@ ORDER_MATTERS = {
     "the address of errno from its function": "int f(int *p) { p = __errno_location(); return *p + (malloc(1) == 0); }",
     "the function behind errno passed on": "static int *kept; static int *keep(int *(*where)(void)) { kept = where(); return kept; } int f(void) { int *e = kept; (void)*keep(__errno_location); return *e + (malloc(1) == 0); }",
     "errno beside unknown code": "int f(void) { return errno + outside(1); }",
+    "a text that is printed beside a change of it": "int puts(const char *); int f(char *d) { return puts(d) + (*d = 0); }",
+    "a text that is printed by its format beside a change of it": "int printf(const char *, ...); int f(char *d) { return printf(\"%s\", d) + (*d = 0); }",
+    "errno beside a printed line": "int puts(const char *); int f(void) { return errno + puts(\"line\"); }",
+    "a function of the program that is called puts": "int puts(const char *s) { return (int)count++; } int f(void) { return (int)count + puts(\"line\"); }",
+    "a block that a replaced parameter frees": "static int release(int *p, int *q) { if (!p) p = q; free(p); return 0; } int f(int *q) { return *q + release(0, q); }",
+    "a parameter that is freed before it is replaced": "static int release(int *p, int *q) { free(p); p = q; return *p; } int f(int *p, int *q) { return *p + release(p, q); }",
+    "a printing function that writes through a replaced parameter": "int printf(const char *, ...); static int told(unsigned *p, unsigned *q) { if (!p) p = q; return printf(\"%u\", ++*p); } int f(void) { unsigned a = 1, b = 2; return (int)a + told(&a, &b); }",
+    "a block that is freed beside a read of it": "static int release(int *p) { free(p); return 0; } int f(int *p) { return *p + release(p); }",
 }
 ONLY_CBMC_READS_THE_WHOLE_PROGRAM = {
     "allocations": "int f(struct sink *s, char **row) { row[s->len] = malloc(4); s->next->next = calloc(1, sizeof *s); return (malloc(1) == 0) + (malloc(2) == 0); }",
@@ -192,6 +217,12 @@ ONLY_CBMC_READS_THE_WHOLE_PROGRAM = {
     "functions behind a pointer that only read": "static unsigned area(const struct sink *s) { return s->len * 2; } struct shape { unsigned (*size)(const struct sink *); }; "
     "static const struct shape shape = {area}; unsigned f(struct sink *s) { return s->in.cap + shape.size(s); }",
     "a struct literal stored behind a counter": "void f(struct inner *v, struct sink *s) { v[s->len++] = (struct inner){1, 2}; }",
+    "lines that a called function prints": "int printf(const char *, ...); int puts(const char *); int putchar(int); struct _IO_FILE; extern struct _IO_FILE *stderr; int fputs(const char *, struct _IO_FILE *); "
+    "static int told(const char *d) { puts(\"line\"); putchar(10); fputs(d, stderr); return printf(\"%s %d\", d, d[0]); } int f(const char *d) { return told(d) + d[0] + (int)first.len; }",
+    "a replaced parameter that a called function only prints": "int printf(const char *, ...); static int told(const char *d, const char *spare) { if (!d) d = spare; return printf(\"%s\", d) + d[0]; } "
+    "int f(const char *d, const char *e) { return told(d, e) + told(e, d) + d[0]; }",
+    "a block that lives in the called function": "static unsigned sum_of(const unsigned *v) { unsigned *copy = malloc(8), sum = 0; if (copy) { copy[0] = v[0]; copy[1] = v[1]; sum = copy[0] + copy[1]; free(copy); } return sum; } "
+    "int f(const unsigned *v) { return sum_of(v) == v[0] + v[1]; }",
     "a function that fills a new block": "static struct sink *made(const char *d) { struct sink *p = NULL; p = malloc(8); if (p) { p->len = 1; memcpy(p, d, 4); } return p; } "
     "void f(struct sink **all, struct sink *s) { all[s->len] = made(s->data); }",
 }

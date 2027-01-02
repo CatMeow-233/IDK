@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: k20-table-of-another-file
+version: 1
+title: swap two entries
+requirement: |
+  Return entry k of the table after its first two entries were swapped.
+language: {name: c, standard: c17}
+target:
+  function: w_swapped
+  signature: "int w_swapped(int k)"
+  returns: {type: "int", description: "2, 1 or 3 for k = 0, 1 or 2"}
+contract:
+  postconditions:
+    - {id: POST1, text: "2, 1 or 3 for k = 0, 1 or 2"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c, src/table.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, cbmc]

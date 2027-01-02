@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
-from leanc.backends.cbmc.library_models import called_library_functions, library_models
+from leanc.backends.cbmc.library_models import called_library_functions, library_models, model_sections
 from leanc.backends.cbmc.object_sizes import ObjectSizes, object_sizes
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
-from leanc.toolchain.tools import find_cbmc
+from leanc.backends.syntax_trees import AST_DUMP_FLAGS
+from leanc.rules.clang_tree import children, parsed_tree
+from leanc.rules.library_models import OWN_MODELS
+from leanc.toolchain.tools import find_cbmc, find_clang
 
 TOOL_TIMEOUT_S = 480
+HEADERS = ("ctype.h", "errno.h", "math.h", "stdio.h", "stdlib.h", "string.h", "strings.h", "time.h", "arpa/inet.h")
+_MODEL_RE = re.compile(r"^(?!static)([\w ]+?[ *]+)(\w+)\((.*)\)\n\{", re.MULTILINE)
 UNWINDING = ("--unwind", "65", "--unwinding-assertions")
 WRITTEN = "as the loop writes it"
 REACHED = "reached"
@@ -90,3 +96,12 @@ def outcomes(directory: Path, program: tuple[str, ...], text: str | None) -> dic
     failed = {result["description"] for result in listed[0] if result["status"] != "SUCCESS"}
     assert failed <= HOLDS.keys(), failed
     return {name: "FAILURE" if name in failed else "SUCCESS" for name in HOLDS}
+
+
+def library_prototypes(directory: Path) -> dict[str, str]:
+    models = {name: _MODEL_RE.search(text) for name, text in model_sections().items() if name in OWN_MODELS}
+    assert all(found is not None and found[2] == name for name, found in models.items())
+    (directory / "unit.c").write_text("".join(f"#include <{header}>\n" for header in HEADERS), encoding="utf-8")
+    dump = run_tool([str(find_clang()), "-std=gnu17", "-D_GNU_SOURCE", *AST_DUMP_FLAGS, "unit.c"], directory)
+    declared = {node["name"]: node["type"]["qualType"] for node in children(parsed_tree(dump.stdout)) if node["kind"] == "FunctionDecl"}
+    return declared | {name: f"{found[1]}({found[3]})" for name, found in models.items()}

@@ -1,0 +1,16 @@
+{
+ "loops": [
+  {
+   "file": "src/m.c",
+   "line": 5,
+   "invariant": [
+    "i >= 8 && i <= used"
+   ],
+   "assigns": [
+    "i",
+    "__CPROVER_object_upto(frame->bytes + 8, 248)"
+   ],
+   "decreases": "used - i"
+  }
+ ]
+}

@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: ua4x-inductive-body-behind-the-header
+version: 1
+title: A body that is cleared from its first byte on
+requirement: |
+  Set the used bytes behind the header of the frame to 0 and leave the header as it is.
+language: {name: c, standard: c17}
+target:
+  function: frame_clear_body
+  signature: "void frame_clear_body(union frame *frame, size_t used)"
+  returns: {type: "void", description: "nothing"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer]
+  unwind: 17
+  timeout_s: 90
+inductive:
+  harness: inductive/h.c
+  contracts: inductive/loops.json
+  functions: [frame_clear_body]
+gates: [compile, cbmc, inductive]

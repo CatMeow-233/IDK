@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: xs5x-words-of-an-entry
+version: 1
+title: filled entry
+requirement: |
+  Read the value of the entry from the text and return the sum of the words of the entry.
+language: {name: c, standard: c17}
+target:
+  function: entry_filled
+  signature: "uint32_t entry_filled(struct entry *entry, const char *text)"
+  returns: {type: "uint32_t", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the sum is the one of the words"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/entry.c]
+  headers: [include/entry.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_entry.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/entry_harness.c
+  checks: [bounds, pointer]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, cbmc]

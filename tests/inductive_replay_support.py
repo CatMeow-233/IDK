@@ -12,6 +12,7 @@ from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.cbmc.preprocess import pinned_build_time, preprocess_argv, without_banner
 from leanc.backends.cbmc.program_inputs import checked_unit_path, converted_unit_path, record_program
 from leanc.backends.inductive import InductiveBuild, build_inductive
+from leanc.backends.inductive.linked_program import lost_jumps, read_functions
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.specs.model import MANDATORY_CHECKS
 from leanc.toolchain.context import BackendContext, leanc_include_dir, leanc_runtime_dir
@@ -23,6 +24,7 @@ INCLUDE_PLACEHOLDER = "@LEANC_INCLUDE@"
 RUN_PLACEHOLDER = "@RUN@"
 SYNTAX_TREE_ROOT = "TranslationUnitDecl"
 SYMBOL_TABLE_KEY = "symbolTable"
+FUNCTIONS_KEY = "functions"
 OUTPUT_FLAG = "-o"
 GOTO_CC = "goto-cc"
 DFCC_FLAG = "--dfcc"
@@ -78,7 +80,15 @@ def _compact_symbol(entry: dict[str, Any]) -> dict[str, Any]:
     return compact
 
 
+def _without_functions(stdout: str) -> str:
+    functions = read_functions(stdout)
+    assert isinstance(functions, dict) and functions and not lost_jumps(functions), functions
+    return json.dumps([{FUNCTIONS_KEY: []}])
+
+
 def compact_stdout(stdout: str) -> str:
+    if f'"{FUNCTIONS_KEY}"' in stdout:
+        return _without_functions(stdout)
     if stdout.startswith("{") and SYNTAX_TREE_ROOT in stdout:
         return json.dumps({"kind": SYNTAX_TREE_ROOT})
     if SYMBOL_TABLE_KEY not in stdout:

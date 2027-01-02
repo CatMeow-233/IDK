@@ -23,6 +23,8 @@ from leanc.backends.object_tools import (
     missing_section_tool_message,
     object_format,
 )
+from leanc.backends.wp.corrections import compiler_argv, write_source
+from leanc.backends.wp.installation import tool_path
 from leanc.foundation.redact import redact
 from leanc.foundation.runner import Limits, ProcResult, minimal_env, run_command
 from leanc.foundation.sandbox import (
@@ -56,7 +58,7 @@ from leanc.toolchain.cxx import find_clangxx
 from leanc.toolchain.dwarfdump import DWARFDUMP_ENV, DWARFDUMP_NAME, dwarfdump_problem, find_llvm_dwarfdump
 from leanc.toolchain.environment import toolchain
 from leanc.toolchain.framac import INSTALL_HINT as WP_HINT
-from leanc.toolchain.framac import find_framac, unmeasured_framac_release
+from leanc.toolchain.framac import MIN_FRAMAC_MAJOR, FramaC, find_framac, framac_version_key, unmeasured_framac_release
 from leanc.toolchain.lean import INSTALL_HINT as LEAN_HINT
 from leanc.toolchain.lean import find_lean
 from leanc.toolchain.tools import GOTO_CC_ENV, GOTO_INSTRUMENT_ENV, find_cbmc, find_clang, find_tool, tool_version
@@ -83,14 +85,16 @@ ANALYZER_TIMEOUT_S = 60
 SANITIZER_BUILD_TIMEOUT_S = 120
 SANITIZER_RUN_TIMEOUT_S = 30
 CBMC_TIMEOUT_S = 120
+CORRECTIONS_TIMEOUT_S = 120
 SHOWN_STDERR_CHARS = 300
 SHOWN_RUN_STDERR_CHARS = 200
 CBMC_SUCCESS_MARKERS = ('"cProverStatus": "success"', '"cProverStatus":"success"')
 INDUCTIVE_GATE_SUFFIX = " (inductive gate)"
+FRAMAC_ROW = "frama-c-wp (wp gate)"
 CPROVER_PIN_CHECK = "cbmc release pin" + INDUCTIVE_GATE_SUFFIX
 CADICAL_ROW = f"{CADICAL} (cbmc and inductive gates)"
 CADICAL_HINT = (
-    "optional: a CBMC run whose own SAT solver is stuck is repeated with it, else the run ends at the time limit; Lean 4.35.0 "
+    "optional: it takes turns with the SAT solver of CBMC where that one is slow; without it the run ends at the time limit; Lean 4.35.0 "
     f"ships it, or install CaDiCaL {' or '.join(MEASURED_CADICAL)} or set {CADICAL_ENV}"
 )
 
@@ -424,14 +428,32 @@ def _cadical_check(cbmc: str | None, workdir: Path, sandbox: Sandbox) -> Check:
     return Check(CADICAL_ROW, True, False, detail)
 
 
+def _corrections_problem(framac: FramaC) -> str | None:
+    with tempfile.TemporaryDirectory(prefix="leanc-doctor-") as temporary:
+        source = write_source(Path(temporary))
+        build = run_command(
+            compiler_argv(framac, source),
+            cwd=source.parent,
+            limits=Limits(timeout_s=CORRECTIONS_TIMEOUT_S),
+            env=minimal_env({"PATH": tool_path(framac), "TMPDIR": temporary}),
+        )
+    if build.ok:
+        return None
+    return f"ocamlfind next to frama-c cannot compile Lean C's corrections of WP: {(build.error or build.stderr.strip())[-SHOWN_STDERR_CHARS:]}"
+
+
 def _framac_check() -> Check:
     framac = find_framac()
     if not framac:
-        return Check("frama-c-wp (wp gate)", False, False, "not found", WP_HINT)
+        return Check(FRAMAC_ROW, False, False, "not found", WP_HINT)
     version = tool_version(framac.frama_c)
     detail = f"{framac.frama_c}: {version}" + (f"; why3 {framac.why3}" if framac.why3 else "; why3 missing")
-    detail += _warning(unmeasured_framac_release(version))
-    return Check("frama-c-wp (wp gate)", bool(framac.why3), False, detail, "" if framac.why3 else WP_HINT)
+    if framac_version_key(version)[0] < MIN_FRAMAC_MAJOR:
+        return Check(FRAMAC_ROW, False, False, f"{detail}; the wp gate needs Frama-C {MIN_FRAMAC_MAJOR} or newer", WP_HINT)
+    problem = _corrections_problem(framac)
+    detail += (f"; {problem}" if problem else "; corrections of WP ok") + _warning(unmeasured_framac_release(version))
+    ok = bool(framac.why3) and problem is None
+    return Check(FRAMAC_ROW, ok, False, detail, "" if ok else WP_HINT)
 
 
 def _lean_check() -> Check:

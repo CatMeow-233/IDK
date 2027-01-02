@@ -1,0 +1,15 @@
+{
+ "loops": [
+  {
+   "file": "src/m.c",
+   "line": 16,
+   "invariant": [
+    "i <= length && words <= i",
+    "inside == 0 || inside == 1",
+    "2 * words <= i + (size_t)inside"
+   ],
+   "assigns": ["i", "inside", "words"],
+   "decreases": "length - i"
+  }
+ ]
+}

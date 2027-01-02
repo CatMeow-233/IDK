@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w67-wp-behavior-with-a-nan
+version: 1
+title: "A behavior that promises a NaN is dropped with its other clauses"
+requirement: |
+  Return -1 and store a NaN if x is negative, else return 0 and store 1.
+language: {name: c, standard: c17}
+target:
+  function: w_inverse
+  signature: "int w_inverse(int x, double *out)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

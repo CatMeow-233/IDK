@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: jn4x-variadic-wrapper-in-a-header
+version: 1
+title: "an inline function of a header hands its va_list to a function that only one file defines"
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: first
+  signature: "int first(int a)"
+  returns: {type: "int", description: "see the harness"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/a.c, src/b.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  object_bits: 14
+  timeout_s: 80
+gates: [compile, static_analysis, sanitizer, cbmc]

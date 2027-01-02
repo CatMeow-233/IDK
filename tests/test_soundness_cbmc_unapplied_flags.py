@@ -53,6 +53,7 @@ class Program:
             harness=HARNESS_HEAD + self.checks + HARNESS_TAIL,
             flags=tuple(flags),
             more_sources=self.more_units,
+            signature=self.signature,
         )
         rewrite_protected(ctx, NESTED_HEADER, self.nested_header)
         return ctx
@@ -282,7 +283,7 @@ def test_a_counterexample_names_the_flag_that_rules_out_a_verdict(tmp_path, need
 
 
 def test_an_inconclusive_verdict_names_the_flag_too(tmp_path, needs_layout_tools):
-    ctx = dataclasses.replace(CLAMP, checks="    LEANC_ASSUME(0);\n").context(tmp_path, ["-ffast-math"])
+    ctx = dataclasses.replace(CLAMP, checks="    (void)clamp(1);\n    LEANC_ASSUME(0);\n").context(tmp_path, ["-ffast-math"])
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.INCONCLUSIVE and res.summary.startswith("CBMC verdict inconclusive: ")
     assert res.summary.endswith(f"; {static_flag_refusal(ctx.spec)}")

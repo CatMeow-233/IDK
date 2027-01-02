@@ -38,6 +38,12 @@ UNREACHABLE_CODE_EXPLANATION = (
     "finds this without a prover), so nothing about the statement was checked. Remove it, or the jump that cuts it off."
 )
 
+TIMEOUT_VERDICT = "timeout"
+TIMEOUT_ADVICE = (
+    " The prover ran into this time limit. If the code is correct, a change of the spec can help: list another prover "
+    "such as cvc5 in wp.provers, raise wp.prover_timeout_s, or both."
+)
+
 
 class SourceLines:
     def __init__(self, root: Path):
@@ -102,6 +108,7 @@ def unproved_goal_failure(
             f"verdict: {entry['verdict']}). Unproved is not refuted: the code may be correct but need proof "
             "annotations (loop invariants covering every variable the loop changes, loop assigns, helper "
             "contracts), or it may really violate the property for some input allowed by the preconditions."
+            + (TIMEOUT_ADVICE if entry["verdict"] == TIMEOUT_VERDICT else "")
         ),
         raw_ref=report_ref,
     )

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from leanc.foundation.hashing import sha256_bytes
-from leanc.foundation.run_ahead import Command, Follow, RunAhead, SecondTry, memory_budget_mb, nothing_follows
+from leanc.foundation.run_ahead import Beside, Command, Follow, RunAhead, SecondTry, memory_budget_mb, nothing_follows
 from leanc.foundation.runner import Limits, ProcResult, minimal_env
 from leanc.foundation.sandbox import Sandbox, SandboxMounts, detect_sandbox
 from leanc.foundation.text import safe_name
@@ -39,12 +39,20 @@ def find_project_root(spec_path: Path) -> Path:
     return start
 
 
+def _data_dir(name: str) -> Path:
+    return Path(str(resources.files("leanc") / "data" / name)).resolve()
+
+
 def leanc_include_dir() -> Path:
-    return Path(str(resources.files("leanc") / "data" / "include"))
+    return _data_dir("include")
 
 
 def leanc_runtime_dir() -> Path:
-    return Path(str(resources.files("leanc") / "data" / "runtime"))
+    return _data_dir("runtime")
+
+
+def leanc_wp_dir() -> Path:
+    return _data_dir("wp")
 
 
 def new_run_id(prefix: str = "") -> str:
@@ -82,6 +90,7 @@ class BackendContext:
     build_epoch_s: int = 0
     shared_sources: tuple[tuple[str, ...], ...] = ()
     driver_objects: dict[str, Any] = field(default_factory=dict)
+    read_units: dict[tuple[str, bool], Any] = field(default_factory=dict)
     pool: RunAhead = field(default_factory=RunAhead)
     _counter: int = 0
 
@@ -125,6 +134,7 @@ class BackendContext:
         outputs: tuple[str, ...] = (),
         leftovers: tuple[str, ...] = (),
         second_try: SecondTry | None = None,
+        beside: Beside | None = None,
     ) -> Command:
         return Command(
             argv=tuple(argv),
@@ -137,6 +147,7 @@ class BackendContext:
             outputs=outputs,
             leftovers=leftovers,
             second_try=second_try,
+            beside=beside,
         )
 
     def run(self, argv: list[str], **options: Any) -> ProcResult:

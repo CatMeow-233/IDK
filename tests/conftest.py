@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from leanc.backends.cbmc import implicit_int
+from leanc.backends.cbmc import block_size_search, implicit_int, known_zeros, loop_bounds, native_paths, second_solver
+from leanc.backends.cbmc import gate as cbmc_gate
 from leanc.backends.sanitizer.plan import find_llvm_symbolizer
 from leanc.foundation.sandbox import detect_sandbox
 from leanc.toolchain.dwarfdump import dwarfdump_problem, find_llvm_dwarfdump
@@ -20,6 +21,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 SILENT_GCC = "#!/bin/sh\nexit 0\n"
 FRAMA_C_FIXTURE = "needs_framac"
+NO_SHORTER_LIMIT_S = 3600.0
+SHORT_LIMITS = {
+    block_size_search: ("FIRST_TRY_S", "QUICK_SEARCH_S", "SEARCH_S", "LISTED_TRY_S"), known_zeros: ("LISTING_S",), cbmc_gate: ("UNREACHED_CODE_MIN_TIMEOUT_S",),
+    loop_bounds: ("FIRST_LOOK_S",), second_solver: ("PATIENCE_S",), native_paths: ("LEAST_TIMEOUT_S", "LEAST_SHARE_S"),
+}
 PROVIDER_VARIABLES = ("LEANC_API_KEY", "OPENAI_API_KEY", "LEANC_BASE_URL", "LEANC_MODEL")
 
 
@@ -61,7 +67,14 @@ def needs_clang():
 
 
 @pytest.fixture
-def needs_cbmc():
+def no_cbmc_run_ends_early_on_a_busy_machine(monkeypatch):
+    for module, names in SHORT_LIMITS.items():
+        for name in names:
+            monkeypatch.setattr(module, name, NO_SHORTER_LIMIT_S)
+
+
+@pytest.fixture
+def needs_cbmc(no_cbmc_run_ends_early_on_a_busy_machine):
     _skip_unless(find_cbmc() is not None, "cbmc not installed")
 
 

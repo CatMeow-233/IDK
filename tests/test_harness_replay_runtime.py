@@ -14,13 +14,13 @@ import pytest
 from harness_replay_support import COPIES, compiled_program, compiled_runtime, finished, record, run_compiled, run_program
 
 from leanc.backends.cbmc.native_replay import (
-    CONTRADICTION, FINISHED, MAX_RUNS_CUT_SHORT, NO_RESULT_CODE, NOT_STARTED_CODE, PLAN, RUNTIME_SOURCE,
+    CONTRADICTION, FINISHED, NO_RESULT_CODE, NOT_STARTED_CODE, PLAN, RUNTIME_SOURCE,
 )
 from leanc.backends.cbmc.replay_inputs import ALLOCATION_ID, HEADER, InputKind
-from leanc.backends.cbmc.replay_request import RunEndings
+from leanc.backends.cbmc.replay_request import MAX_RUNS_CUT_SHORT, STOPPED_BECAUSE, NativeRun, ReplayOption, RunEndings
 from leanc.toolchain.context import leanc_runtime_dir
 
-OTHER_INPUT_CODE, IMPOSSIBLE_BOOL_CODE = 65, 69
+OTHER_INPUT_CODE, IMPOSSIBLE_BOOL_CODE, OTHER_BLOCKS_CODE = 65, 69, 70
 MAX_CHANGED_BYTES = 1 << 16
 
 TYPED = record(1, b"\1" + bytes(7) + struct.pack("<Qi4x", 0x1234, 6), b"b" + b"u" * 7 + b"p.......s...pppp")
@@ -117,13 +117,128 @@ ONE_BYTE = record(1, b"\1", b"u")
         (ONE_BYTE, "char more; leanc_replay_input(1, &more, 1);", 63, COPIES),
         (ONE_BYTE * 2, "", 64, COPIES),
         (ONE_BYTE * 2, "char other; leanc_replay_input(2, &other, 1);", OTHER_INPUT_CODE, COPIES),
-        (ONE_BYTE, "__CPROVER_assume(0);", 62, 0),
     ],
 )
-def test_no_copy_is_made_of_an_input_that_fails_an_assumption(path, body, ended, copies, tmp_path, needs_clang):
+def test_copies_are_made_of_every_input_that_fails_no_assumption(path, body, ended, copies, tmp_path, needs_clang):
     text = f"    char value;\n    leanc_replay_input(1, &value, 1);\n    {body}"
     code, endings, _ = run_program(tmp_path, text, path)
     assert (code, endings.codes) == (FINISHED, (ended, *(FINISHED,) * copies))
+
+
+def test_an_input_that_fails_an_assumption_is_copied_only_where_every_other_one_does_too(tmp_path, needs_clang):
+    body = "    unsigned char value;\n    leanc_replay_input(1, &value, 1);\n    __CPROVER_assume(value < 9);\n    assert(value != 3);"
+    code, endings, _ = run_program(tmp_path, body, ONE_BYTE.replace(b"\1u", b"\x99u"))
+    assert (code, endings.codes[0], endings.codes[-1]) == (CONTRADICTION, 62, CONTRADICTION)
+    body = body.replace("value != 3", "value != 0x98")
+    code, endings, _ = run_program(tmp_path, body, ONE_BYTE.replace(b"\1u", b"\x99u"), ONE_BYTE)
+    assert endings.codes[0] == 62 and set(endings.codes[1:]) <= {FINISHED, 62} and code == FINISHED
+
+
+RUN_WITH_LOOKS = """    int first; float second;
+    leanc_replay_input(1, &first, 4);
+    lean_c_input(1, first);
+    __CPROVER_assume(first != 6);
+    free(malloc(4));
+    leanc_replay_input(2, &second, 4);
+    lean_c_float_input(2, second);
+    leanc_replay_reached(2);
+    for (int i = 0; i < first; i++) lean_c_looked_at(7, -i);
+    lean_c_looked_at_float(8, second);
+    if (first == 5) leanc_replay_reached(3);"""
+
+
+def inputs_with(first: int, second: float) -> bytes:
+    return record(1, struct.pack("<i", first), b"p...") + record(ALLOCATION_ID, bytes(4), b"pppp") + record(2, struct.pack("<f", second), b"f...")
+
+
+def test_finished_runs_are_written_down_with_their_inputs_and_looks(tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 9)
+    paths = [inputs_with(-2, 1.5), inputs_with(6, 0.0), inputs_with(2, -0.0), inputs_with(200, 1.0), inputs_with(0, float("nan"))]
+    code, endings, _ = run_program(tmp_path, RUN_WITH_LOOKS, *paths, options=ReplayOption.KEEPS_RUNS)
+    runs = [run for run in endings.finished if not run.is_copy]
+    assert code == FINISHED and endings.codes[:5] == (FINISHED, 62, FINISHED, FINISHED, FINISHED) and endings.reached == 1 << 2
+    word, one, one_and_a_half, no_number = 1 << 64, 0x3FF0000000000000, 0x3FF8000000000000, 0x7FF8000000000000
+    taken = [paths[at] for at in (0, 2, 3, 4)]
+    assert runs[0] == NativeRun(((1, word - 2), (2, one_and_a_half)), ((8, one_and_a_half),), taken=taken[0])
+    assert runs[1] == NativeRun(((1, 2), (2, 0)), ((7, 0), (7, word - 1), (8, 0)), taken=taken[1])
+    assert runs[2] == NativeRun(((1, 200), (2, one)), tuple((7, -number % word) for number in range(128)), taken=taken[2])
+    assert runs[3] == NativeRun(((1, 0), (2, no_number)), ((8, no_number),), taken=taken[3])
+    assert len(endings.finished) == 4 + endings.codes[5:].count(FINISHED) > 4
+    code, endings, _ = run_program(tmp_path, RUN_WITH_LOOKS, *paths)
+    assert code == FINISHED and endings.finished == ()
+
+
+def test_runs_whose_numbers_find_no_room_are_left_out(tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 512)
+    body = """    unsigned char value, others[1000];
+    leanc_replay_input(1, &value, 1);
+    leanc_replay_input(2, others, sizeof others);
+    for (int i = 0; i < 128; i++) { lean_c_input(1, -1 - value); lean_c_looked_at(1000000 + i, -1 - value); }"""
+    path = record(1, b"\1", b"u") + record(2, bytes(1000), b"u" * 1000)
+    code, endings, _ = run_program(tmp_path, body, path, options=ReplayOption.KEEPS_RUNS)
+    assert code == FINISHED and endings.codes.count(FINISHED) == 513 and 200 < len(endings.finished) < 513
+    assert {(len(run.inputs), len(run.looks), run.is_cut) for run in endings.finished} == {(128, 128, True)}
+
+
+def test_a_run_whose_inputs_cannot_be_written_down_is_left_out(tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    body = "    int size;\n    leanc_replay_input(1, &size, 4);\n    lean_c_looked_at(1, *(char *)malloc(size));"
+    paths = [record(1, struct.pack("<i", size), b"s...") + record(ALLOCATION_ID, bytes(size), b"p" * size) for size in (1 << 19, 100)]
+    _, endings, _ = run_program(tmp_path, body, *paths, options=ReplayOption.KEEPS_RUNS)
+    assert endings.codes == (FINISHED, FINISHED) and [run.taken for run in endings.finished] == paths[1:]
+
+
+TAKES_EVERY_KIND_OF_INPUT = """    int first; double second;
+    leanc_replay_input(1, &first, sizeof first);
+    char *block = malloc((unsigned)first % 300), *cleared = calloc(3, 5);
+    if (block == NULL) { lean_c_looked_at(9, 1); return 0; }
+    leanc_replay_input(2, &second, sizeof second);
+    for (int i = 0; i < first % 300 && i < 9; i++) lean_c_looked_at(1, block[i]);
+    block = realloc(block, 400);
+    lean_c_looked_at_float(2, second);
+    lean_c_looked_at(3, (block != NULL) + 2 * (cleared != NULL));"""
+
+
+def test_a_finished_run_is_repeated_from_the_inputs_that_it_took(tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 40)
+    program = compiled_program(tmp_path, TAKES_EVERY_KIND_OF_INPUT, compiled_runtime(tmp_path))
+    grown = record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
+    first, second = record(1, struct.pack("<i", 5), b"s..."), record(2, struct.pack("<d", 1.5), b"f.......")
+    filled = first + record(ALLOCATION_ID, b"abcde", b"sssss") + grown + second + grown
+    empty = first + record(ALLOCATION_ID, kind=InputKind.NULL_POINTER) + grown
+    _, once, _ = run_compiled(program, "", filled, empty, options=ReplayOption.KEEPS_RUNS)
+    assert len({run.looks for run in once.finished}) > 20 and {run.is_copy for run in once.finished} == {False, True}
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    for place, runs in ((0, once.finished[:32]), (3, once.finished[-32:])):
+        _, again, _ = run_compiled(program, "", *(run.taken for run in runs), options=ReplayOption.KEEPS_RUNS, place=place)
+        assert [(run.inputs, run.looks, run.taken) for run in again.finished] == [(run.inputs, run.looks, run.taken) for run in runs]
+
+
+ADDRESSES_OF_EVERY_KIND = """    int here;
+    void *blocks[] = { &here, malloc(1), malloc(200), malloc(100000), calloc(5, 5), realloc(malloc(7), 30) };
+    for (int i = 0; i < 6; i++) lean_c_looked_at(i, (unsigned long)blocks[i] % 65536);"""
+
+
+def test_the_stack_and_the_heap_lie_elsewhere_at_another_place(tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    program = compiled_program(tmp_path, ADDRESSES_OF_EVERY_KIND, compiled_runtime(tmp_path))
+    path = b"".join(record(ALLOCATION_ID, bytes(size), b"p" * size) for size in (1, 200, 100000))
+    path += record(ALLOCATION_ID, kind=InputKind.UNKNOWN) + record(ALLOCATION_ID, bytes(7), b"p" * 7) + record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
+    seen = []
+    for place in range(8):
+        _, endings, _ = run_compiled(program, "", path, options=ReplayOption.KEEPS_RUNS, place=place)
+        (run,) = endings.finished
+        seen.append([number for _, number in run.looks])
+    assert all(len(set(numbers)) > 2 for numbers in zip(*seen, strict=True)), seen
+
+
+def test_every_path_is_replayed_where_the_request_asks_for_it(tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    body = "    unsigned char value;\n    leanc_replay_input(1, &value, 1);\n    assert(value != 7);"
+    paths = [record(1, bytes([value]), b"u") for value in (7, 1, 7, 2)]
+    _, endings, _ = run_program(tmp_path, body, *paths, options=ReplayOption.REPLAYS_EVERY_PATH)
+    assert endings.codes == (CONTRADICTION, FINISHED, CONTRADICTION, FINISHED)
+    assert run_program(tmp_path, body, *paths)[1].codes == (CONTRADICTION,)
 
 
 def test_an_allocation_fails_in_a_copy_only_where_its_path_fails_one(tmp_path, needs_clang):
@@ -150,12 +265,31 @@ def test_every_input_runs_in_its_own_process(tmp_path, needs_clang):
     int value;
     leanc_replay_input(1, &value, sizeof value);
     assert(++runs == 1);
-    if (value % 3 == 0) abort();
-    if (value % 3 == 1) exit(value & 255);"""
+    if (value % 3 == 0) _Exit(0);
+    if (value % 3 == 1) exit(0);"""
     code, endings, report = run_program(tmp_path, body, record(1, struct.pack("<i", 5), b"s..."))
     counted = Counter(endings.codes)
     assert (code, report) == (FINISHED, "") and counted.keys() == {FINISHED, NO_RESULT_CODE}
     assert counted[NO_RESULT_CODE] > MAX_RUNS_CUT_SHORT and NOT_STARTED_CODE not in counted
+
+
+@pytest.mark.parametrize(
+    ("ends", "how"),
+    [
+        ("abort();", "signal 6"), ("raise(SIGABRT);", "signal 6"), ("raise(SIGTRAP);", "signal 5"), ("exit(1);", "exit status 1"),
+        ("_Exit(200);", "exit status 200"), ("exit(60);", "exit status 60"), ("exit(256 + 61);", "exit status 61"), ("exit(67);", "exit status 67"),
+        ('__asm__ volatile("syscall" : : "a"(60), "D"(9) : "rcx", "r11", "memory");', "exit status 9"),
+    ],
+)
+def test_a_run_that_ends_itself_with_a_failure_is_a_contradiction(ends, how, tmp_path, needs_clang):
+    ended = run_program(tmp_path, f"    {ends}", b"", before_main="#include <signal.h>\n")
+    assert ended == (CONTRADICTION, RunEndings((CONTRADICTION,)), f"LEANC-REPLAY-ENDED {how}\n")
+
+
+@pytest.mark.parametrize("ends", ["exit(0);", "_Exit(256);", "raise(SIGKILL);", "raise(SIGTERM);"])
+def test_a_run_that_ends_itself_otherwise_has_no_result(ends, tmp_path, needs_clang):
+    code, endings, report = run_program(tmp_path, f"    {ends}", b"", before_main="#include <signal.h>\n")
+    assert (code, endings.codes, report) == (FINISHED, (NO_RESULT_CODE,), "")
 
 
 def test_the_runtime_calls_nothing_that_the_program_can_define(tmp_path, needs_clang):
@@ -279,3 +413,79 @@ def test_a_copy_reads_many_inputs_in_time(tmp_path, needs_clang):
 def test_a_copy_that_asks_for_an_input_with_a_number_too_large_has_no_result(tmp_path, needs_clang):
     code, endings, _ = run_program(tmp_path, "    char value;\n    leanc_replay_input(4096, &value, 1);", record(4096, b"a", b"s"))
     assert code == FINISHED and Counter(endings.codes) == {FINISHED: 1, NO_RESULT_CODE: COPIES}
+
+
+FREED_BLOCK, KEPT_BLOCK, UNSET_BLOCK = record(ALLOCATION_ID, b"\7", b"u"), record(ALLOCATION_ID, b"\5\6", b"uu"), record(ALLOCATION_ID, kind=InputKind.UNKNOWN)
+NO_BLOCK, OTHER_KEPT_BLOCK = record(ALLOCATION_ID, kind=InputKind.NULL_POINTER), record(ALLOCATION_ID, b"\10\6", b"uu")
+ONLY_THE_KEPT_BLOCK = """    char *kept = malloc(2), next;
+    leanc_replay_input(1, &next, 1);
+    assert(next == 1 && ({expected}));"""
+
+
+@pytest.mark.parametrize(
+    ("before", "expected", "ended"),
+    [
+        (FREED_BLOCK, "kept[0] == 5", FINISHED),
+        (FREED_BLOCK * 2, "kept[0] == 5", FINISHED),
+        (b"", "kept[0] == 5", FINISHED),
+        (OTHER_KEPT_BLOCK, "kept[0] == 8 || kept[0] == 5", OTHER_BLOCKS_CODE),
+        (UNSET_BLOCK, "kept[0] == 0 || kept[0] == 5", OTHER_BLOCKS_CODE),
+        (NO_BLOCK, "kept == NULL || kept[0] == 5", OTHER_BLOCKS_CODE),
+    ],
+    ids=["one", "two", "none", "same size", "cleared", "failed"],
+)
+def test_a_build_without_a_block_still_gets_the_other_inputs(before, expected, ended, tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    body = ONLY_THE_KEPT_BLOCK.format(expected=expected)
+    path = before + KEPT_BLOCK + FREED_BLOCK + ONE_BYTE + FREED_BLOCK
+    code, endings, report = run_program(tmp_path, body, path, options=ReplayOption.BLOCKS_MAY_BE_REMOVED)
+    assert (code, endings.codes, report) == (FINISHED, (ended,), "")
+    code, endings, _ = run_program(tmp_path, body, path)
+    assert (code, endings.codes) == (FINISHED, (OTHER_INPUT_CODE,))
+
+
+@pytest.mark.parametrize("wrong_for", [5, 8])
+@pytest.mark.parametrize("assumed", ["1", "kept[0] == {wrong_for}"])
+def test_a_build_without_one_of_two_like_blocks_runs_with_both(wrong_for, assumed, tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    assumption = f"    __CPROVER_assume({assumed.format(wrong_for=wrong_for)});\n    assert"
+    body = ONLY_THE_KEPT_BLOCK.format(expected=f"kept[0] != {wrong_for}").replace("    assert", assumption)
+    code, _, report = run_program(tmp_path, body, OTHER_KEPT_BLOCK + KEPT_BLOCK + ONE_BYTE, options=ReplayOption.BLOCKS_MAY_BE_REMOVED)
+    assert code == CONTRADICTION and f"kept[0] != {wrong_for}" in report
+
+
+OF_THE_HARNESS = 4
+BLOCK_OF_THE_HARNESS = struct.pack(HEADER, ALLOCATION_ID, OF_THE_HARNESS, 2) + b"\5\6uu"
+CLEARED_BY_THE_HARNESS = struct.pack(HEADER, ALLOCATION_ID, InputKind.UNKNOWN | OF_THE_HARNESS, 0)
+TWO_BLOCKS_OF_THE_HARNESS = """    char *cleared = leanc_harness_calloc(3, 1), *kept = leanc_harness_malloc(2), next;
+    leanc_replay_input(1, &next, 1);
+    assert(next == 1 && cleared[2] == 0 && kept[0] == 5 && kept[1] == 6);"""
+ASKED_BY_THE_HARNESS = "void *leanc_harness_malloc(size_t); void *leanc_harness_calloc(size_t, size_t);\n"
+
+
+@pytest.mark.parametrize("same_size", [True, False])
+@pytest.mark.parametrize("removed", [KEPT_BLOCK, UNSET_BLOCK, NO_BLOCK], ids=["filled", "cleared", "failed"])
+def test_a_block_of_the_harness_is_not_given_the_record_of_a_removed_one(removed, same_size, tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    removed = removed if same_size else FREED_BLOCK + removed
+    path = removed + CLEARED_BY_THE_HARNESS + removed + BLOCK_OF_THE_HARNESS + removed + ONE_BYTE
+    options = ReplayOption.BLOCKS_MAY_BE_REMOVED
+    ended = run_program(tmp_path, TWO_BLOCKS_OF_THE_HARNESS, path, before_main=ASKED_BY_THE_HARNESS, options=options)
+    assert ended == (FINISHED, RunEndings((OTHER_BLOCKS_CODE if removed.endswith(NO_BLOCK) else FINISHED,)), "")
+
+
+def test_a_block_that_the_recorded_run_did_not_ask_for_is_not_taken_from_the_harness(tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 0)
+    body, options = "    return malloc(2) == NULL;", ReplayOption.BLOCKS_MAY_BE_REMOVED
+    assert run_program(tmp_path, body, BLOCK_OF_THE_HARNESS, options=options)[1].codes == (OTHER_INPUT_CODE,)
+    assert "optimiser removed" in STOPPED_BECAUSE[OTHER_BLOCKS_CODE]
+
+
+def test_a_kept_run_tells_the_blocks_of_the_harness_from_the_others(tmp_path, monkeypatch, needs_clang):
+    monkeypatch.setattr(harness_replay_support, "COPIES", 1)
+    body = f"    free(malloc(2));\n{TWO_BLOCKS_OF_THE_HARNESS.partition('assert')[0]}"
+    path = KEPT_BLOCK + UNSET_BLOCK + KEPT_BLOCK + ONE_BYTE
+    _, endings, _ = run_program(tmp_path, body, path, before_main=ASKED_BY_THE_HARNESS, options=ReplayOption.KEEPS_RUNS)
+    exact, copy = endings.finished
+    assert exact.taken == KEPT_BLOCK + CLEARED_BY_THE_HARNESS + BLOCK_OF_THE_HARNESS + ONE_BYTE
+    assert copy.is_copy and len(copy.taken) == len(exact.taken) and copy.taken[4] == 0 and copy.taken[20 + 4] == InputKind.UNKNOWN | OF_THE_HARNESS

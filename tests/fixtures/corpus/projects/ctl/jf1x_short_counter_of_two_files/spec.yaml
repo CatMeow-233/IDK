@@ -1,0 +1,47 @@
+leanc_spec: 1
+spec_id: jf1x-short-counter-of-two-files
+version: 1
+title: counter of two bytes with a name of two files
+requirement: |
+  See the harness.
+language: {name: c, standard: c17}
+target:
+  function: tally_below
+  signature: "int tally_below(const int *a, int n, int x)"
+  params:
+    - {name: a, type: "const int *", description: "values"}
+    - {name: n, type: "int", description: "number"}
+    - {name: x, type: "int", description: "value"}
+  returns:
+    type: int
+    description: "result"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "as claimed"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/tally.c, src/spread.c]
+  headers: [include/tally.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_tally.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 6
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [tally_below]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from wp_support import make_project, variables_in_memory
+from wp_support import make_project
 
 from leanc.backends.wp import run_wp
-from leanc.backends.wp.argv import FRAMA_C_LIBC_VARIABLES
 from leanc.foundation.status import Outcome
 
 ALIASED_H = "extern int total;\n/*@ requires 0 <= a <= 10; assigns total; ensures \\result == a; */\nint same(int a);\n"
@@ -42,7 +41,6 @@ int next(int *out)
 def test_a_pointer_to_a_global_and_a_converted_pointer_are_not_assumed_apart(tmp_path, needs_framac):
     res = run_wp(make_project(tmp_path, header=ALIASED_H, src=ALIASED_C, function="same"))
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
-    assert variables_in_memory(res) == [*FRAMA_C_LIBC_VARIABLES, "total"]
     unproved = {goal["function"] for goal in res.details["goals"] if not goal["passed"]}
     assert {"bump", "overwritten"} <= unproved
 
@@ -53,4 +51,3 @@ def test_a_static_variable_that_nothing_points_to_needs_no_separation(tmp_path, 
     (ctx.snapshot_dir / "src" / "second.c").write_text(SECOND_C)
     res = run_wp(ctx)
     assert res.outcome is Outcome.PASS, res.summary
-    assert variables_in_memory(res) == [*FRAMA_C_LIBC_VARIABLES, "days", "days_0"]

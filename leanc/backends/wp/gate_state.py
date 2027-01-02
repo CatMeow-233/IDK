@@ -58,6 +58,7 @@ def _initial_details(ctx: BackendContext) -> dict[str, Any]:
         "model_gaps": [],
         "assumed_properties": None,
         "precondition_witness": None,
+        "contract_replay": None,
         "notes": [],
         "assumptions": [],
     }
@@ -83,7 +84,6 @@ class WpGate:
         self.headers: dict[str, str] = {}
         self.contracts: list[TargetContract] = []
         self.enum_types = GCC_ENUM_TYPES
-        self.global_variables: tuple[str, ...] = ()
         self.code_gaps: list[NamedTuple] = []
         self.limits: Limits
         self.env: dict[str, str] = {}
@@ -109,10 +109,10 @@ class WpGate:
 
     def invoke(
         self, what: str, tool: str, argv: list[str], limits: Limits, env: dict[str, str] | None = None,
-        stdin_data: bytes | None = None,
+        stdin_data: bytes | None = None, cwd: Path | None = None,
     ) -> ProcResult:
         proc = self.ctx.run(
-            argv, limits=limits, cwd=self.snapshot, env_extra={**self.env, **(env or {})}, stdin_data=stdin_data, mounts=self.mounts
+            argv, limits=limits, cwd=cwd or self.snapshot, env_extra={**self.env, **(env or {})}, stdin_data=stdin_data, mounts=self.mounts
         )
         self.record(what, tool, proc, limits.max_output_bytes)
         return proc

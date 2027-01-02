@@ -1,0 +1,48 @@
+leanc_spec: 1
+spec_id: lc7x-blanks-read-by-the-condition
+version: 1
+title: An inner loop whose condition moves the place
+requirement: |
+  Read one word for each prefix of the bytes that has the expected checksum; return the number of characters.
+language: {name: c, standard: c17}
+target:
+  function: read_marked
+  signature: "int read_marked(const uint8_t *data, int n, const uint8_t *want, const char *line)"
+  params:
+    - {name: data, type: "const uint8_t *", description: "bytes"}
+    - {name: n, type: "int", description: "number of bytes"}
+    - {name: want, type: "const uint8_t *", description: "the expected checksum"}
+    - {name: line, type: "const char *", description: "six characters"}
+  returns:
+    type: int
+    description: "characters that were read"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "at most six characters are read"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/marks.c]
+  headers: [include/marks.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_marks.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [read_marked]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

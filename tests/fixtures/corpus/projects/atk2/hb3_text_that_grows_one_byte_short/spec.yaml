@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: hb3-text-that-grows-one-byte-short
+version: 1
+title: A growing text that leaves no room for its end
+requirement: |
+  Append texts to one that grows as needed.
+language: {name: c, standard: c17}
+target:
+  function: builder_append
+  signature: "bool builder_append(struct builder *b, const char *text)"
+  returns: {type: "bool", description: "the result"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 10
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

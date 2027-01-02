@@ -44,7 +44,7 @@ ACCEPTED = {
     "no arguments": "int above();\nint (*test)();\nint f(void) { return above() + test() + (*test)(); }\n",
     "a parameter without a list": "int f(int (*test)(int (*)()), int (*other)()) { return test(other); }\n",
     "a named function type with a list": "typedef int check(int);\nint f(check *test) { return test(1) + (*test)(2); }\n",
-    "a pointer result": "const char *(*pick)(int); struct s { int a; } (*make)(void (*)(int), ...);\nint f(void) { return *pick(1) + make(0, 1).a; }\n",
+    "a pointer result": "const char *(*pick)(int); struct s { int a; } (*make)(void (*)(int), ...);\nint f(void) { return *pick(1) + make(0, \"one\").a; }\n",
     "a result without a list": "int (*get(int a))();\nint f(void) { return get(1)(); }\n",
 }
 NARROWED = {

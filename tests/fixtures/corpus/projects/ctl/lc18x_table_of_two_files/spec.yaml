@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: lc18x-table-of-two-files
+version: 1
+title: A table of structs with an unnamed member that two files use
+requirement: |
+  Keep the numbers in a table and count the odd ones there.
+language: {name: c, standard: c17}
+target:
+  function: marked
+  signature: "int marked(const int *v, int n)"
+  params:
+    - {name: v, type: "const int *", description: "numbers"}
+    - {name: n, type: "int", description: "how many"}
+  returns:
+    type: int
+    description: "a count"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "the result is at most n"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/marked.c, src/entries.c]
+  headers: [include/table.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_table.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [marked]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

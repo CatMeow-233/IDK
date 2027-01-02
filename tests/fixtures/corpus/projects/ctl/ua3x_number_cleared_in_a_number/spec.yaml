@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: ua3x-number-cleared-in-a-number
+version: 1
+title: A number that is cleared in number messages only
+requirement: |
+  Set the value of a number message to 0 and leave a text message as it is.
+language: {name: c, standard: c17}
+target:
+  function: message_clear_number
+  signature: "void message_clear_number(union message *message)"
+  returns: {type: "void", description: "nothing"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

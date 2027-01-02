@@ -1,33 +1,57 @@
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
+
 from leanc.backends.cbmc.argv import compile_translation
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
-from leanc.backends.cbmc.program_inputs import ProgramInputs, preprocessed_harness
-from leanc.backends.cbmc.shared_definitions import UnitTable, detached_names, differing_definitions, external_definitions
+from leanc.backends.cbmc.link_order import names_of_several_symbols, shared_names_of_library_helpers, split_names
+from leanc.backends.cbmc.program_inputs import ProgramInputs, checked_program, preprocessed_harness
+from leanc.backends.cbmc.shared_definitions import UnitTable, differing_definitions, external_definitions
+from leanc.backends.cbmc.shared_types import constants_declared_as_variables, incompatible_declarations
+from leanc.backends.cbmc.symbol_records import misread_unions
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
 from leanc.foundation.models import Diagnostic, Location, ToolInvocation
 from leanc.foundation.runner import Limits
 from leanc.foundation.status import Outcome
+from leanc.rules.union_arrays import MISREAD_UNION
 from leanc.toolchain.context import BackendContext
 
 __all__ = [
+    "CONSTANT_RULE_ID",
     "DETACHED_NAME_RULE_ID",
     "HARNESS_DEFINITION_RULE_ID",
+    "INCOMPATIBLE_RULE_ID",
+    "RESERVED_NAME_RULE_ID",
     "SHARED_DEFINITION_RULE_ID",
+    "UNION_RULE_ID",
     "cbmc_symbol_table",
-    "detached_name_problem",
+    "constant_object_problem",
     "harness_symbol_table",
+    "incompatible_declaration_problem",
+    "linked_program_problem",
+    "misread_union_problem",
     "shadowed_definition_problem",
     "shadowed_harness_definitions",
     "shared_definition_problem",
+    "split_name_problem",
     "unit_symbol_tables",
 ]
 
 HARNESS_DEFINITION_RULE_ID = "harness-definition-shadowed"
 SHARED_DEFINITION_RULE_ID = "shared-definition-differs"
-DETACHED_NAME_RULE_ID = "static-name-detaches-shared-one"
+DETACHED_NAME_RULE_ID = "private-name-splits-shared-one"
+RESERVED_NAME_RULE_ID = "shared-name-of-lean-c"
+INCOMPATIBLE_RULE_ID = "incompatible-declarations"
+CONSTANT_RULE_ID = "const-object-declared-without-const"
+DETACHED_NAME = "a name that several files share is private in another file"
+RESERVED_NAME = "several files share a name that begins with leanc_, as the names in the library text of Lean C do"
+INCOMPATIBLE_TYPES = "files of the program declare one function or object with different types"
+CONST_LEFT_OUT = "an object is const where it is defined and declared without const in another file"
+SEVERAL_SYMBOLS = "CBMC has linked one name of the program as several functions or objects"
+UNION_RULE_ID = "misread-union"
 HARNESS_PART = "harness"
 MAX_LISTED_NAMES = 5
+NO_VERDICT = "no verdict is possible"
 SHADOWED_CONSEQUENCE = (
     "CBMC keeps one body for a name that two translation units define and says nothing at its default verbosity, so "
     "the editable definition could replace the approved harness's function or object (an oracle, a helper, a table); "
@@ -40,8 +64,21 @@ SHARED_CONSEQUENCE = (
     "protected header"
 )
 DETACHED_CONSEQUENCE = (
-    "with a static name in the program CBMC gives every other file its own function or object of that name instead of one for all, so a "
-    "value that one file stores never reaches the code of another; rename the static one"
+    "CBMC joins the files one after another, and a name that is private in the one it reads first (static, a typedef, extern inline with a "
+    "body) gives every later file its own function or object of that name instead of one for all, so a value that one file stores never "
+    "reaches the code of another; no order of these files avoids it, rename the private one"
+)
+RESERVED_CONSEQUENCE = (
+    "CBMC joins that text before the program, and a private name of the same spelling there would give every file its own function or object; "
+    "rename yours"
+)
+INCOMPATIBLE_CONSEQUENCE = (
+    "the machine code can then read another value than CBMC does, and C leaves most such calls and accesses undefined; let all of these "
+    "files include one header with the declaration, and write the definition with a prototype"
+)
+CONSTANT_CONSEQUENCE = (
+    "a store through the other declaration ends the program with a memory fault, and CBMC performs it without a message; declare the object "
+    "const there too"
 )
 
 
@@ -92,7 +129,9 @@ def unit_symbol_tables(
     return tables[0], tables[1:]
 
 
-def _definition_problem(ctx: BackendContext, rule_id: str, lead: str, found: list[str], consequence: str) -> ToolProblem | None:
+def _definition_problem(
+    ctx: BackendContext, rule_id: str, lead: str, found: list[str], consequence: str = "", closing: str = NO_VERDICT
+) -> ToolProblem | None:
     if not found:
         return None
     shown = "; ".join(found[:MAX_LISTED_NAMES])
@@ -100,7 +139,7 @@ def _definition_problem(ctx: BackendContext, rule_id: str, lead: str, found: lis
     location = Location(file=ctx.spec.verification.harness) if ctx.spec.verification else None
     return ToolProblem(
         Outcome.ERROR,
-        f"{lead}: {shown}{more}; {consequence}; no verdict is possible",
+        "; ".join(filter(None, [f"{lead}: {shown}{more}", consequence, closing])),
         [Diagnostic(tool=TOOL, rule_id=rule_id, severity="error", message=item, location=location) for item in found],
     )
 
@@ -117,9 +156,36 @@ def shared_definition_problem(ctx: BackendContext, harness: UnitTable, editable:
     return _definition_problem(ctx, SHARED_DEFINITION_RULE_ID, lead, found, SHARED_CONSEQUENCE)
 
 
-def detached_name_problem(ctx: BackendContext, harness: UnitTable, editable: list[UnitTable]) -> ToolProblem | None:
-    lead = "a file has a static function or object with a name that other files share"
-    return _definition_problem(ctx, DETACHED_NAME_RULE_ID, lead, detached_names([harness, *editable]), DETACHED_CONSEQUENCE)
+def misread_union_problem(ctx: BackendContext, tables: Iterable[SymbolTable]) -> ToolProblem | None:
+    may_name_pointers = checked_program(ctx).union_owners.leave_the_names
+    found = sorted({union for table in tables for union in misread_unions(table, may_name_pointers=may_name_pointers)})
+    return _definition_problem(ctx, UNION_RULE_ID, MISREAD_UNION, found)
+
+
+def split_name_problem(ctx: BackendContext, units_as_linked: Sequence[UnitTable]) -> ToolProblem | None:
+    reserved = shared_names_of_library_helpers(units_as_linked)
+    return _definition_problem(ctx, RESERVED_NAME_RULE_ID, RESERVED_NAME, reserved, RESERVED_CONSEQUENCE) or _definition_problem(
+        ctx, DETACHED_NAME_RULE_ID, DETACHED_NAME, split_names(units_as_linked), DETACHED_CONSEQUENCE
+    )
+
+
+def incompatible_declaration_problem(ctx: BackendContext, units: Sequence[UnitTable]) -> ToolProblem | None:
+    found = incompatible_declarations(units)
+    return _definition_problem(ctx, INCOMPATIBLE_RULE_ID, INCOMPATIBLE_TYPES, found, INCOMPATIBLE_CONSEQUENCE, closing="")
+
+
+def constant_object_problem(ctx: BackendContext, units: Sequence[UnitTable]) -> ToolProblem | None:
+    return _definition_problem(ctx, CONSTANT_RULE_ID, CONST_LEFT_OUT, constants_declared_as_variables(units), CONSTANT_CONSEQUENCE)
+
+
+def linked_program_problem(
+    ctx: BackendContext, limits: Limits, units: tuple[str, ...], label: str, invocations: list[ToolInvocation]
+) -> ToolProblem | None:
+    table = cbmc_symbol_table(ctx, limits, units, label, invocations)
+    if isinstance(table, ToolProblem):
+        return table
+    several = names_of_several_symbols(table)
+    return misread_union_problem(ctx, [table]) or _definition_problem(ctx, DETACHED_NAME_RULE_ID, SEVERAL_SYMBOLS, several, DETACHED_CONSEQUENCE)
 
 
 def harness_symbol_table(ctx: BackendContext, limits: Limits, invocations: list[ToolInvocation]) -> SymbolTable | ToolProblem:

@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j39-queue-sorted-by-bytes
+version: 1
+title: run the task that is due first
+requirement: |
+  Sort the queue by the due time, with a sort that swaps the items byte by byte, and run its first task.
+language: {name: c, standard: c17}
+target:
+  function: run_next
+  signature: "void run_next(struct task **queue, size_t count)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "one task runs, and none is due before it"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

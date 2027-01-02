@@ -25,6 +25,7 @@ __all__ = [
     "CALL",
     "CASTS",
     "COMPOUND_ASSIGNMENT",
+    "CONSTANT",
     "DEREFERENCE",
     "LOAD",
     "MEMBER",
@@ -35,6 +36,7 @@ __all__ = [
     "SUBSCRIPT",
     "UNARY_OPERATOR",
     "UNEVALUATED",
+    "VARIABLE_ARGUMENT",
     "FunctionKey",
     "Unit",
     "called_function",
@@ -47,6 +49,7 @@ __all__ = [
     "is_in_the_project",
     "is_scalar",
     "nodes",
+    "own_qualifiers",
     "parts_of_the_object",
     "taken_addresses",
     "type_text",
@@ -63,6 +66,7 @@ UNARY_OPERATOR = "UnaryOperator"
 STEPS = frozenset({"++", "--"})
 REFERENCE = "DeclRefExpr"
 UNEVALUATED = "UnaryExprOrTypeTraitExpr"
+VARIABLE_ARGUMENT = "VAArgExpr"
 LOAD = "LValueToRValue"
 ARRAY_DECAY = "ArrayToPointerDecay"
 ADDRESS_OF = "&"
@@ -70,6 +74,8 @@ DEREFERENCE = "*"
 SCALAR_TYPE_RE = re.compile(
     r"\*[^*]*$|^(?:(?:const|volatile|signed|unsigned|char|short|int|long|float|double|_Bool|__int128|enum \w+)(?: |$))+$"
 )
+POINTER_DECLARATOR_RE = re.compile(r"\((\*[^()]*)\)")
+CONSTANT = "const"
 AUTOMATIC_STORAGE = frozenset({None, "auto", "register"})
 
 FunctionKey = tuple[str | None, str | None]
@@ -82,6 +88,12 @@ def inner(node: dict) -> list[dict]:
 def type_text(node: dict) -> str:
     spelled = node.get("type", {})
     return spelled.get("desugaredQualType") or spelled.get("qualType", "")
+
+
+def own_qualifiers(spelled: str) -> tuple[int, int]:
+    declarator = POINTER_DECLARATOR_RE.search(spelled)
+    begin, end = (0, len(spelled)) if declarator is None else declarator.span(1)
+    return max(begin, spelled.rfind(DEREFERENCE, begin, end) + 1), end
 
 
 def is_scalar(node: dict) -> bool:

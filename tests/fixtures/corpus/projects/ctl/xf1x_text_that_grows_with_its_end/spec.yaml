@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: xf1x-text-that-grows-with-its-end
+version: 1
+title: A growing text of the first letters
+requirement: |
+  Make a new text of the first count letters.
+language: {name: c, standard: c17}
+target:
+  function: letters_first
+  signature: "bool letters_first(size_t count, char **text)"
+  returns: {type: "bool", description: "false when there is no memory"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the text holds the first count letters"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/letters.c]
+  headers: [include/letters.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 32
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

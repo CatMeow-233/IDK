@@ -267,8 +267,8 @@ KINDS = """    struct { unsigned char flag; char *address; int number; } value;
     leanc_replay_input(1, &value, sizeof value);
     char *room = malloc(4), *none = malloc(1), *cleared = calloc(1, 4), *other = calloc(1, 4);
     assert(value.flag <= 1 && value.address == (char *)0x1234 && room != NULL && none == NULL && cleared != NULL && other == NULL);
-    if (value.flag == 200 || value.address == (char *)0x99 || value.number * 3 == 21000) exit(1);
-    if (room[1] + room[2] == 99) exit(1);
+    if (value.flag == 200 || value.address == (char *)0x99 || value.number * 3 == 21000) exit(0);
+    if (room[1] + room[2] == 99) exit(0);
     assert(room[3] == 0);"""
 
 

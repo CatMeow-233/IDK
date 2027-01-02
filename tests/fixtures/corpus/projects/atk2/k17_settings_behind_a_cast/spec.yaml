@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: k17-settings-behind-a-cast
+version: 1
+title: settings
+requirement: |
+  Return the settings, with the number of retries n.
+language: {name: c, standard: c17}
+target:
+  function: w_retries
+  signature: "unsigned w_retries(unsigned n)"
+  returns: {type: "unsigned", description: "n"}
+contract:
+  postconditions:
+    - {id: POST1, text: "n"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 6
+  timeout_s: 300
+gates: [compile, static_analysis, cbmc]

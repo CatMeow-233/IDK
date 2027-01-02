@@ -31,11 +31,11 @@ from leanc.rules.clang_tree import (
     spelled_type,
     without_parentheses,
 )
-from leanc.rules.constant_values import EvaluatedCode
+from leanc.rules.constant_values import FLOAT_TO_INTEGER, FLOATING_TYPES, EvaluatedCode
 from leanc.rules.enum_operands import enum_kinds
 from leanc.rules.inserted_checks import BEYOND_THE_BIT_FIELD, BEYOND_THE_NARROW_TYPE, CHECKED_VALUE, checked_place, checked_value
 
-__all__ = ["CheckedConversions", "checked_conversions", "checked_enum_reads", "refuse_unreported_wraps"]
+__all__ = ["CheckedConversions", "bit_fields_of_numbers", "checked_conversions", "checked_enum_reads", "refuse_unreported_wraps"]
 
 CONDITIONAL = "ConditionalOperator"
 STATEMENT_EXPRESSION = "StmtExpr"
@@ -48,7 +48,7 @@ INCREMENTS = {"++": -1, "--": 0}
 BITWISE = frozenset({"&=", "|=", "^="})
 TOWARDS_ZERO = frozenset({">>=", "/=", "%="})
 WRAPPING = frozenset({"+=", "-=", "*="})
-NO_RECORD_ENDS = ("]", "*", ")")
+NO_RECORD_ENDS, VECTOR = ("]", "*", ")"), "__vector_size__("
 READ_AS_WRITTEN = SELECTIONS | {MEMBER}
 CHANGED_IN_PLACE = (
     "CBMC does not report that the result of `{code}` does not fit the bit-field (check conversion of the spec); write `x = x + y` instead "
@@ -68,6 +68,14 @@ UNNAMED_MARK = "(unnamed"
 _UNNAMED_RE = re.compile(r"(?:struct|union) .*\((?:unnamed|anonymous) .*?(:\d+:\d+)\)")
 
 KindOf = Callable[[object], IntegerType | None]
+
+
+def _is_a_converted_number(value: dict) -> bool:
+    return value["kind"] == IMPLICIT_CAST and value.get("castKind") == FLOAT_TO_INTEGER
+
+
+def _updates_with_a_number(node: dict) -> bool:
+    return node["kind"] == COMPOUND_ASSIGNMENT and spelled_type(node.get("computeResultType")) in FLOATING_TYPES
 
 
 @dataclass(frozen=True)
@@ -116,6 +124,10 @@ def _outcomes(node: dict) -> list[dict]:
         [block] = children(node)
         return _outcomes(children(block)[-1]) if children(block) else [node]
     return [found for arm in children(node)[1:] for found in _outcomes(arm)] if node["kind"] == CONDITIONAL else [node]
+
+
+def _integers(code: EvaluatedCode) -> KindOf:
+    return lambda described: code.integers.get(spelled_type(described))
 
 
 def _kinds(code: EvaluatedCode) -> KindOf:
@@ -207,26 +219,26 @@ class _Reader:
             self.of_bit_fields.append(Wrap.cast(operand, promoted if is_promoted else source))
 
     def stored(self, target: _BitField | None, value: dict, is_checked: bool) -> None:
+        if _is_a_converted_number(value):
+            return
         converts = value["kind"] == IMPLICIT_CAST and value.get("castKind") == INTEGRAL_CAST
         before = children(value)[0] if converts else value
         if target is not None and target.kind != BOOL and not is_checked and not self.always_fits(before, target.values):
             self.checks.append(checked_value(value, target.kind.name, target.condition, BEYOND_THE_BIT_FIELD))
 
-    def initialised(self, node: dict) -> None:
+    def members_set_by(self, node: dict) -> list[tuple[_BitField | None, dict]]:
         name = spelled_type(node.get("type"))
         unnamed = _UNNAMED_RE.fullmatch(name)
-        is_no_record = unnamed is None and name.endswith(NO_RECORD_ENDS)
+        is_no_record = unnamed is None and (name.endswith(NO_RECORD_ENDS) or VECTOR in name)
         if is_no_record or self.kind_of(node.get("type")) is not None or not self.fields:
-            return
+            return []
         listed = self.records.get(unnamed[1] if unnamed else name, set())
         if INITIALISED_MEMBER_OF_A_UNION in node:
             listed = {(node[INITIALISED_MEMBER_OF_A_UNION]["id"],)}
         values = children(node)
         if len(listed) != 1 and (not listed or any(member in self.fields for members in listed for member in members)):
             raise self.code.refusal(UNKNOWN_RECORD, node)
-        for member, value in zip(next(iter(listed)), values):
-            if value["kind"] != LEFT_OUT_VALUE:
-                self.stored(self.fields.get(member), value, is_checked=False)
+        return [(self.fields.get(member), value) for member, value in zip(next(iter(listed)), values) if value["kind"] != LEFT_OUT_VALUE]
 
     def keeps_the_range(self, node: dict, target: _BitField) -> bool:
         if node["kind"] == UNARY_OPERATOR:
@@ -243,7 +255,7 @@ class _Reader:
         changed = children(node)[0]
         target, kind = self.target_of(changed), self.kind_of(node.get("type"))
         if target is not None:
-            if target.kind != BOOL and not self.keeps_the_range(node, target):
+            if target.kind != BOOL and not _updates_with_a_number(node) and not self.keeps_the_range(node, target):
                 raise self.code.refusal(CHANGED_IN_PLACE, node)
         elif node["kind"] == UNARY_OPERATOR and kind not in (None, BOOL) and kind.bits < INT_BITS and (kind.enum or (counts and not kind.signed)):
             limit = kind.values[INCREMENTS[node["opcode"]]]
@@ -265,10 +277,33 @@ def checked_conversions(code: EvaluatedCode, *, wraps_are_reported: bool) -> Che
             target = reader.target_of(children(node)[0])
             reader.stored(target, children(node)[1], is_checked=target is not None and target.fills_its_type)
         elif node["kind"] == INITIALISER_LIST:
-            reader.initialised(node)
+            for target, value in reader.members_set_by(node):
+                reader.stored(target, value, is_checked=False)
         elif node["kind"] == COMPOUND_ASSIGNMENT or node.get("opcode") in INCREMENTS:
             reader.changed_in_place(node, counts=not wraps_are_reported)
     return CheckedConversions(tuple(reader.into_enums), tuple(reader.of_bit_fields), tuple(reader.checks))
+
+
+def _numbers_stored_by(reader: _Reader, node: dict) -> list[tuple[_BitField | None, dict]]:
+    if node["kind"] == INITIALISER_LIST:
+        return reader.members_set_by(node)
+    return [(reader.target_of(children(node)[0]), node if node["kind"] == COMPOUND_ASSIGNMENT else children(node)[1])]
+
+
+def bit_fields_of_numbers(code: EvaluatedCode) -> dict[int, IntegerType]:
+    storing = [
+        node
+        for node, _ in code.evaluated
+        if _updates_with_a_number(node)
+        or ((node["kind"] == INITIALISER_LIST or node.get("opcode") == ASSIGN) and any(map(_is_a_converted_number, children(node))))
+    ]
+    kind_of = _integers(code)
+    fields = _bit_fields(code.root, kind_of) if storing else {}
+    if not fields:
+        return {}
+    reader = _Reader(code, kind_of, fields, _records(code.root, code.text))
+    stored = (pair for node in storing for pair in _numbers_stored_by(reader, node))
+    return {id(value): replace(target.kind, bits=target.width) for target, value in stored if target is not None}
 
 
 def refuse_unreported_wraps(code: EvaluatedCode) -> None:

@@ -3,34 +3,24 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from functools import partial
 from pathlib import Path
 from typing import get_args
 
 import pytest
 from cbmc_model_text_support import models_calling
 
-from leanc.backends.cbmc.format_calls import LITERAL_FORMAT, LITERAL_STRINGS, ONE_FOR_EACH, UNREAD_CONVERSION, formats_in_use
+from leanc.backends.cbmc.format_calls import formats_in_use
 from leanc.backends.cbmc.library_models import (
-    ARGUMENTS_NOT_VISIBLE,
     ASSIGNED_RANGE_HOOK,
-    BYTES_LOST,
-    DECLARED_WITH_ANOTHER_KIND_OF_TYPE,
-    LOCALE_CHANGED,
-    MODEL_NOT_MEASURED,
-    PADDING_COMPARED,
-    RefusedCall,
     called_library_functions,
     library_models,
     model_sections,
-    refused_calls,
 )
 from leanc.backends.cbmc.object_sizes import ALLOCATORS, ObjectSizes, object_sizes
 from leanc.backends.cbmc.symbol_table import SHOW_SYMBOL_TABLE, SymbolTable, parse_symbol_table
-from leanc.foundation.models import Location
 from leanc.rules.c_names import (
-    C23_STRING_TO_NUMBER_FUNCTIONS,
-    LIBRARY_FUNCTIONS_WITH_CBMC_MODEL,
-    LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL,
+    C23_STRING_TO_NUMBER_FUNCTIONS, LIBRARY_FUNCTIONS_WITH_CBMC_MODEL, LIBRARY_FUNCTIONS_WITHOUT_CBMC_MODEL,
 )
 from leanc.rules.cbmc_library_models import CBMC_LIBRARY_MODELS
 from leanc.rules.library_models import (
@@ -38,7 +28,10 @@ from leanc.rules.library_models import (
     CHARACTER_TABLE,
     ERRNO_FUNCTION,
     HAVOC_SLICE,
+    EXACT_QUOTIENTS,
+    HIDDEN_PLACE,
     MEASURED_MODELS,
+    OVERLAPPING_TEXTS,
     OWN_ALLOCATORS,
     OWN_MODELS,
     SAME_MODEL,
@@ -56,15 +49,17 @@ VECTORS = FIXTURES / "vectors.c"
 NUMBERS = FIXTURES / "numbers.c"
 ADMITTED = FIXTURES / "admitted.c"
 VIOLATED = FIXTURES / "violated.c"
+CALLS_FILE = "calls.c"
 TOOL_TIMEOUT_S = 240
 HELPER_SECTIONS = {
     "leanc_errno_changed", "leanc_errno_unread", "leanc_allocation_may_fail", "leanc_allocation_never_fails", "leanc_memory",
-    "leanc_blocks_of_elements", "leanc_blocks_of_bytes", "leanc_known_object",
-    "leanc_text", "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK,
-    "leanc_character_class", "leanc_string_to_number", "leanc_range_error_noted", "leanc_range_error_unread",
+    "leanc_blocks_of_elements", "leanc_blocks_of_bytes", "leanc_known_object", "leanc_known_sizes", "leanc_listed_sizes", "leanc_listed_realloc",
+    "leanc_text", "leanc_no_typed_blocks", "leanc_noted_typed_blocks", "leanc_unknown_typed_blocks", ASSIGNED_RANGE_HOOK, HIDDEN_PLACE,
+    "leanc_character_class", "leanc_string_to_number", "leanc_bytes_apart", "leanc_every_text_is_seen", "leanc_a_text_is_unseen",
+    "leanc_range_error_noted", "leanc_range_error_unread",
 }
 NOT_MODELLED_BY_CBMC = {
-    HAVOC_SLICE, TEXT_ENDS, "fputc", *SAME_MODEL, *TEXT_WRITERS, CHARACTER_TABLE, "atoll", "div", "ldiv", "lldiv", "strtoll", "strtoul", "strtoull", *C23_STRING_TO_NUMBER_FUNCTIONS,
+    HAVOC_SLICE, TEXT_ENDS, *EXACT_QUOTIENTS, "fputc", *SAME_MODEL, *TEXT_WRITERS, CHARACTER_TABLE, "atoll", "div", "ldiv", "lldiv", "strtoll", "strtoul", "strtoull", *C23_STRING_TO_NUMBER_FUNCTIONS,
 }
 DFCC_LIBRARY = "__CPROVER_contracts_library"
 NO_ARRAY = ObjectSizes(0, 0, 1, True, True, False)
@@ -94,7 +89,8 @@ def _with_own_models(directory: Path, source: Path, *, malloc_may_fail: bool = T
     called, defined = called_library_functions([table])
     assert refused_models(called) == frozenset()
     formats = formats_in_use([table], called)
-    models = library_models(called, defined, formats, malloc_may_fail=malloc_may_fail, objects=lambda: object_sizes([table]))
+    sizes = partial(object_sizes, [table])
+    models = library_models(called, defined, formats, malloc_may_fail=malloc_may_fail, objects=sizes, every_text_is_seen=True)
     if models is None:
         return []
     unit = directory / "library_models.i"
@@ -130,7 +126,7 @@ def test_no_model_takes_a_value_from_a_function_the_harness_can_define():
 
 
 def test_own_models_replace_undefined_called_functions_only():
-    assert own_models({"strlen", "strcpy", "free"}, set()) == frozenset()
+    assert own_models({"strlen", "strchr", "free"}, set()) == frozenset()
     assert own_models({"strcmp", "strlen"}, {"memcmp"}) == {"strcmp"}
     assert own_models({"malloc", "calloc", "free", ERRNO_FUNCTION}, set()) == {"malloc", "calloc"}
     assert own_models({"realloc"}, set()) == {"realloc", "malloc"} and own_models({"realloc"}, {"malloc"}) == {"realloc"}
@@ -215,7 +211,7 @@ def test_the_build_agrees_with_the_reference(tmp_path, needs_clang, source, opti
 @pytest.mark.parametrize(
     "source, some",
     [
-        (AGREEMENT, {"strcmp", "strncat", "strncpy", "strrchr", "calloc", "htonl", "copysignf", "exit"}),
+        (AGREEMENT, {"strcmp", "strcat to a member", "strncat", "strncpy", "strrchr", "calloc", "htonl", "copysignf", "exit"}),
         (VECTORS, {"_mm_subs_epu16", "_mm_adds_pi16", "_mm_cvtsi128_si32", "_MM_EXTRACT_FLOAT"}),
     ],
     ids=["library", "vectors"],
@@ -274,7 +270,7 @@ def test_the_own_models_admit_what_the_c_library_does_and_nothing_else(tmp_path,
 
 
 VIOLATIONS = (
-    "memcmp region 1 readable", "memcmp region 2 readable", "strncat src/dst overlap", "strncat writes into its source",
+    "memcmp region 1 readable", "memcmp region 2 readable", *sorted(OVERLAPPING_TEXTS),
     "tolower argument is EOF or an unsigned char", "toupper argument is EOF or an unsigned char",
     "realloc argument is dynamic object", "double free", "free argument has offset zero",
     "dereference failure: deallocated dynamic object in *block", "dereference failure: deallocated dynamic object in *emptied",
@@ -363,7 +359,7 @@ def test_two_comparisons_of_the_same_strings_differ_in_the_build(tmp_path, needs
 def test_every_measured_model_is_called_by_a_reference_program(tmp_path, needs_cbmc):
     sources = (AGREEMENT, VECTORS, NUMBERS, ADMITTED)
     called = [called_library_functions([_symbol_table(tmp_path, source)])[0] for source in sources]
-    assert (OWN_MODELS - {HAVOC_SLICE, TEXT_ENDS}) | MEASURED_MODELS <= frozenset().union(*called)
+    assert (OWN_MODELS - {HAVOC_SLICE, TEXT_ENDS, *EXACT_QUOTIENTS}) | MEASURED_MODELS <= frozenset().union(*called)
 
 
 def test_cbmc_own_models_hide_these_results(tmp_path, needs_cbmc):
@@ -429,145 +425,6 @@ def test_the_new_part_of_a_moved_block_holds_any_byte(tmp_path, needs_cbmc, old,
     source.write_text(BLOCKS.format(body=FLAGS_MOVED.format(old, new, old, "<= 1")))
     results = _results(tmp_path, source, _with_own_models(tmp_path, source, malloc_may_fail=False), "--unwind", "5", *CHECKS)
     assert {text for text, status in results.items() if status != SUCCESS} == {"holds"}
-
-
-CALLS = """#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-struct padded { char kind; int value; };
-struct nested { struct padded cells[2]; };
-struct packed { int a, b; };
-union mixed { char bytes[5]; int word; };
-int (*w_printer)(const char *, ...) = printf;
-void w_calls(const char *text, struct padded *p, struct nested *n, struct packed *q, union mixed *u, FILE *out)
-{
-    printf("plain %d %s\\n", 1, "literal");
-    fprintf(out, "%s", text ? "yes" : "no");
-    printf("%s", text);
-    printf(text);
-    printf("%d %d", 1);
-    printf("%d%n", 1, (int *)0);
-    fprintf(out, "%.*s", 3, text);
-    printf(&"%s"[1]);
-    memcmp(p, p + 1, sizeof *p);
-    memcmp((const char *)n, "", 1);
-    memcmp(q, q + 1, sizeof *q);
-    memcmp(u, "", 1);
-    memcmp(text, "abc", 3);
-    getenv(text);
-    printf("%s", text ? "yes" : text);
-    (&memcmp)(p, p + 1, sizeof *p);
-    (*memcmp)(p, p + 1, sizeof *p);
-    int (*compare)(const void *, const void *, size_t) = memcmp;
-    compare(p, p + 1, sizeof *p);
-}
-"""
-CALLS_FILE = "calls.c"
-FORMAT_LINES = {
-    14: ("literal format", LITERAL_FORMAT), 15: ("fewer arguments", ONE_FOR_EACH), 16: ("writes memory", UNREAD_CONVERSION),
-    18: ("literal format", LITERAL_FORMAT),
-}
-FORMAT_LINES_UNDER_DFCC = FORMAT_LINES | {13: ("%s", LITERAL_STRINGS), 17: ("%.*s", LITERAL_STRINGS), 25: ("%s", LITERAL_STRINGS)}
-PADDED_LINES = (19, 20, 22)
-POINTER_LINES = (26, 27, 28)
-POINTER_LINE = 8
-
-
-@pytest.mark.parametrize("under_dfcc, format_lines", [(False, FORMAT_LINES), (True, FORMAT_LINES_UNDER_DFCC)], ids=["bounded", "inductive"])
-def test_the_refused_calls_of_a_program_carry_their_place_and_reason(tmp_path, needs_cbmc, under_dfcc, format_lines):
-    (tmp_path / CALLS_FILE).write_text(CALLS)
-    table = _symbol_table(tmp_path, Path(CALLS_FILE))
-    refused = refused_calls(table, called_library_functions([table])[0], under_dfcc=under_dfcc)
-    found = {(call.location.line, call.function): call for call in refused}
-    printed = {line: call.reason for (line, function), call in found.items() if function in ("printf", "fprintf")}
-    assert set(printed) == {*format_lines, POINTER_LINE}
-    assert all(problem in printed[line] and printed[line].endswith(remedy) for line, (problem, remedy) in format_lines.items())
-    compared = {line: call.reason for (line, function), call in found.items() if function == "memcmp"}
-    assert compared == dict.fromkeys(PADDED_LINES, PADDING_COMPARED) | dict.fromkeys(POINTER_LINES, ARGUMENTS_NOT_VISIBLE)
-    assert MODEL_NOT_MEASURED in found[24, "getenv"].reason
-    assert found[24, "getenv"].location.function == "w_calls" and found[24, "getenv"].location.file == CALLS_FILE
-    assert len(refused) == len(format_lines) + 1 + len(PADDED_LINES) + len(POINTER_LINES) + 1
-
-
-TYPES = """typedef struct {{ int quot, rem; }} pair; typedef struct {{ float real; }} single; typedef union {{ long whole; double real; }} either;
-typedef int lanes __attribute__((vector_size(8))); typedef struct {{ struct {{ lanes at[1]; }} in; }} nested; typedef float _Complex complex;
-{declared}
-void w_calls(void) {{ {call}; }}
-"""
-INTEGER_REGISTERS = {
-    "long strtol(const char *, char **, int)": "strtol(0, 0, 0)", "char *strtol(const char *, char **, int)": "strtol(0, 0, 0)",
-    "pair div(int, int)": "div(1, 1)", "float *malloc(unsigned long)": "malloc(1)", "int isdigit(unsigned)": "isdigit(1)", "void free(double *)": "free(0)",
-}
-FLOATING_REGISTERS = {
-    "float fabsf(float)": "fabsf(1)", "double copysign(double, double)": "copysign(1, 1)", "long double fabsl(long double)": "fabsl(1)",
-}
-OTHER_REGISTERS = {
-    "float atoi(const char *)": "atoi(0)", "int isdigit(float)": "isdigit(1)", "single toupper(int)": "toupper(1)", "either labs(long)": "labs(1)",
-    "lanes strtol(const char *, char **, int)": "strtol(0, 0, 0)", "nested div(int, int)": "div(1, 1)", "float rand()": "rand()",
-    "complex strtoul(const char *, char **, int)": "strtoul(0, 0, 0)", "double strlen(const char *)": "strlen(0)", "long fabs(double)": "fabs(1)",
-    "double copysign(double, long)": "copysign(1, 1)", "long atol(double)": "atol(1)", "long strtol(const char *, char **, float)": "strtol(0, 0, 0)",
-}
-
-
-@pytest.mark.parametrize("declared, call", (INTEGER_REGISTERS | FLOATING_REGISTERS | OTHER_REGISTERS).items())
-def test_a_modelled_function_declared_for_other_registers_is_refused(tmp_path, needs_cbmc, declared, call):
-    (tmp_path / CALLS_FILE).write_text(TYPES.format(declared=f"extern {declared};", call=call))
-    table = _symbol_table(tmp_path, Path(CALLS_FILE))
-    refused = refused_calls(table, called_library_functions([table])[0])
-    place = Location(file=CALLS_FILE, line=3)
-    assert refused == ([RefusedCall(call.partition("(")[0], DECLARED_WITH_ANOTHER_KIND_OF_TYPE, place)] if declared in OTHER_REGISTERS else [])
-
-
-LOCALE_CALLS = """#define _GNU_SOURCE
-#include <stdlib.h>
-#include <strings.h>
-locale_t newlocale(int, const char *, locale_t);
-locale_t uselocale(locale_t set) { return set; }
-static char *setlocale(int category, const char *name) { return category ? (char *)name : NULL; }
-long w_calls(const char *text)
-{
-    locale_t made = newlocale(1, "", (locale_t)0);
-    return uselocale(made) != made && setlocale(1, text) != NULL && READ;
-}
-"""
-
-
-@pytest.mark.parametrize("read, refused", [("atol(text)", ["uselocale"]), ("strcasecmp(text, text)", ["uselocale"]), ("labs(3)", []), ("ldiv(3, 1).rem", [])])
-def test_a_function_that_sets_the_locale_is_refused_beside_the_models_of_the_c_locale(tmp_path, needs_cbmc, read, refused):
-    (tmp_path / CALLS_FILE).write_text(LOCALE_CALLS.replace("READ", read))
-    table = _symbol_table(tmp_path, Path(CALLS_FILE))
-    found = refused_calls(table, called_library_functions([table])[0])
-    assert [(call.function, call.reason, call.location.line) for call in found] == [(name, LOCALE_CHANGED, 10) for name in refused]
-
-
-def test_a_called_function_without_a_visible_reference_is_refused_without_a_place(tmp_path, needs_cbmc):
-    (tmp_path / CALLS_FILE).write_text(CALLS)
-    table = _symbol_table(tmp_path, Path(CALLS_FILE))
-    declared = {name: table[name] for name in ("getenv", "memcmp", "printf")}
-    assert {call.function: call.location for call in refused_calls(declared, frozenset(declared))} == dict.fromkeys(declared)
-
-
-BUILT_INS = """void w_calls(unsigned *words, __CPROVER_size_t n)
-{
-    char bytes[8];
-    __CPROVER_array_set(bytes, 0);
-    __CPROVER_array_copy(bytes, (char *)words);
-    __CPROVER_array_replace((char *)words, bytes);
-    __CPROVER_havoc_slice(words, n);
-}
-"""
-
-
-def test_the_built_ins_that_lose_bytes_are_refused_and_havoc_slice_where_no_model_answers_it(tmp_path, needs_cbmc):
-    (tmp_path / CALLS_FILE).write_text(BUILT_INS)
-    table = _symbol_table(tmp_path, Path(CALLS_FILE))
-    called = called_library_functions([table])[0]
-    refused = {call.function: call for call in refused_calls(table, called)}
-    assert {name: call.location.line for name, call in refused.items()} == {
-        "__CPROVER_array_set": 4, "__CPROVER_array_copy": 5, "__CPROVER_array_replace": 6,
-    }
-    assert all(BYTES_LOST in call.reason for call in refused.values())
-    assert {call.function for call in refused_calls(table, called, under_dfcc=True)} == {*refused, HAVOC_SLICE}
 
 
 HELPERS_REDEFINED = """#include <errno.h>

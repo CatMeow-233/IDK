@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: xa6x-row-of-a-sheet
+version: 1
+title: exchange a text and print it
+requirement: |
+  Exchange the two texts, keep the new one as the name, and print it into the chosen row.
+language: {name: c, standard: c17}
+target:
+  function: w_all
+  signature: "int w_all(struct w_all *w, const char **other, int k)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the texts are exchanged and the counters are set"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 14
+  timeout_s: 300
+gates: [compile, cbmc]

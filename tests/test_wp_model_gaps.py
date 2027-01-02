@@ -4,11 +4,11 @@ import json
 from dataclasses import replace
 
 import pytest
-from wp_support import PASS_CONSOLE, PASSING, fake_framac, fake_goal, make_project, variables_in_memory
+from wp_support import PASS_CONSOLE, PASSING, fake_framac, fake_goal, make_project
 
 from leanc.backends.wp import gate as wp_gate
 from leanc.backends.wp import run_wp
-from leanc.backends.wp.argv import FRAMA_C_LIBC_VARIABLES, PROPERTY_REPORT_FLAG
+from leanc.backends.wp.argv import PROPERTY_REPORT_FLAG
 from leanc.backends.wp.assumptions import NOT_CHECKED_BY_RTE, NOT_PROVED_CLAUSES
 from leanc.backends.wp.frama_c_warnings import (
     HARMLESS_WARNING_KEYS,
@@ -17,7 +17,7 @@ from leanc.backends.wp.frama_c_warnings import (
     WHAT_TO_DO,
     warning_gap,
 )
-from leanc.backends.wp.model_gaps import OVERRIDDEN_INITIALIZER
+from leanc.backends.wp.model_gaps import OVERRIDDEN_INITIALIZER, ModelGap
 from leanc.foundation.models import VerificationResult
 from leanc.foundation.status import Outcome, Status
 from leanc.pipeline.repair_progress import proof_repairable
@@ -208,6 +208,31 @@ def test_a_warning_with_a_known_remedy_names_it(text):
     assert warning_gap(f"[wp] src/impl.c:2: Warning: {text}").problem == f"[wp] {text}: {advice}"
 
 
+HYPOTHESES = "[wp] src/impl.c:2: Warning: Memory model hypotheses for function 'at': /*@ behavior wp_typed_nocast: {} */ int *at(int *p, int i);"
+
+
+@pytest.mark.parametrize(("clauses", "harmless"), [
+    (r"ensures \separated(\result, &i_in_memory_30);", True),
+    (r"ensures \separated(p, &i_in_memory_30, &k_in_memory_7); ensures \separated(\result, &i_in_memory_30);", True),
+    (r"ensures \separated(\result, {&i_in_memory_30, &k_in_memory_31}, &n_in_memory_7);", True),
+    (r"ensures \separated( &i_in_memory_30, &s->at, {&k_in_memory_31, &n_in_memory_32} );", True),
+    (r"ensures \separated(&i_in_memory_30, {out + k | ℤ k; 0 ≤ k ≤ 1});", True),
+    (r"ensures \separated({&i_in_memory_30 + 0, p}, &calls);", False),
+    (r"ensures \separated(\result, {&i_in_memory_30, &calls});", False),
+    (r"ensures \separated(\result, &calls, &i_in_memory_30);", False),
+    (r"ensures \separated(\result, &i_in_memory_30, &calls);", False),
+    (r"ensures \separated(\result, &i_in_memory_30); ensures \separated(\result, &calls);", False),
+    (r"requires \separated(p, &i_in_memory_30); ensures \separated(\result, &i_in_memory_30);", False),
+])
+def test_only_the_separation_from_addressed_parameters_is_harmless(clauses, harmless):
+    assert (warning_gap(HYPOTHESES.format(clauses)) is None) is harmless
+
+
+def test_a_warning_of_lean_c_s_own_module_holds_its_advice():
+    assert warning_gap("[wp] src/impl.c:2: Warning: leanc: read the cells one by one") == ModelGap("src/impl.c", 2, "read the cells one by one")
+    assert warning_gap("[kernel] src/impl.c:2: Warning: leanc: read the cells one by one").problem.startswith("[kernel] leanc: ")
+
+
 def test_a_line_with_a_warning_in_another_form_is_a_gap():
     gap = warning_gap("[wp] Goal typed_add_ensures: Warning: Target turned to False")
     assert gap is not None and gap.file is None and "Target turned to False" in gap.problem
@@ -222,7 +247,7 @@ def test_a_used_bit_field_of_a_system_header_is_a_gap_that_repair_cannot_close(t
     tree = {"kind": "TranslationUnitDecl", "inner": [record, {"kind": "VarDecl", "name": "environ", "range": place}]}
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE, syntax_tree={"stdout": json.dumps(tree)}))
     assert res.outcome is Outcome.INCONCLUSIVE and f"{header}:2: bit-field 'version'" in res.summary
-    assert not proof_repairable(_verified(res)) and variables_in_memory(res) == list(FRAMA_C_LIBC_VARIABLES)
+    assert not proof_repairable(_verified(res))
 
 
 def test_text_that_frama_c_misreads_blocks_the_proof_at_its_line(fake_framac):

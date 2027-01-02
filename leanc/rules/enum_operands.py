@@ -111,7 +111,7 @@ class EnumRewrite:
     signed_types: tuple[Wrap, ...]
 
     def with_casts(self, casts: tuple[Wrap, ...]) -> EnumRewrite:
-        return replace(self, operands=(*self.operands, *casts))
+        return replace(self, operands=(*casts, *self.operands))
 
     def converted(self, text: str) -> str:
         return wrapped(text, self.operands)

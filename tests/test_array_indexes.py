@@ -9,6 +9,7 @@ from enum_operand_support import is_refused_at
 from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
 from inductive_gate_support import codes
 from record_layout_support import HARNESS, HARNESS_FILE, SOURCE_FILE, layout_project, tally_source
+from union_support import leave_unions_as_written
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.execution import ToolProblem, cbmc_limits
@@ -25,6 +26,8 @@ DECLARATIONS = """enum { FEW = 4 }; typedef int row[3]; struct tail { int used; 
 struct pair { struct end first, ends[2]; };
 struct box { int head; int cell[FEW]; struct end in; }; struct more { struct box boxes[2], rows[2][3]; int last; }; union both { unsigned word[2]; unsigned char byte[8]; };
 static struct box shelf; static row grid[2]; static int plain[4]; static struct box shelves[3]; static union both both;
+struct one { int used, only[1]; }; static struct one single, *one = &single;
+typedef int lanes __attribute__((vector_size(16))); struct wide { lanes lane; int raw __attribute__((vector_size(8))); int rest; }; static struct wide wide, *wides = &wide; static lanes four;
 """
 INSIDE_FOUR, UP_TO_FOUR = ">= 0 && {v} < 4", ">= 0 && {v} <= 4"
 
@@ -37,18 +40,19 @@ CHECKED = {
     "shelf.cell[a]": INSIDE_FOUR, "p->cell[a]": INSIDE_FOUR, "a[p->cell]": INSIDE_FOUR, "(*p).cell[a]": INSIDE_FOUR, "(p->cell)[a]": INSIDE_FOUR,
     "&p->cell[a]": UP_TO_FOUR, "&(p->cell[a])": UP_TO_FOUR, "&plain[a]": UP_TO_FOUR, "grid[1][a]": ">= 0 && {v} < 3", "*grid[a]": None,
     "&grid[a][1]": ">= 0 && {v} < 2", "grid[a]": ">= 0 && {v} <= 2", "&shelves[a].head": ">= 0 && {v} < 3", "shelf.in.last[a]": ">= 0 && {v} < 2",
-    "p->in.last[a]": _inside_an_object("p->in.last"), "t->entry[a]": _inside_an_object("t->entry"), "q->first.last[a]": ">= 0 && {v} < 2",
-    "q->ends[1].last[a]": ">= 0 && {v} < 2", "q[1].ends->last[a]": _inside_an_object("q[1].ends->last"), "p[1].in.last[a]": _inside_an_object("p[1].in.last"), "(*p).in.last[a]": _inside_an_object("(*p).in.last"), "((union both *)p)->byte[a]": _inside_an_object("((union both *)p)->byte"), "both.word[a]": ">= 0 && {v} < 2",
-    "t->entry[(unsigned long)a]": _inside_an_object("t->entry"), "p->in.last[~0ul]": _inside_an_object("p->in.last"), "p->in.last[0x80000000000000]": _inside_an_object("p->in.last"), "({ int v[a][3]; !&v[a][1]; })": _inside_an_object("v"), "p->in.last[(unsigned char)a]": None, "t->entry[(char)a]": _inside_an_object("t->entry"), "&t->entry[a + 1u]": None,
+    "p->in.last[a]": ">= 0 && {v} < 2", "t->entry[a]": _inside_an_object("t->entry"), "q->first.last[a]": ">= 0 && {v} < 2",
+    "q->ends[1].last[a]": ">= 0 && {v} < 2", "q[1].ends->last[a]": ">= 0 && {v} < 2", "p[1].in.last[a]": ">= 0 && {v} < 2", "(*p).in.last[a]": ">= 0 && {v} < 2", "((union both *)p)->byte[a]": ">= 0 && {v} < 8", "both.word[a]": ">= 0 && {v} < 2",
+    "t->entry[(unsigned long)a]": _inside_an_object("t->entry"), "p->in.last[~0ul]": ">= 0 && {v} < 2", "t->entry[0x80000000000000]": _inside_an_object("t->entry"), "&p->in.last[a]": ">= 0 && {v} <= 2", "({ int v[a][3]; !&v[a][1]; })": _inside_an_object("v"), "p->in.last[(unsigned char)a]": ">= 0 && {v} < 2", "t->entry[(unsigned char)a]": None, "one->only[a]": _inside_an_object("one->only"), "t->entry[(char)a]": _inside_an_object("t->entry"), "&t->entry[a + 1u]": None,
     "p->cell[(unsigned char)a]": INSIDE_FOUR, "plain[a]": None, "grid[a][1]": None, "shelves[a].head": None, "p[a].head": None, "\"text\"[a]": None,
     "((int[]){1, 2})[a]": None, "p->cell[3]": None, "&p->cell[4]": None, "p->cell[FEW - 1]": None, "sizeof(p->cell[a])": None, "&p->cell[1 + 2]": None,
     "p->cell['b' - 'a']": None, "p->cell[((void)0, a)]": INSIDE_FOUR, "p->cell[({ (void)0; a; })]": INSIDE_FOUR, "(__extension__ p->cell)[a]": INSIDE_FOUR,
     "*&p->cell[a]": INSIDE_FOUR, "*&*&p->cell[a]": INSIDE_FOUR, "&*&p->cell[a]": UP_TO_FOUR, "(&p->cell[a])[0]": UP_TO_FOUR, "(&p->cell[4])[-1]": None,
     "(&m->boxes[a])->head": ">= 0 && {v} < 2", "&(&m->boxes[a])->head": ">= 0 && {v} < 2", "m->rows[a]->head": ">= 0 && {v} < 2", "(&shelves[a])->head": None,
+    "four[a]": INSIDE_FOUR, "wides->lane[a]": INSIDE_FOUR, "wide.raw[(unsigned char)a]": ">= 0 && {v} < 2", "(four + wide.lane)[a]": INSIDE_FOUR, "wides->lane[3]": None, "(&wide.lane)[0][a]": INSIDE_FOUR, "wides[a].rest": None,
     "&__extension__ p->cell[a]": UP_TO_FOUR, "&__builtin_choose_expr(1, plain[a], 0)": UP_TO_FOUR,
 }
 READ_OR_WRITTEN = [
-    "plain[a]", "grid[a][0]", "grid[1][a]", "\"text\"[a]", "((long[]){1, 2})[a]", "shelf.cell[a]", "p->cell[a]", "p->in.last[a]", "t->entry[a]", "many->boxes[a].head", "shelves[a].in.last[1]",
+    "plain[a]", "grid[a][0]", "grid[1][a]", "\"text\"[a]", "((long[]){1, 2})[a]", "shelf.cell[a]", "p->cell[a]", "p->in.last[a]", "t->entry[a]", "many->boxes[a].head", "shelves[a].in.last[1]", "four[a]", "wides->raw[a]",
 ]
 FAR_OUTSIDE = {
     "long": (-1, *(-1 << bit for bit in (59, 60, 61, 62, 63))), "unsigned long": (~0 % (1 << 64), *(1 << bit for bit in (59, 60, 61, 62, 63)), *(-1 << bit & (1 << 64) - 1 for bit in (59, 60, 61, 62))),
@@ -84,7 +88,7 @@ int tally_below(const int *a, int n, int x)
 
 
 def _checks_in(text: str) -> list[str]:
-    found = re.findall(rf'__CPROVER_assert\(\((.*?)\) (>= 0 && .*?), "{re.escape(OUTSIDE_THE_ARRAY)}"\)', text)
+    found = re.findall(rf'__CPROVER_assert\(\(([^"]*?)\) (>= 0 && [^"]*?), "{re.escape(OUTSIDE_THE_ARRAY)}"\)', text)
     return [condition.replace(f"({value})", "{v}") for value, condition in found]
 
 
@@ -110,7 +114,7 @@ def test_an_index_that_wraps_around_is_found_in_every_array(tmp_path, kind):
     pointers = "static struct box *p = &shelf; static struct { struct tail tail; int more[2]; } tails; static struct tail *t = &tails.tail;\n"
     pointers += "struct many { int used; struct box boxes[2]; }; static struct many held, *many = &held;\n"
     pointers += "struct pages { int used; struct { int head; char more[1020]; } page[2]; }; static struct pages book, *pages = &book;\n"
-    codes = [code for place in READ_OR_WRITTEN for code in (f"(void){place};", *([f"{place} = 1;"] if '"' not in place else []))]
+    codes = [code for place in READ_OR_WRITTEN for code in (f"(void){place};", *([f"{place} = 1;"] if '"' not in place and "{" not in place else []))]
     cases = [(Shape(code, (kind,)), (index,)) for code in codes for index in (0, 1, *FAR_OUTSIDE[kind])]
     cases += [(Shape("(void)pages->page[a].head;", (kind,)), (index,)) for index in (0, 1, 1 << 54)]
     found = zip(cases, model_errors(tmp_path, cases, DECLARATIONS + pointers))
@@ -118,7 +122,8 @@ def test_an_index_that_wraps_around_is_found_in_every_array(tmp_path, kind):
 
 
 @pytest.mark.parametrize("text", CONSTANT_ADDRESSES)
-def test_a_constant_address_inside_the_array_stays(tmp_path, text):
+def test_a_constant_address_inside_the_array_stays(tmp_path, monkeypatch, text):
+    leave_unions_as_written(monkeypatch)
     assert checked_text(tmp_path, DECLARATIONS + text, ()).text == DECLARATIONS + text
 
 

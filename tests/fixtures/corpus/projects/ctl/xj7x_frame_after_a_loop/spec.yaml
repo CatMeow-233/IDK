@@ -1,0 +1,35 @@
+leanc_spec: 1
+spec_id: xj7x-frame-after-a-loop
+version: 1
+title: fill a buffer and end a frame
+requirement: |
+  Fill the buffer with the first byte of the key, then note the key in the upper bytes of the id, and the end of the frame.
+language: {name: c, standard: c17}
+target:
+  function: w_fill
+  signature: "void w_fill(struct frame *f, uint8_t *out, size_t n, unsigned key)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the lower bytes of the id keep their value"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c, src/on.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 300
+inductive:
+  harness: harness/ind.c
+  contracts: inductive/loops.json
+  functions: [w_fill]
+gates: [compile, cbmc, inductive]

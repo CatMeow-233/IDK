@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: j36-cursor-moved-as-a-number
+version: 1
+title: write at the cursor
+requirement: |
+  Move the cursor by one cell when asked to, then write 1 there.
+language: {name: c, standard: c17}
+target:
+  function: write_mark
+  signature: "void write_mark(int *cursor, int is_next)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the third cell keeps its value"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

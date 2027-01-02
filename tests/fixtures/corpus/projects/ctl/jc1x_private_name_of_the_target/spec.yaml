@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: jc1x-private-name-of-the-target
+version: 1
+title: percentages in tenths
+requirement: |
+  See the header.
+language: {name: c, standard: c17}
+target:
+  function: clamp
+  signature: "int clamp(int v, int top)"
+  returns: {type: "int", description: "see the header"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c, src/n.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 6
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

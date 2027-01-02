@@ -2,22 +2,29 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache, partial
 from typing import Any
 
 from leanc.backends.cbmc.format_calls import Formats, format_problem, formats_in_use
 from leanc.backends.cbmc.function_references import FunctionReference, function_references, operands, without_casts
+from leanc.backends.cbmc.insertions import PointerChecks
+from leanc.backends.cbmc.listed_blocks import BlockSizes, beside_the_listed_sizes, realloc_by_size, with_blocks_by_size
 from leanc.backends.cbmc.object_sizes import ObjectSizes
 from leanc.backends.cbmc.properties import tally_properties
-from leanc.backends.cbmc.symbol_records import COMPLEX_TYPE, RECORD_TAG_TYPES
+from leanc.backends.cbmc.symbol_records import COMPLEX_TYPE, RECORD_TAG_TYPES, components
 from leanc.backends.cbmc.symbol_table import ARRAY_TYPE_ID, CODE_TYPE_ID, IDENTIFIER_KEY, SymbolTable, named_sub, node_id
 from leanc.backends.cbmc.text_models import CHECKS_ON_AGAIN, with_formats_read, with_formats_written
 from leanc.foundation.models import Diagnostic, Location
+from leanc.rules.array_check_functions import NOTES_FOR_THE_CHECKS
 from leanc.rules.library_models import (
-    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, LOCALE_CHANGERS, MEASURED_MODELS,
-    MEMORY_WRITERS, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models, refused_models,
+    BYTE_ARRAY_BUILT_INS, CHARACTER_TABLE, ERRNO_FUNCTION, EXACT_QUOTIENTS, FLOATING_FUNCTIONS, FORMAT_ARGUMENT, HAVOC_SLICE, HIDDEN_PLACE, LOCALE_CHANGERS,
+    MEASURED_MODELS, MEMORY_WRITERS, MODEL_CALLED_BY, MODELS_OF_THE_C_LOCALE, MOVING_ALLOCATOR, OWN_ALLOCATORS, OWN_MODELS, SAME_MODEL, TEXT_WRITERS, own_models,
+    refused_models,
 )
+from leanc.rules.named_arrays import COMPARED_BYTES
+from leanc.rules.stored_arrays import APPENDING
+from leanc.rules.writable_literals import POINTER_TO_A_CONSTANT
 from leanc.toolchain.context import leanc_runtime_dir
 
 __all__ = [
@@ -31,25 +38,28 @@ __all__ = [
     "LOCALE_CHANGED",
     "MEMORY_HELPERS",
     "NOT_A_READ_OF_THE_TABLE",
+    "NO_LISTED_SIZES",
     "SHARED_HELPERS",
     "LIBRARY_MODEL_RULE_ID",
     "LibraryModels",
     "RefusedCall",
     "WRONG_BLOCK_SIZE",
     "allocators_with_a_size_check",
+    "array_check_model",
     "beside_the_block_sizes",
     "called_library_functions",
+    "for_the_probes",
     "formats_in_use",
+    "hidden_place_model",
     "inductive_library",
     "known_object_model",
     "library_models",
     "memory_text",
     "model_sections",
     "refused_calls",
-    "without_text_scans",
 ]
 
-LIBRARY_MODELS_FILE, KNOWN_OBJECT_FILE = "library_models.c", "known_object.c"
+LIBRARY_MODELS_FILE, KNOWN_OBJECT_FILE, ARRAY_CHECKS_FILE = "library_models.c", "known_object.c", "array_checks.c"
 LIBRARY_MODEL_RULE_ID = "library-model"
 SECTION_RE = re.compile(r'^#line 1 "<builtin-library-(?P<name>\w+)>"$', re.M)
 ERRNO_CHANGED = "leanc_errno_changed"
@@ -63,6 +73,8 @@ RANGE_ERROR_NOTED = "leanc_range_error_noted"
 RANGE_ERROR_UNREAD = "leanc_range_error_unread"
 RANGE_ERROR_HELPER = "leanc_library_range_error"
 SHARED_HELPERS = ("leanc_character_class", "leanc_string_to_number")
+BYTES_APART, TEXT_COPIED = "leanc_bytes_apart", "leanc_text_copied"
+EVERY_TEXT_IS_SEEN, A_TEXT_IS_UNSEEN = "leanc_every_text_is_seen", "leanc_a_text_is_unseen"
 ALLOCATION_HELPER = "leanc_library_allocation_fails"
 MEMORY_HELPER_PREFIX = "__VERIFIER_leanc_"
 MEMORY_HELPERS = (
@@ -70,11 +82,18 @@ MEMORY_HELPERS = (
     "__VERIFIER_leanc_zero_symex_does_not_know", "__VERIFIER_leanc_way_of_a_havoc", "__VERIFIER_leanc_kept_bytes",
     "__VERIFIER_leanc_before_store",
 )
+LAST_CHARACTER, WITH_IT_NOTED = "    return dst;\n", f"    {COMPARED_BYTES}(1, last - dst);\n    return dst;\n"
+DIFFERENCE_FOUND, NOTHING_LEFT_TO_COMPARE_RE = "return ch1 < ch2", re.compile(r"^( +)(return 0;)$", re.M)
 STATIC_HELPER_RE = re.compile(rf"^static (?=\w+ (?:{'|'.join(MEMORY_HELPERS)})\()", re.M)
 MEMORY_SECTION = "leanc_memory"
 KNOWN_OBJECT_SECTION = "leanc_known_object"
+MOST_CHARACTERS_COMPARED = 256
+KNOWN_OBJECT_FACTS = "enum {{ leanc_null_is_kept = {:d}, leanc_offsets_are_dropped = {:d}, leanc_longest_literal = {:d} }};\n"
 TEXT_SECTION, TEXT_HELPER_PREFIX = "leanc_text", "leanc_text_"
-TEXT_SCAN = "leanc_text_ends_in_array(text, most, length - place, length)"
+CHECK_RE = re.compile(r"^(_Bool __VERIFIER_\w+\([^)]*\)\n\{\n).*?^\}$", re.M | re.S)
+A_CHECK_THAT_HOLDS = r"\1__CPROVER_HIDE:;\n    return 1;\n}"
+NOTE_RE = re.compile(rf"^(void (?:{'|'.join(NOTES_FOR_THE_CHECKS)})\([^)]*\)\n\{{\n).*?^\}}$", re.M | re.S)
+A_NOTE_NOBODY_READS = r"\1__CPROVER_HIDE:;\n}"
 NO_FORMATS: Mapping[str, Formats] = {}
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
 NOTED_TYPED_BLOCKS = "leanc_noted_typed_blocks"
@@ -114,6 +133,7 @@ BLOCKS_OF_BYTES_NOTE = (
     "asks for, failed, could not decide the size, or could not make a range of a block arbitrary; nothing of that run counts, and the "
     "runs were repeated with blocks of bytes, which have the size asked for"
 )
+NO_LISTED_SIZES = "the run with one heap block for every size gave no result; blocks of any size were used again"
 MODEL_NOT_MEASURED = (
     "CBMC's model of it is not known to allow every result and effect of the C library, so CBMC could miss behaviour "
     "of the build; compute the value without it, or give it a body in the harness that allows them all"
@@ -168,11 +188,27 @@ class LibraryModels:
     functions: tuple[str, ...]
     text: str
     with_blocks_of_bytes: Callable[[], str] | None = None
+    with_blocks_by_size: Callable[..., str] | None = None
+    typed_blocks_first: bool = False
+    sizes_are_settled: bool = False
+    of_any_size: LibraryModels | None = None
+
+    @property
+    def sizes_are_listed(self) -> bool:
+        return self.of_any_size is not None
 
 
 @cache
-def known_object_model() -> str:
-    return (leanc_runtime_dir() / KNOWN_OBJECT_FILE).read_text(encoding="utf-8")
+def array_check_model() -> str:
+    return (leanc_runtime_dir() / ARRAY_CHECKS_FILE).read_text(encoding="utf-8")
+
+
+@cache
+def known_object_model(checks: PointerChecks, literals: frozenset[str]) -> str:
+    text = (leanc_runtime_dir() / KNOWN_OBJECT_FILE).read_text(encoding="utf-8")
+    texts = (literal for literal in literals if checks.include_comparisons and not literal.startswith(POINTER_TO_A_CONSTANT))
+    longest = min(max((len(literal.encode()) for literal in texts), default=0), MOST_CHARACTERS_COMPARED)
+    return KNOWN_OBJECT_FACTS.format(checks.keep_null, checks is PointerChecks.WITHOUT_OFFSETS, longest) + text
 
 
 def model_sections() -> dict[str, str]:
@@ -246,8 +282,12 @@ def memory_text(objects: ObjectSizes, *, blocks_are_bytes: bool, blocks_apart: b
     return "".join([known, sections[MEMORY_SECTION], *by_type, CHECKS_ON_AGAIN])
 
 
-def without_text_scans(models: str) -> str:
-    return models.replace(TEXT_SCAN, "1")
+def for_the_probes(models: str) -> str:
+    return NOTE_RE.sub(A_NOTE_NOBODY_READS, CHECK_RE.sub(A_CHECK_THAT_HOLDS, models))
+
+
+def hidden_place_model() -> str:
+    return model_sections()[HIDDEN_PLACE]
 
 
 def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[str], frozenset[str]]:
@@ -256,9 +296,17 @@ def called_library_functions(tables: Iterable[SymbolTable]) -> tuple[frozenset[s
     return frozenset(symbol.name for symbol in functions if not symbol.has_value) - defined, defined
 
 
-def _section(sections: Mapping[str, str], function: str, formats: Formats | None) -> str:
+def _with_compared_bytes(section: str) -> str:
+    noted = NOTHING_LEFT_TO_COMPARE_RE.sub(rf"\1{COMPARED_BYTES}(1, i);\n\1\2", section)
+    noted = noted.replace(DIFFERENCE_FOUND, f"{COMPARED_BYTES}(1, i + 1);\n            {DIFFERENCE_FOUND}").replace(LAST_CHARACTER, WITH_IT_NOTED)
+    return noted.replace("\n", f"\n__CPROVER_size_t {COMPARED_BYTES}(_Bool, __CPROVER_size_t);\n", 1)
+
+
+def _section(sections: Mapping[str, str], function: str, formats: Formats | None, *, notes_compared_bytes: bool) -> str:
     model = SAME_MODEL.get(function, function)
     text = sections[model].replace(model, function)
+    if notes_compared_bytes and (DIFFERENCE_FOUND in text or function in APPENDING):
+        return _with_compared_bytes(text)
     if formats is None:
         return text
     reading = with_formats_written if function in TEXT_WRITERS else with_formats_read
@@ -271,11 +319,17 @@ def _model_text(
     formats: Mapping[str, Formats] = NO_FORMATS,
     *,
     malloc_may_fail: bool,
+    every_text_is_seen: bool,
     blocks_of_bytes: bool,
+    blocks_by_size: bool = False,
 ) -> str:
-    sections = model_sections()
-    texts = [_section(sections, name, formats.get(name)) for name in functions]
-    texts += [sections[helper] for helper in SHARED_HELPERS if any(helper in text for text in texts)]
+    sections = dict(model_sections())
+    if blocks_by_size:
+        sections[MOVING_ALLOCATOR] = realloc_by_size(sections)
+    texts = [_section(sections, name, formats.get(name), notes_compared_bytes=COMPARED_BYTES in called) for name in functions]
+    if any(TEXT_COPIED in text for text in texts):
+        texts.append(sections[EVERY_TEXT_IS_SEEN if every_text_is_seen else A_TEXT_IS_UNSEEN])
+    texts += [sections[helper] for helper in (*SHARED_HELPERS, BYTES_APART) if any(helper in text for text in texts)]
     if any(RANGE_ERROR_HELPER in text for text in texts):
         texts.append(sections[RANGE_ERROR_NOTED if ERRNO_FUNCTION in called else RANGE_ERROR_UNREAD])
     if any(TEXT_HELPER_PREFIX in text for text in texts):
@@ -312,16 +366,27 @@ def library_models(
     *,
     malloc_may_fail: bool,
     objects: Callable[[], ObjectSizes],
+    every_text_is_seen: bool = False,
 ) -> LibraryModels | None:
     functions, objects = own_models(called, defined), cache(objects)
 
-    def text(blocks_of_bytes: bool) -> str:
-        models = _model_text(sorted(functions), called, formats, malloc_may_fail=malloc_may_fail, blocks_of_bytes=blocks_of_bytes)
+    def text(blocks_of_bytes: bool, blocks_by_size: bool = False) -> str:
+        models = _model_text(
+            sorted(functions), called, formats, malloc_may_fail=malloc_may_fail, every_text_is_seen=every_text_is_seen,
+            blocks_of_bytes=blocks_of_bytes, blocks_by_size=blocks_by_size,
+        )
         if MEMORY_HELPER_PREFIX not in models:
             return models
         return models + _memory_of(objects(), blocks_of_bytes=blocks_of_bytes, blocks_apart=True)
 
-    return _for_the_blocks(functions, functions, objects, text) if functions else None
+    def by_size(sizes: BlockSizes | None, *, hold_pointers: bool = False) -> str:
+        return with_blocks_by_size(text(True, blocks_by_size=True), model_sections(), sizes, hold_pointers=hold_pointers)
+
+    if not functions:
+        return None
+    models = _for_the_blocks(functions, functions, objects, text)
+    chooses = MOVING_ALLOCATOR not in functions or MODEL_CALLED_BY[MOVING_ALLOCATOR] in functions
+    return replace(models, with_blocks_by_size=by_size) if chooses and not functions.isdisjoint(OWN_ALLOCATORS) else models
 
 
 def inductive_library(
@@ -337,7 +402,7 @@ def inductive_library(
     ranges = model_sections()[ASSIGNED_RANGE_HOOK] if assigns_ranges else ""
 
     def text(blocks_of_bytes: bool) -> str:
-        models = _model_text(sorted(functions), called, malloc_may_fail=False, blocks_of_bytes=blocks_of_bytes)
+        models = _model_text(sorted(functions), called, malloc_may_fail=False, every_text_is_seen=False, blocks_of_bytes=blocks_of_bytes)
         memory = _memory_of(objects, blocks_of_bytes=blocks_of_bytes, blocks_apart=False)
         return STATIC_HELPER_RE.sub("", ranges + models + memory)
 
@@ -352,7 +417,12 @@ def allocators_with_a_size_check(results: Iterable[dict]) -> list[str]:
     return sorted(str(check.get("property")).partition(".")[0] for check in _size_checks(results))
 
 
-def beside_the_block_sizes(results: list[dict], allocators: Collection[str], *, blocks_are_bytes: bool) -> list[dict] | None:
+def beside_the_block_sizes(
+    results: list[dict], allocators: Collection[str], *, blocks_are_bytes: bool, sizes_are_listed: bool = False
+) -> list[dict] | None:
+    if sizes_are_listed:
+        beside = beside_the_listed_sizes(results)
+        return None if beside is None else beside_the_block_sizes(beside, allocators, blocks_are_bytes=blocks_are_bytes)
     sizes = tally_properties(_size_checks(results))
     if sizes.violated or (sizes.undecided and not blocks_are_bytes) or allocators_with_a_size_check(results) != sorted(allocators):
         return None
@@ -368,7 +438,7 @@ def _held(table: SymbolTable, node: Any, seen: frozenset[str] = frozenset()) -> 
     elif node_id(node) == ARRAY_TYPE_ID:
         for part in operands(node):
             yield from _held(table, part, seen)
-    for component in operands(named_sub(node, "components")):
+    for component in components(node):
         yield component
         yield from _held(table, named_sub(component, "type"), seen)
 
@@ -387,7 +457,7 @@ def _agrees_on_the_registers(table: SymbolTable, name: str) -> bool:
     declared = table[name].type_node
     parameters = [named_sub(part, "type") for part in operands(named_sub(declared, "parameters"))]
     floating = [any(node_id(part) in FLOATING_REGISTERS for part in _held(table, one)) for one in [named_sub(declared, "return_type"), *parameters]]
-    return floating == [name in FLOATING_FUNCTIONS] * len(floating)
+    return floating == [name in FLOATING_FUNCTIONS.union(EXACT_QUOTIENTS)] * len(floating)
 
 
 def _declared_otherwise(table: SymbolTable, called: Collection[str]) -> list[RefusedCall]:

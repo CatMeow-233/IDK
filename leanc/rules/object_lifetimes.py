@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -15,7 +15,8 @@ from leanc.rules.preprocessor import Origin, origin_lines
 
 __all__ = [
     "COMPOUND_LITERAL", "COMPUTED_JUMP", "HOP_PREFIX", "JUMP_INSIDE_AN_EXPRESSION", "JUMP_OUT_OF_A_DECLARATION", "KEPT_BY_A_CONDITION",
-    "OUTLIVES_ITS_EXPRESSION", "STATEMENTS_THAT_ARE_BLOCKS", "block_ends", "goto_behind", "refuse_outliving_temporaries",
+    "OUTLIVES_ITS_EXPRESSION", "STATEMENTS_THAT_ARE_BLOCKS", "Kept", "around_a_call", "block_ends", "declared_in", "goto_behind",
+    "refuse_outliving_temporaries", "statement_end",
 ]
 
 LABEL, GOTO, COMPUTED_GOTO = "LabelStmt", "GotoStmt", "IndirectGotoStmt"
@@ -25,6 +26,7 @@ STATEMENT_EXPRESSION = "StmtExpr"
 COMPOUND_LITERAL = "CompoundLiteralExpr"
 TEMPORARY = "prvalue"
 HOP_PREFIX = f"{INSERTED_PREFIX}hop"
+VOID, NO_VALUE, POINTER = "void", "(void)0", "*"
 END_OF_A_DO_LOOP = "while"
 OUTLIVES_ITS_EXPRESSION = (
     "`{code}` points into a value that a function returned: the value ends with the full expression, but CBMC keeps it to the end of the "
@@ -50,6 +52,16 @@ _HOP_RE = re.compile(rf"{HOP_PREFIX}_\d+_\w+")
 _SEMICOLON_RE = re.compile(rb"\s*+;")
 
 Path = tuple[dict, ...]
+
+
+class Kept(NamedTuple):
+    kind: str
+    name: str
+    value: str | None = "0"
+
+    @property
+    def declared(self) -> str:
+        return f"{self.kind}{'' if self.kind.endswith(POINTER) else ' '}{self.name}"
 
 
 class _Block(NamedTuple):
@@ -114,7 +126,7 @@ def _shared_depth(jump: Path, label: Path) -> int:
     return next((depth for depth, pair in enumerate(zip(jump, label)) if pair[0] is not pair[1]), min(len(jump), len(label)))
 
 
-def _statement_end(statement: dict, data: bytes) -> int:
+def statement_end(statement: dict, data: bytes) -> int:
     end = end_offset(statement)
     semicolon = _SEMICOLON_RE.match(data, end)
     return end if semicolon is None else semicolon.end()
@@ -125,7 +137,7 @@ def _round_of(function: _Function, jump: Path, label: Path, around: int, data: b
     block = function.block(node)
     if bisect_left(block.objects, block.places[id(first)]) < bisect_right(block.objects, block.places[id(last)]):
         return source_offset(first), source_offset(node, "end")
-    return source_offset(last), _statement_end(last, data)
+    return source_offset(last), statement_end(last, data)
 
 
 def _region_left(function: _Function, jump: Path, text: str, data: bytes) -> tuple[int, int] | None:
@@ -141,7 +153,7 @@ def _region_left(function: _Function, jump: Path, text: str, data: bytes) -> tup
     statement = jump[around + 1]
     if statement["kind"] == DECLARATION:
         raise RefusedCode(JUMP_OUT_OF_A_DECLARATION.format(code=shown_code(text, goto)), source_offset(goto))
-    return source_offset(statement), _statement_end(statement, data)
+    return source_offset(statement), statement_end(statement, data)
 
 
 def _blocks_left_by_jumps(function: _Function, text: str) -> list[Wrap]:
@@ -177,14 +189,14 @@ def _holds_a_literal(node: dict) -> bool:
     return any(part["kind"] == COMPOUND_LITERAL for part in nodes(node, _inside_the_block))
 
 
-def _header_and_bodies(statement: dict) -> tuple[list[dict], list[dict]]:
+def header_and_bodies(statement: dict) -> tuple[list[dict], list[dict]]:
     parts = children(statement)
     first, last = {IF: (1, len(parts)), DO: (0, 1)}.get(statement["kind"], (len(parts) - 1, len(parts)))
     return [*parts[:first], *parts[last:]], parts[first:last]
 
 
 def _unmarked_blocks(statement: dict) -> Iterator[dict]:
-    header, bodies = _header_and_bodies(statement)
+    header, bodies = header_and_bodies(statement)
     if any(map(_holds_a_literal, header)):
         yield statement
     yield from filter(_holds_a_literal, bodies)
@@ -200,7 +212,7 @@ def block_ends(root: dict, text: str) -> tuple[Wrap, ...]:
         if node["kind"] in STATEMENTS_THAT_ARE_BLOCKS
         for block in _unmarked_blocks(node)
     }
-    return (*wraps, *(Wrap(place, _statement_end(block, data), "{ ", " }") for place, block in literals.items()))
+    return (*wraps, *(Wrap(place, statement_end(block, data), "{ ", " }") for place, block in literals.items()))
 
 
 def _outside_calls(node: dict) -> list[dict]:
@@ -212,8 +224,31 @@ def _keeps_a_literal(node: dict) -> bool:
 
 
 def _repeated_header(statement: dict) -> list[dict]:
-    header, _ = _header_and_bodies(statement)
+    header, _ = header_and_bodies(statement)
     return [part for part in header if statement["kind"] != FOR or part is not statement["inner"][0]]
+
+
+def declared_in(block: dict, declarations: str) -> Wrap:
+    start = source_offset(block) + block["range"]["begin"]["tokLen"]
+    return Wrap(start, start, "", f" {declarations.rstrip()}")
+
+
+def around_a_call(
+    call: dict, block: dict, variables: Iterable[Kept], result: tuple[str, str] | None = None, asserted: Iterable[tuple[str, str]] = (),
+    prototypes: str = "",
+) -> tuple[Wrap, tuple[Wrap, ...]]:
+    own, kept, given = [], "", ""
+    if result is not None:
+        kind, name = result
+        own, kept, given = ([], "", f", {NO_VALUE}") if kind == VOID else ([Kept(kind, name)], f"{name} = ", f", {name}")
+    variables, begin, end = list(variables), source_offset(call), end_offset(call)
+    declared = "".join([*(f"{variable.declared}; " for variable in (*own, *variables)), prototypes])
+    started = "".join(f"{variable.name} = {variable.value}, " for variable in variables if variable.value is not None)
+    asserts = "".join(f', __CPROVER_assert({condition}, "{failure}")' for condition, failure in asserted)
+    opening, closing = f"({started}{kept}(", f"){asserts}{given})"
+    if any(node["kind"] == COMPOUND_LITERAL for node in nodes(call)):
+        return Wrap(begin, end, opening, closing), (declared_in(block, declared),)
+    return Wrap(begin, end, f"({{ {declared}{opening}", f"{closing}; }})"), ()
 
 
 def refuse_outliving_temporaries(root: dict, text: str) -> None:

@@ -33,6 +33,7 @@ VACUOUS_STATUS = "vacuous"
 OK_STATUS = "ok"
 NOT_REPORTED = "not reported by CBMC (dropped as unreachable from main)"
 UNREACHABLE = "unreachable under the harness assumptions"
+COPIES_OF_A_LOOP = 2
 NO_PROBE_REPORTED = "CBMC reported no probe in the vacuity run of the inductive harness; vacuity cannot be checked"
 VACUOUS_EXPLANATION = (
     "The vacuity run of the inductive gate turns every probe into an assertion that must fail (reached). A probe "
@@ -46,6 +47,12 @@ class ExpectedProbe:
     label: str
     count: int
     files: frozenset[str]
+    loops_around: int = 0
+
+    def needed(self, results: Sequence[dict]) -> Sequence[dict]:
+        if self.loops_around == 0 or len(results) != COPIES_OF_A_LOOP ** (self.loops_around + 1):
+            return results
+        return sorted(results, key=_place_in_the_function)[-COPIES_OF_A_LOOP:]
 
 
 @dataclass
@@ -72,7 +79,13 @@ def expected_probes(
 ) -> list[ExpectedProbe]:
     expected = [ExpectedProbe(function_probe_label(entry.name), 1, frozenset({entry.file})) for entry in entries]
     expected += [
-        ExpectedProbe(loop_probe_label(item.site.file, item.site.line), 1, frozenset({item.site.file})) for item in contracts
+        ExpectedProbe(
+            loop_probe_label(item.site.file, item.site.line),
+            1,
+            frozenset({item.site.file}),
+            loops_around=sum(other.site.is_around(item.site) for other in contracts),
+        )
+        for item in contracts
     ]
     return expected + _return_probes(calls)
 
@@ -104,6 +117,11 @@ def _in_files(result: dict, files: frozenset[str]) -> bool:
 
 def _first_file(probe: ExpectedProbe) -> Location | None:
     return Location(file=min(probe.files)) if probe.files else None
+
+
+def _place_in_the_function(result: dict) -> int:
+    number = str(result.get("property")).rpartition(".")[-1]
+    return int(number) if number.isdecimal() else 0
 
 
 def _status(result: dict) -> str:
@@ -148,7 +166,7 @@ def _judge_inserted(judgement: ProbeJudgement, run: CbmcRun, expected: Sequence[
         if len(results) < probe.count:
             missing = f"{probe.count - len(results)} of {probe.count} occurrence(s) {NOT_REPORTED}"
             judgement.findings.append(_vacuous(probe.label, missing, location, run.raw_ref))
-        elif reached < len(results):
+        elif any(_status(result) != PROBE_REACHED for result in probe.needed(results)):
             unreached = f"{len(results) - reached} of {len(results)} occurrence(s) {UNREACHABLE}"
             judgement.findings.append(_vacuous(probe.label, unreached, location, run.raw_ref))
     return summary

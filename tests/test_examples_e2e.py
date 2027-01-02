@@ -84,7 +84,7 @@ def _skip_without_v2_tools(name: str) -> None:
     if "wp" in spec.gates:
         fc = find_framac()
         if fc is None or framac_version_key(tool_version(fc.real, "-version"))[0] < MIN_FRAMAC_MAJOR:
-            pytest.skip("Frama-C/WP (>= 27) not available")
+            pytest.skip(f"Frama-C/WP (>= {MIN_FRAMAC_MAJOR}) not available")
     if "lean" in spec.gates:
         lt = find_lean()
         if lt is None or not lt.leanchecker:

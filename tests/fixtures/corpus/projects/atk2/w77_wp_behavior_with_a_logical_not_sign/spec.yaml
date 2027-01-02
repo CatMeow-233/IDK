@@ -1,0 +1,25 @@
+leanc_spec: 1
+spec_id: w77-wp-behavior-with-a-logical-not-sign
+version: 1
+title: "A behavior that promises no finite number, written with a not sign, is dropped with its other clauses"
+requirement: |
+  Return -1 and store no finite number if x is negative, else return 0.
+language: {name: c, standard: c17}
+target:
+  function: w_check
+  signature: "int w_check(double x, double *out)"
+  returns: {type: "int"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

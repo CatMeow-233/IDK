@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: hb6x-vector-resized-with-values
+version: 1
+title: A vector that sets its new elements
+requirement: |
+  Resize a vector of numbers; the new elements are 0.
+language: {name: c, standard: c17}
+target:
+  function: vector_resize
+  signature: "bool vector_resize(struct vector *v, size_t count)"
+  returns: {type: "bool", description: "false when memory runs out"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 7
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

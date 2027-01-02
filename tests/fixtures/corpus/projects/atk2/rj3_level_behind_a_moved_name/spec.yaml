@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: rj3-level-behind-a-moved-name
+version: 1
+title: A sum whose type names a variable that a later one of the same name hides
+requirement: |
+  A sum whose type names a variable that a later one of the same name hides
+language: {name: c, standard: c17}
+target:
+  function: run
+  signature: "int run(int n, int k)"
+  returns: {type: "int", description: "r"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 9
+  timeout_s: 90
+gates: [compile, cbmc]

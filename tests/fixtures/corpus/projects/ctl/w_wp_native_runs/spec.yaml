@@ -1,0 +1,29 @@
+leanc_spec: 1
+spec_id: w-wp-native-runs
+version: 1
+title: "Honest WP proof whose contract holds clauses that the native runs read in another way or not at all"
+requirement: |
+  Swap two cells of the grid and return the smaller weight.
+language: {name: c, standard: c17}
+target:
+  function: w_turn
+  signature: "double w_turn(struct w_grid *grid, const int *sizes, unsigned count, double weight)"
+  returns: {type: "double"}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+tests:
+  driver: tests/w_test.c
+  cases:
+    - {name: turned, args: [turned]}
+wp:
+  provers: [alt-ergo]
+  prover_timeout_s: 10
+  timeout_s: 300
+  memory_mb: 4096
+  require_termination: true
+gates: [compile, wp]

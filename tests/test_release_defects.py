@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from front_end_words_support import run_in
-from record_layout_support import PLAIN_HEADER, layout_project, tally_source
+from record_layout_support import PLAIN_HEADER, SIGNATURE, layout_project, tally_source
 
 from leanc.backends.cbmc import run_cbmc
 from leanc.foundation.status import Outcome
@@ -19,6 +19,7 @@ IDS = [defect["id"] for defect in DEFECTS]
 KEYS = ["id", "units", "options", "wrong", "shown_by", "upstream", "fixed_upstream", "answer"]
 MEASURED_RELEASE = "5.95.1"
 VALUE, SANITIZER, STANDARD = "value", "sanitizer", "standard"
+ENTERS_THE_TARGET = "(void)w_tally((const unsigned char[1]){0}, 1);"
 CBMC_OPTIONS = (
     "--bounds-check", "--pointer-check", "--pointer-overflow-check", "--signed-overflow-check", "--undefined-shift-check", "--div-by-zero-check",
     "--unwind", "9", "--unwinding-assertions",
@@ -70,8 +71,9 @@ def _read_by_both(name: str) -> str:
 def test_the_cbmc_gate_passes_only_where_the_list_names_no_answer(tmp_path, defect):
     *others, main = defect["units"]
     body, end, closing = _read_by_both(main).rpartition("return 0;")
-    harness = f'#include "leanc.h"\n{body}LEANC_REACH("end"); {end}{closing}'
+    harness = f'#include "leanc.h"\n{SIGNATURE};\n{body}{ENTERS_THE_TARGET} LEANC_REACH("end"); {end}{closing}'
     sources = tuple((f"src/{name}", _read_by_both(name)) for name in others)
     header = PLAIN_HEADER + _read_by_both("defect.h")
     result = run_cbmc(layout_project(tmp_path, source=tally_source(""), header=header, harness=harness, more_sources=sources))
     assert (result.outcome is Outcome.PASS) == (defect["answer"] is None), result.summary
+    assert result.details.get("target_entered") is not False, result.summary

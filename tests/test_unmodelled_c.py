@@ -4,7 +4,7 @@ import pytest
 from clang_tree_support import UNIT, problems_at_lines, syntax_tree
 
 from leanc.rules.evaluation_order import UNFIXED_ORDER
-from leanc.rules.unmodelled_c import BIT_FIELD, HIDDEN_TYPE, VOLATILE_DROPPED, unmodelled_code
+from leanc.rules.unmodelled_c import BIT_FIELD, CONST_DROPPED, HIDDEN_TYPE, VOLATILE_DROPPED, unmodelled_code
 
 OTHER_UNIT = "other.c"
 DECLARATIONS = """\
@@ -194,6 +194,34 @@ def test_a_pointer_that_loses_volatile_is_reported(tmp_path, needs_clang, code):
 @pytest.mark.parametrize("code", KEPT_VOLATILE.values(), ids=KEPT_VOLATILE)
 def test_a_conversion_that_keeps_volatile_is_not_reported(tmp_path, needs_clang, code):
     assert _found(tmp_path, code) == []
+
+
+PAIR = "typedef const int fixed; struct pair { const int a; int b; fixed c[2]; int *const d; const int *e; }; "
+CONSTANT_MEMBERS_BEHIND_A_POINTER = {
+    "a member": "int f(void) { struct pair n = {1}; return next((int *)&n.a); }",
+    "a member behind a pointer": "int f(struct pair *n) { int *p = (int *)&n->a; return next(p); }",
+    "an array of a typedef": "int f(struct pair *n) { const int *p = n->c; return next((int *)p); }",
+    "a constant pointer": "int f(struct pair *n) { int **q = (int **)&n->d; *q = 0; return n->a; }",
+    "a member of a type name with two meanings": "typedef const int word; struct held { word a; }; int g(void) { typedef int word; word n = 1; "
+                                                "return n; } int f(struct held *h) { return next((int *)&h->a); }",
+    "a conversion elsewhere": "int *at(const int *p) { return (int *)p; } int f(struct pair *n) { return next(at(&n->a)); }",
+}
+NO_CONSTANT_MEMBER = {
+    "a conversion without a constant member": "char *text(const char *s) { const char t[2] = {1}; return read((int *)&t) ? (char *)(s + 1) : 0; }",
+    "a constant member without a conversion": "int f(struct pair *n) { return read(&n->a) + read(n->c); }",
+    "a member that is constant through its pointer": "int f(const struct pair *n) { int *p = (int *)&n->b; return *p; }",
+    "a constant value": "int f(struct pair *n) { int *p = (int *)n->e; return n->a + *p + (int)n->c[1]; }",
+}
+
+
+@pytest.mark.parametrize("code", CONSTANT_MEMBERS_BEHIND_A_POINTER.values(), ids=CONSTANT_MEMBERS_BEHIND_A_POINTER)
+def test_a_constant_member_that_may_be_written_is_reported(tmp_path, needs_clang, code):
+    assert CONST_DROPPED in {problem for _, problem in _found(tmp_path, PAIR + code)}
+
+
+@pytest.mark.parametrize("code", NO_CONSTANT_MEMBER.values(), ids=NO_CONSTANT_MEMBER)
+def test_a_lost_const_without_a_constant_member_is_not_reported(tmp_path, needs_clang, code):
+    assert CONST_DROPPED not in {problem for _, problem in _found(tmp_path, PAIR + code)}
 
 
 def test_a_function_is_judged_by_the_body_that_its_unit_calls(tmp_path, needs_clang):

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator, Sequence
+import re
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from itertools import chain
+from typing import Any
 
 from leanc.lang.clang_ast import (
     ASM_LABEL_KIND,
@@ -12,29 +15,35 @@ from leanc.lang.clang_ast import (
     KIND_KEY,
     NAME_KEY,
     PLACE_KEY,
+    RECORD_DECL,
     STATIC_STORAGE,
     STORAGE_CLASS_KEY,
+    TYPEDEF_DECL,
     VAR_DECL,
 )
-from leanc.rules.clang_nodes import REFERENCE, Unit, inner, is_automatic, is_in_the_project
-from leanc.rules.clang_tree import shortened
+from leanc.rules.clang_nodes import PARAMETER_DECL, REFERENCE, Unit, inner, is_automatic, is_in_the_project, nodes, type_text
+from leanc.rules.clang_tree import FIELD_DECL, shortened
 
 __all__ = [
+    "CALLING_CONVENTIONS",
     "FILE_SCOPE_ASSEMBLY",
     "NAMES_OF_THE_LINKER",
     "OTHER_SYMBOL",
     "SECOND_NAMES_IN_GLIBC",
+    "TWO_CONVENTIONS",
     "TWO_SECTIONS",
     "WEAK_WITHOUT_A_DEFINITION",
+    "extern_inline_bodies",
     "is_renamed_by_the_project",
     "names_cbmc_may_misread",
     "names_every_verifier_may_misread",
 ]
 
 Places = dict[tuple[str, int], str]
+Declared = tuple[tuple[Any, ...], Any, dict]
 
 SYMBOL_KEY = "mangledName"
-SECTION = "SectionAttr"
+SECTION, HIDDEN_ARGUMENTS = "SectionAttr", frozenset({"PassObjectSizeAttr"})
 WEAK = "WeakAttr"
 ASSEMBLY_OUTSIDE_FUNCTIONS = "FileScopeAsmDecl"
 NO_ASSEMBLY = '""'
@@ -52,6 +61,12 @@ NAMES_OF_THE_LINKER = frozenset(
     }
 )
 ENDS_OF_A_SECTION = ("__start_", "__stop_")
+CALLING_CONVENTIONS = frozenset(
+    {
+        "intel_ocl_bicc", "inteloclbicc", "ms_abi", "no_caller_saved_registers", "preserve_all", "preserve_most", "preserve_none", "regcall",
+        "swiftasynccall", "swiftcall", "vectorcall",
+    }
+)
 OTHER_SYMBOL = (
     "the compiled program binds this name to another symbol (asm label, attribute alias, weakref, ifunc or internal_linkage, #pragma "
     "redefine_extname or weak, a second name in glibc such as __environ, or a name that the linker defines such as __bss_start or "
@@ -69,6 +84,12 @@ TWO_SECTIONS = (
     "some declarations of this name have a section attribute and others have none or another one; CBMC takes them for different "
     "objects or functions; write the same attribute in every declaration"
 )
+TWO_CONVENTIONS = (
+    "some declarations of this name have an attribute for the way the build calls a function (ms_abi, vectorcall, preserve_most, pass_object_size or the like) "
+    "and others have none or another one, so the caller can put a value where the function does not read it, and no verifier sees that; write "
+    "the attribute in every declaration, best by including one header"
+)
+_WORD_RE = re.compile(r"\w+")
 
 
 def _written_attributes(node: dict, kinds: Collection[str]) -> list[dict]:
@@ -87,12 +108,21 @@ def _is_only_declared(node: dict) -> bool:
     return node.get(STORAGE_CLASS_KEY) in ({EXTERN_STORAGE} if node[KIND_KEY] == VAR_DECL else {None, EXTERN_STORAGE})
 
 
+def _has_a_body(function: dict) -> bool:
+    return any(child[KIND_KEY] == FUNCTION_BODY_KIND for child in inner(function))
+
+
 def _defines_its_symbol(node: dict) -> bool:
     if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE or node.get(INLINE_KEY):
         return False
     if node[KIND_KEY] == VAR_DECL:
         return node.get(STORAGE_CLASS_KEY) != EXTERN_STORAGE
-    return any(child[KIND_KEY] == FUNCTION_BODY_KIND for child in inner(node))
+    return _has_a_body(node)
+
+
+def extern_inline_bodies(units: Sequence[Unit]) -> Places:
+    functions = (node for unit in units for node in unit.declarations if node[KIND_KEY] == FUNCTION_DECL and node.get(INLINE_KEY))
+    return {node[PLACE_KEY]: node[NAME_KEY] for node in functions if node.get(STORAGE_CLASS_KEY) == EXTERN_STORAGE and _has_a_body(node)}
 
 
 def _without_a_definition(units: Sequence[Unit]) -> list[dict]:
@@ -136,17 +166,60 @@ def _assembly_outside_functions(units: Sequence[Unit]) -> Places:
     return {place: shortened(text) for place, text in texts.items() if text != NO_ASSEMBLY}
 
 
-def _names_in_two_sections(units: Sequence[Unit]) -> Places:
-    places: dict[tuple[str | None, str], dict[str | None, tuple[str, int]]] = {}
+def _declared_in_two_ways(declared: Iterable[Declared]) -> Places:
+    places: dict[tuple[Any, ...], dict[Any, tuple[str, int]]] = defaultdict(dict)
+    for name, way, node in declared:
+        places[name].setdefault(way, node[PLACE_KEY])
+    return {place: name[-1] for name, found in places.items() if len(found) > 1 for place in found.values()}
+
+
+def _shared_or_static(unit: Unit) -> Iterator[tuple[str | None, dict]]:
+    of_this_file = {node[NAME_KEY] for node in unit.declarations if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE}
+    blocks = (node for node in unit.nodes() if node.get(STORAGE_CLASS_KEY) == EXTERN_STORAGE)
+    named = (node for node in chain(unit.declarations, blocks) if node[KIND_KEY] in OBJECTS_AND_FUNCTIONS)
+    return ((unit.name if node[NAME_KEY] in of_this_file else None, node) for node in named)
+
+
+def _sections(units: Sequence[Unit]) -> Iterator[Declared]:
     for unit in units:
-        of_this_file = {node[NAME_KEY] for node in unit.declarations if node.get(STORAGE_CLASS_KEY) == STATIC_STORAGE}
-        blocks = (node for node in unit.nodes() if node.get(STORAGE_CLASS_KEY) == EXTERN_STORAGE)
-        for node in chain(unit.declarations, blocks):
-            if node[KIND_KEY] in OBJECTS_AND_FUNCTIONS:
-                section = next((child["section_name"] for child in inner(node) if child[KIND_KEY] == SECTION), None)
-                owner = unit.name if node[NAME_KEY] in of_this_file else None
-                places.setdefault((owner, node[NAME_KEY]), {}).setdefault(section, node[PLACE_KEY])
-    return {place: name for (_, name), found in places.items() if len(found) > 1 for place in found.values()}
+        for owner, node in _shared_or_static(unit):
+            section = next((child["section_name"] for child in inner(node) if child[KIND_KEY] == SECTION), None)
+            yield (owner, node[NAME_KEY]), section, node
+
+
+def _conventions(spelled: str, typedefs: Mapping[str, Collection[str]]) -> frozenset[str]:
+    found, known, pending = set(), set(), [spelled]
+    while pending:
+        words = set(_WORD_RE.findall(pending.pop())) - known
+        known |= words
+        found |= words & CALLING_CONVENTIONS
+        pending.extend(meaning for word in words for meaning in typedefs.get(word, ()))
+    return frozenset(found)
+
+
+def _members(records: Iterable[dict], typedefs: Iterable[dict]) -> Iterator[tuple[str, dict]]:
+    named_by_a_typedef = {
+        part["ownedTagDecl"]["id"]: typedef[NAME_KEY] for typedef in typedefs for part in nodes(typedef) if "ownedTagDecl" in part
+    }
+    for record in records:
+        name = record.get(NAME_KEY) or named_by_a_typedef.get(record["id"])
+        members = (node for node in inner(record) if name and node[KIND_KEY] == FIELD_DECL and NAME_KEY in node)
+        yield from ((f"{name}.{member[NAME_KEY]}", member) for member in members)
+
+
+def _ways_of_calling(unit: Unit) -> Iterator[Declared]:
+    types = [node for node in unit.nodes() if node[KIND_KEY] in (RECORD_DECL, TYPEDEF_DECL)]
+    typedefs, records = ([node for node in types if node[KIND_KEY] == kind] for kind in (TYPEDEF_DECL, RECORD_DECL))
+    meanings: dict[str, set[str]] = defaultdict(set)
+    for typedef in typedefs:
+        meanings[typedef[NAME_KEY]].add(type_text(typedef))
+    for owner, node in _shared_or_static(unit):
+        parts = [node, *(child for child in inner(node) if child[KIND_KEY] == PARAMETER_DECL)] if owner is None else []
+        for position, part in enumerate(parts):
+            hidden = {child[KIND_KEY] for child in inner(part)} & HIDDEN_ARGUMENTS
+            yield (position, node[NAME_KEY]), _conventions(type_text(part), meanings) | hidden, node
+    for name, member in _members(records, typedefs):
+        yield (name,), _conventions(type_text(member), meanings), member
 
 
 def names_every_verifier_may_misread(units: Sequence[Unit]) -> dict[str, Places]:
@@ -155,8 +228,9 @@ def names_every_verifier_may_misread(units: Sequence[Unit]) -> dict[str, Places]
         OTHER_SYMBOL: _names_of_other_symbols(units, undefined),
         FILE_SCOPE_ASSEMBLY: _assembly_outside_functions(units),
         WEAK_WITHOUT_A_DEFINITION: _weak_names_without_a_definition(undefined),
+        TWO_CONVENTIONS: _declared_in_two_ways(chain.from_iterable(map(_ways_of_calling, units))),
     }
 
 
 def names_cbmc_may_misread(units: Sequence[Unit]) -> dict[str, Places]:
-    return {**names_every_verifier_may_misread(units), TWO_SECTIONS: _names_in_two_sections(units)}
+    return {**names_every_verifier_may_misread(units), TWO_SECTIONS: _declared_in_two_ways(_sections(units))}

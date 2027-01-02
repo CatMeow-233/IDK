@@ -32,11 +32,13 @@ from leanc.rules.clang_tree import (
     source_offset,
     spelled_type,
 )
+from leanc.rules.constant_values import FLOATING_TYPES
 
 __all__ = ["bit_field_casts"]
 
 IMPLICIT_CAST = "ImplicitCastExpr"
 INTEGRAL_CAST = "IntegralCast"
+INTEGER_TO_FLOAT = "IntegralToFloating"
 TO_BOOLEAN = "ToBoolean"
 STATEMENT_EXPRESSION = "StmtExpr"
 INTEGER_LITERAL = "IntegerLiteral"
@@ -202,6 +204,8 @@ class _Reader:
     def read(self, root: dict) -> None:
         for node in nodes(root):
             kind = node["kind"]
+            if node.get("castKind") == INTEGER_TO_FLOAT:
+                self.converted_to_floating(*children(node))
             if kind == MEMBER:
                 self.shown.add(source_offset(node, "end"))
             elif kind == IMPLICIT_CAST and node.get("castKind") == INTEGRAL_CAST:
@@ -212,6 +216,12 @@ class _Reader:
                 self.assigned(node, *children(node))
             elif kind == INITIALISER_LIST:
                 self.initialised(children(node))
+
+    def converted_to_floating(self, operand: dict) -> None:
+        kind = INTEGERS.get(spelled_type(operand.get("type")))
+        members = (self.fields.get(part.get("referencedMemberDecl")) for part in nodes(operand))
+        if kind is not None and any(member is not None and member.declared in (BOOL, None) for member in members):
+            self.cast(operand, kind)
 
     def converted(self, node: dict, operand: dict) -> None:
         target, source = (INTEGERS.get(spelled_type(part.get("type"))) for part in (node, operand))
@@ -237,6 +247,8 @@ class _Reader:
         for assigned in self.assigned_fields(target):
             if assigned.declared == BOOL and (computed is None or node["opcode"] not in keeps_a_truth_value):
                 raise RefusedCode(TRUNCATED.format(code=shown_code(self.text, node)), source_offset(node))
+            if assigned.declared is not None and spelled_type(node.get("computeResultType")) in FLOATING_TYPES:
+                continue
             if not assigned.is_computed_alike(node["opcode"], computed, bits):
                 raise RefusedCode(COMPUTED_OTHERWISE.format(code=shown_code(self.text, node)), source_offset(node))
 

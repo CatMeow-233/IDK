@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/w.c", "line": 11, "invariant": ["i <= n", "total <= i"], "assigns": ["i", "total"], "decreases": "n - i"}]}

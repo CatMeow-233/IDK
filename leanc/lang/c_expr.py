@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, replace
 from enum import Enum
 
 from leanc.lang.c_expr_lexer import (
@@ -44,13 +44,14 @@ __all__ = [
     "names_in",
     "parse_clause",
     "used_pointers",
+    "with_names",
 ]
 
 LOOP_ENTRY = "__CPROVER_loop_entry"
 OBJECT_WHOLE = "__CPROVER_object_whole"
 OBJECT_UPTO = "__CPROVER_object_upto"
 OBJECT_FORMS = frozenset({OBJECT_WHOLE, OBJECT_UPTO})
-FORBIDDEN_IDENTIFIER_PREFIXES: tuple[str, ...] = (HARNESS_INPUT_PREFIX, "LEANC_", "leanc_")
+FORBIDDEN_IDENTIFIER_PREFIXES: tuple[str, ...] = (HARNESS_INPUT_PREFIX, "LEANC_", "leanc_", "lean_c_")
 
 _SIGNEDNESS_PREFIXES = ("", "signed ", "unsigned ")
 _INTEGER_SIZES = ("char", "short", "short int", "int", "long", "long int", "long long", "long long int")
@@ -288,6 +289,12 @@ def used_pointers(node: Clause) -> Iterator[Expression]:
         yield node.operand
 
 
+def with_names(node: Clause, names: Mapping[str, str]) -> Clause:
+    if isinstance(node, Name):
+        return Name(names.get(node.identifier, node.identifier))
+    return replace(node, **{key: with_names(part, names) for key, part in vars(node).items() if isinstance(part, Expression)})
+
+
 def names_in(node: Clause) -> frozenset[str]:
     own = {node.identifier} if isinstance(node, Name) else set()
     return frozenset(own.union(*map(names_in, _parts(node))))
@@ -301,7 +308,7 @@ def _identifier_rejection(identifier: str, macro_names: frozenset[str]) -> Claus
     if RESERVED_IDENTIFIER_RE.match(identifier):
         return ClauseRejected(Rejection.RESERVED_IDENTIFIER, f"{identifier} is a reserved identifier")
     if identifier.startswith(FORBIDDEN_IDENTIFIER_PREFIXES):
-        return ClauseRejected(Rejection.FORBIDDEN_PREFIX, f"{identifier} uses a prefix reserved for Lean C harnesses")
+        return ClauseRejected(Rejection.FORBIDDEN_PREFIX, f"{identifier} uses a prefix reserved for Lean C")
     if identifier in STANDARD_MACRO_NAMES or identifier in macro_names:
         return ClauseRejected(
             Rejection.MACRO, f"{identifier} is a macro; clauses are not macro-expanded, write its value"

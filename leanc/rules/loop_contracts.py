@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any
 
@@ -10,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from leanc.foundation.errors import JSON_LOAD_ERRORS
 from leanc.foundation.models import PolicyViolation
-from leanc.lang.c_expr import AssignsTarget, Clause, ClauseKind, Expression, parse_clause
+from leanc.lang.c_expr import AssignsTarget, Clause, ClauseKind, Expression, names_in, parse_clause, with_names
 from leanc.lang.c_expr_lexer import ClauseRejected, Rejection
 from leanc.specs.loader import json_object_rejecting_duplicate_keys
 from leanc.specs.model import Spec
@@ -99,8 +100,20 @@ class LoopContract:
     def location(self) -> str:
         return f"{self.file}:{self.line}"
 
-    def annotation(self) -> str:
-        assigns = ", ".join(target.render() for target in self.assigns)
+    @property
+    def clauses(self) -> tuple[Clause, ...]:
+        return (*self.assigns, *self.invariant, self.decreases)
+
+    def with_names(self, names: Mapping[str, str]) -> LoopContract:
+        renamed = {
+            "assigns": tuple(with_names(entry, names) for entry in self.assigns),
+            "invariant": tuple(with_names(entry, names) for entry in self.invariant),
+            "decreases": with_names(self.decreases, names),
+        }
+        return replace(self, **renamed)
+
+    def annotation(self, also_assigned: Iterable[str] = ()) -> str:
+        assigns = ", ".join([*(target.render() for target in self.assigns), *also_assigned])
         invariant = " && ".join(f"({entry.render()})" for entry in self.invariant)
         return (
             f" __CPROVER_assigns({assigns}) __CPROVER_loop_invariant({invariant})"
@@ -116,6 +129,12 @@ class LoopContracts:
     @property
     def accepted(self) -> bool:
         return not self.problems
+
+    def names_in_the_clauses_of(self, file: str) -> frozenset[str]:
+        return frozenset().union(*(names_in(clause) for loop in self.loops if loop.file == file for clause in loop.clauses))
+
+    def with_names(self, renamed: Mapping[str, Mapping[str, str]]) -> LoopContracts:
+        return replace(self, loops=tuple(loop.with_names(renamed.get(loop.file, {})) for loop in self.loops))
 
 
 def _shown(text: str) -> str:

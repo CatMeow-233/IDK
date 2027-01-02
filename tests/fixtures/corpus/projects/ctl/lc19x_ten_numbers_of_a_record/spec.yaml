@@ -1,0 +1,46 @@
+leanc_spec: 1
+spec_id: lc19x-ten-numbers-of-a-record
+version: 1
+title: A helper with a loop that a loop calls ten times
+requirement: |
+  Read records of ten numbers and return the first number of the last record.
+language: {name: c, standard: c17}
+target:
+  function: days_of
+  signature: "int days_of(const int *v, int n)"
+  params:
+    - {name: v, type: "const int *", description: "numbers"}
+    - {name: n, type: "int", description: "how many"}
+  returns:
+    type: int
+    description: "a number"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "the result has at most three digits"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/record.c]
+  headers: [include/record.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_record.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [days_of]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

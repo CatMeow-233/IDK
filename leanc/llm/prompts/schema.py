@@ -26,7 +26,7 @@ SCHEMA_RULES: tuple[str, ...] = (
     "tests.driver. No file may be both editable and protected.",
     f"verification.checks lists EXTRA CBMC checks; always enabled whatever the spec says: {', '.join(MANDATORY_CHECKS)}.",
     "verification.unwind must exceed the largest loop iteration count the harness allows (unwinding assertions "
-    "are checked: an insufficient bound yields UNKNOWN, never success); unwindset keys look like 'function.N'.",
+    "are checked: an insufficient bound yields UNKNOWN, never success); unwindset keys look like 'function.N' (a loop) or 'function' (its recursion).",
     "verification.input_bounds only documents the intended input ranges; no tool compares it with the harness, whose "
     "LEANC_ASSUMEs and other code decide the inputs.",
     f"gates is a subset of {list(DEFAULT_V1_GATES)}; the 'sanitizer' gate requires tests.driver and at least one "

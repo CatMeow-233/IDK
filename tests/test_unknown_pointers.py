@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-import json
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
+from clang_tree_support import syntax_tree
 from enum_operand_support import SOURCE, DirectRuns, enum_context
-from inductive_build_support import INDUCTIVE_HARNESS, TALLY, tally_context, tally_spec_data
+from inductive_outcome_support import inductive_outcome
 from library_model_support import models_text, symbol_table
 from record_layout_support import HARNESS, PLAIN_HEADER, layout_project, tally_source
 
@@ -16,19 +17,18 @@ from leanc.backends.cbmc.argv import SHOW_POINTS_TO_SETS
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.operand_conversions import operands_converted
 from leanc.backends.cbmc.output import PROPERTY_VIOLATED, interpret_output
-from leanc.backends.cbmc.program_inputs import prepare_inputs
 from leanc.backends.cbmc.unknown_pointers import (
     COMPUTED,
+    THROUGH_NO_OBJECT,
     UNKNOWN_POINTER_RULE_ID,
     UNKNOWN_POINTERS_DETAIL,
     lost_store,
     unknown_pointer_diagnostic,
     unknown_pointers,
 )
-from leanc.backends.inductive import run_inductive
 from leanc.backends.inductive.lost_accesses import LOST_WRITE
-from leanc.foundation.reasons import Reason
 from leanc.foundation.status import Outcome
+from leanc.rules.clang_nodes import Unit
 from leanc.rules.inserted_checks import NOT_NULL
 from leanc.rules.library_models import LOST_STORE
 
@@ -42,6 +42,7 @@ static void put(unsigned char *bytes, int at) { bytes[at] = 9; }
 static _Bool is_valid(const struct view *view) { return view->cell == first && view->count == 2; }
 static int opened(struct view *view, int **cell, int mode) { if (mode < 0) return -1; view->cell = first; *cell = first; return 0; }
 """
+COMPARISON = "return view->cell == first &&"
 CLAIM = "the store is lost"
 ANY_COUNT = "unsigned long n = nondet_ulong(); __CPROVER_assume(1 <= n && n <= 2); int nines[2] = {9, 9};"
 ROWS = f"{ANY_COUNT} int **row = malloc(n * sizeof *row); if (!row) return 0; for (int i = 0; i < 2 && i < n; i++) row[i] = first;"
@@ -276,7 +277,8 @@ def test_a_pointer_made_from_an_address_in_an_integer_is_reported(tmp_path, stat
 @pytest.mark.usefixtures("needs_clang", "needs_cbmc")
 @pytest.mark.parametrize("statements", KNOWN_OBJECTS)
 def test_a_store_through_an_assigned_pointer_is_seen(tmp_path, statements):
-    assert store_is_seen_and_pointers_reported(tmp_path, program(statements)) == (True, [])
+    without_a_comparison = program(statements).replace(COMPARISON, "return")
+    assert COMPARISON in DECLARATIONS and store_is_seen_and_pointers_reported(tmp_path, without_a_comparison) == (True, [])
 
 
 @pytest.mark.parametrize("targets", OF_THE_TARGETS)
@@ -300,12 +302,52 @@ READ_FROM_THE_HEAP = {
     ),
     "symex_dynamic::dynamic_object$1#2..next": "a pointer in a block of the heap (dynamic_object$1.next)",
     "put::1::link$object#1": "link in put()",
+    "byte_extract_little_endian(put::1::value!0@2#3..as, 0, signedbv[8]*)": "a pointer in value.as in put()",
+    "byte_extract_little_endian(put::1::value!0@2#3..as, 8, struct tag-n*)": "a pointer in value.as in put()",
+    "symex::invalid_object$122!0#1..card": THROUGH_NO_OBJECT,
 }
 
 
 @pytest.mark.parametrize("pointer", READ_FROM_THE_HEAP)
 def test_a_pointer_of_the_heap_is_named_by_what_the_program_says(pointer):
     assert unknown_pointers([{"Pointer": pointer, "PointsToSet": ["unknown"]}], []) == [READ_FROM_THE_HEAP[pointer]]
+
+
+REPORTED_TEXTS = """int snprintf(char *, unsigned long, const char *, ...); int puts(const char *);
+struct loan { const char *title; };
+int report(const struct loan *l, char *out) { return snprintf(out, 9, "%s;", l->title); }
+int shown(const struct loan *l) {
+    return puts(l->title); }
+"""
+
+
+@pytest.mark.parametrize("pointer, shown", [
+    ("(byte_extract_little_endian(l#2..loans, 16, struct tag-book*) + 2)", None),
+    ("snprintf::$tmp::tmp_if!0@1", "snprintf() in report.c"),
+    ("leanc_text_length::text!0@1 + 2", "puts() in report.c or snprintf() in report.c"),
+    ("puts::s!0@1", "puts() in report.c"),
+])
+def test_a_text_that_a_library_function_reads_is_named_by_the_calls_of_the_program(tmp_path, needs_clang, pointer, shown):
+    units = [Unit("report.c", syntax_tree(tmp_path, REPORTED_TEXTS, "report.c"))]
+    [found] = unknown_pointers([{"Pointer": pointer, "PointsToSet": ["unknown"]}], units)
+    without_places = re.sub(r"(?<=\.c):\d+", "", found)
+    assert without_places == f"a text that a library function reads: {shown}" if shown else "library" not in found
+
+
+@pytest.mark.parametrize("pointer, is_read_through_no_object", [
+    ("main::1::p$object!0@1#2..next", True),
+    ("main::1::p$object..parts[[0]]..bytes", True),
+    ("symex::invalid_object$1657!0", True),
+    ("symex::invalid_object$1657!0 + 1", True),
+    ("main::1::p!0@1..next", False),
+    ("symex_dynamic::dynamic_object$1#2..next", False),
+    ("(main::1::c!0@1 ? symex::invalid_object$1657!0 : main::1::p!0@1)", False),
+    ("cast(main::1::p$object!0@1..next, empty*)", False),
+])
+def test_a_pointer_read_through_no_object_can_be_left_out_only_where_no_condition_chooses_a_pointer(pointer, is_read_through_no_object):
+    message = {"Pointer": pointer, "PointsToSet": ["unknown"]}
+    assert len(unknown_pointers([message], [])) == len(unknown_pointers([message], None, through_no_object=False)) == 1
+    assert len(unknown_pointers([message], [], through_no_object=False)) == (0 if is_read_through_no_object else 1)
 
 
 def test_an_unknown_target_beside_an_object_counts_only_where_a_condition_can_choose_it():
@@ -349,6 +391,33 @@ def test_a_pointer_that_only_the_code_leaves_open_is_no_problem_of_the_harness(t
     assert result.details[APPROVED_FILE_PROBLEMS] == []
 
 
+COUNTED_WORDS = """#include "w.h"
+unsigned w_tally(const unsigned char *table, size_t count)
+{
+    static const unsigned char *found[2];
+    const unsigned char **words = {start};
+    size_t used = 0;
+    if (count > 1) {
+        words = found;
+        words[used++] = table;
+    }
+    unsigned total = 0;
+    for (size_t i = 0; i < used + {more}; i++)
+        total += words[i][0] == 0;
+    return total * 0 + (count ? table[0] : 0u);
+}
+"""
+
+
+@pytest.mark.usefixtures("needs_cbmc", "needs_layout_tools")
+@pytest.mark.parametrize("start, more, outcome", [("NULL", 0, Outcome.PASS), ("NULL", 1, Outcome.FAIL), ("found", 1, Outcome.FAIL)])
+def test_a_list_without_words_is_no_unknown_pointer(tmp_path, start, more, outcome):
+    source = COUNTED_WORDS.replace("{start}", start).replace("{more}", str(more))
+    result = run_cbmc(layout_project(tmp_path, source=source))
+    assert result.outcome is outcome and result.details[UNKNOWN_POINTERS_DETAIL] == [], result.summary
+    assert "pointers" not in result.details["argv"]
+
+
 LINKED = "struct w_node { unsigned char value; const struct w_node *next; };"
 VALUE_OF_THE_NEXT = """#include "w.h"
 unsigned w_tally(const unsigned char *table, size_t count)
@@ -371,18 +440,6 @@ def test_a_pointer_check_that_fails_only_through_the_harness_is_a_problem_of_the
     result = run_cbmc(layout_project(tmp_path, source=VALUE_OF_THE_NEXT, header=header, harness=harness))
     assert result.outcome is outcome and any("pointer_dereference" in item.id for item in result.failures) == bool(named), result.summary
     assert result.details[APPROVED_FILE_PROBLEMS] == [unknown_pointer_diagnostic([name]).message for name in named]
-
-
-def inductive_outcome(tmp_path, source: str, contract: dict, in_the_harness: str = ""):
-    tmp_path.mkdir(exist_ok=True)
-    path = tmp_path / "tally.c"
-    path.write_text(source, encoding="utf-8")
-    harness = (TALLY / "harness" / "return_only.c").read_text(encoding="utf-8").replace("{\n", f"{{\n{in_the_harness}", 1)
-    ctx = tally_context(
-        tmp_path, data=tally_spec_data(("tally_below",)), source=path, contracts=json.dumps({"loops": [contract]}), extra={INDUCTIVE_HARNESS: harness}
-    )
-    prepare_inputs(ctx, cbmc_limits(ctx), [], with_vacuity=False)
-    return run_inductive(ctx)
 
 
 @pytest.mark.usefixtures("needs_cbmc", "needs_toolchain")

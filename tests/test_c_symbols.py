@@ -80,7 +80,7 @@ def test_definition_rules(spec):
     assert {rule for rule, _ in found.values()} == {"SYMBOL_OVERRIDE"}
 
 
-@pytest.mark.parametrize("nm_type, kind", [("W", "weak definition"), ("V", "weak definition"), ("i", "indirect function")])
+@pytest.mark.parametrize("nm_type, kind", [("W", "weak definition"), ("V", "weak definition"), ("C", "common definition"), ("i", "indirect function")])
 def test_the_target_needs_one_strong_direct_definition(spec, nm_type, kind):
     rule, message = _messages(spec, [(TARGET, nm_type)])[TARGET]
     assert rule == "SYMBOL_OVERRIDE" and message.startswith(kind)

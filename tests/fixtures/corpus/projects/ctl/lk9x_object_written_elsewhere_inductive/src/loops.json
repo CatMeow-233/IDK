@@ -1,0 +1,1 @@
+{"loops": [{"file": "src/raise.c", "line": 7, "invariant": ["i >= 0 && i <= nights && guests == i"], "assigns": ["i", "guests"], "decreases": "nights - i"}]}

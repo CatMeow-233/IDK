@@ -20,6 +20,10 @@ NOT_PROVED_CLAUSES = "\\from, allocates and frees clauses, global and type invar
 MACHINE_MODEL_FACTS = "32-bit int, 64-bit long and pointers, signed char, little-endian"
 DUMP_MACHINE_DESCRIPTION = "clang -dumpmachine"
 ASSUMED_WITHOUT_PROOF = "ASSUMED WITHOUT PROOF and visible to the proof"
+ADMITTED_BY_THE_CORRECTIONS = (
+    f"{ASSUMED_WITHOUT_PROOF}, by Lean C's corrections of WP: a local variable that is not static and whose address the code "
+    "takes is no object before the call of its function"
+)
 UNDEFINED_LOGIC_READS_NOTHING = (
     "a predicate or logic function declared there without a definition and without a reads clause is taken not to depend "
     "on the memory its pointer arguments point to"
@@ -110,8 +114,8 @@ def assumed_property_statements(listing: dict, generated_clauses: list[str], war
         )
     if not statements and not generated_clauses:
         return [
-            f"{ASSUMED_WITHOUT_PROOF} (axioms, imported modules, admitted clauses, inline assembly, contracts of functions "
-            "without a body): none"
+            f"{ASSUMED_WITHOUT_PROOF}, beside that clause (axioms, imported modules, other admitted clauses, inline assembly, "
+            "contracts of functions without a body): none"
         ]
     return statements
 
@@ -142,6 +146,21 @@ def precondition_statement(target: str, witness: dict) -> str:
         f"precondition witnessed (evidence, not proof): the approved test cases {cases} call {target}(), every requires "
         f"clause that applies to their calls is true, and together they evaluate all {requires} (Frama-C's E-ACSL, in a "
         "separate gcc build of the test driver and the editable code)"
+    )
+
+
+def replay_statement(target: str, replay: dict) -> str:
+    if replay["calls"] == 0:
+        return f"the proof NOT compared with native runs ({replay['problem'] or 'no generated call returned'}); this does not block the pass"
+    sanitizers = (
+        f"AddressSanitizer and UndefinedBehaviorSanitizer reported nothing in {replay['calls_with_sanitizers']} such calls of a second build"
+        if replay["problem"] is None
+        else f"the calls did not run with AddressSanitizer and UndefinedBehaviorSanitizer ({replay['problem']})"
+    )
+    return (
+        f"the proof compared with native runs (evidence, not proof): {replay['calls']} generated calls of {target}() that satisfy every "
+        f"requires clause ended, {replay['doubt'] or 'no annotation that E-ACSL evaluates was false'} (in them it evaluated "
+        f"{replay['ensures_evaluated']} of the {replay['ensures']} ensures clauses of the approved contract), and {sanitizers}"
     )
 
 
@@ -189,7 +208,7 @@ def wp_assumptions(
     generated_clauses = details.get("library_functions_with_generated_clauses") or []
     why3_version = (details.get("why3_version") or "?").replace(WHY3_VERSION_PREFIX, "")
     statements = [
-        f"deductive proof with Frama-C {details.get('frama_c_version') or '?'} / WP (Why3 "
+        f"deductive proof with Frama-C {details.get('frama_c_version') or '?'} / WP with Lean C's corrections loaded (Why3 "
         f"{why3_version}; provers: {provers}; "
         f"{details.get('prover_timeout_s')} s per goal) of the approved ACSL contract of {target}() ({contracts}) "
         "for ALL inputs satisfying its preconditions - unbounded, no input-size or loop bound",
@@ -203,11 +222,13 @@ def wp_assumptions(
         f"{details.get('machdep')} ({MACHINE_MODEL_FACTS})",
         f"not proved although a protected header may state them: {NOT_PROVED_CLAUSES}",
         _assumed_contracts_scope(generated_clauses),
+        ADMITTED_BY_THE_CORRECTIONS,
         *assumed_property_statements(details["assumed_properties"], generated_clauses, details["other_warnings"]),
         "loop invariants, loop variants, assertions and helper-function contracts written in the editable sources "
         "are proof obligations (all proved), not assumptions",
         _non_vacuity_evidence(details.get("smoke_tests") or {}),
         precondition_statement(target, details["precondition_witness"]),
+        replay_statement(target, details["contract_replay"]),
         "the result concerns the C source as preprocessed and parsed by Frama-C with its own C library headers: the "
         "project text and the sizes it spells equal the build's, but the values of library macros (SOMAXCONN is 128 "
         "there and 4096 in glibc) and the width and signedness of library types (clock_t is an unsigned 32-bit type there "

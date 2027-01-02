@@ -1,0 +1,19 @@
+{
+ "loops": [
+  {
+   "file": "src/p.c",
+   "line": 6,
+   "invariant": [
+    "0 <= i",
+    "i <= n",
+    "0 <= k",
+    "k <= i"
+   ],
+   "assigns": [
+    "i",
+    "k"
+   ],
+   "decreases": "n - i"
+  }
+ ]
+}

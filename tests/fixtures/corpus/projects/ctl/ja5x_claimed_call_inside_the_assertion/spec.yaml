@@ -1,0 +1,39 @@
+leanc_spec: 1
+spec_id: case
+version: 1
+title: a case
+requirement: |
+  a case.
+language: {name: c, standard: c17}
+target:
+  function: count
+  signature: "int count(const int *a, int n)"
+  params: []
+  returns:
+    type: "int"
+    description: "result"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "as claimed"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/p.c]
+  headers: [include/t.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/bounded.c
+  unwind: 12
+  timeout_s: 200
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [count]
+gates: [compile, cbmc, inductive]

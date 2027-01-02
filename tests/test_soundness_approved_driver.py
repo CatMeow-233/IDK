@@ -17,6 +17,7 @@ SECOND_TEXT = "static int answer(void) { return 42; }\n"
 PROJECT = "@PROJECT@"
 TIME_DRIVER = "#include <unistd.h>\n" + DRIVER.replace("int n =", "puts(__DATE__ __TIME__ __TIMESTAMP__);\n    sleep(1);\n    int n =")
 BUILD_AND_COMPARISON_RUNS = 3
+RUNS_OF_THE_OWN_BUILD = 2
 PINNED_CLOCK_RUNS = 2
 ASSEMBLED = '__asm__(".section .rodata\\nwant: .incbin \\"{path}\\"\\n.previous");\nint main('
 NEXT_RUN = 'echo run >> "$0.runs"\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && object=$2; shift; done\n'
@@ -72,7 +73,7 @@ def test_the_driver_built_beside_the_editable_files_decides_a_failing_test(needs
 def test_a_driver_of_approved_files_only_passes(needs_clang, tmp_path, driver, sandbox):
     result = _tested(tmp_path, driver, sandbox=sandbox)
     assert result.outcome is Outcome.PASS, result.summary
-    compiled = BUILD_AND_COMPARISON_RUNS + (PINNED_CLOCK_RUNS if driver == TIME_DRIVER else 0)
+    compiled = BUILD_AND_COMPARISON_RUNS + RUNS_OF_THE_OWN_BUILD + (PINNED_CLOCK_RUNS if driver == TIME_DRIVER else 0)
     assert len([run for run in result.invocations if run.tool == "clang"]) == compiled
 
 

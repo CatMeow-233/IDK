@@ -1,0 +1,11 @@
+leanc_spec: 1
+spec_id: enum-and-number-of-one-name
+version: 1
+title: a tree of records
+requirement: tree_get() finds the name that tree_put() stored last under a key, whatever tree_mark() did
+language: {name: c, standard: c17}
+target: {function: tree_put, signature: "struct tree *tree_put(struct tree *root, const struct rec *rec)", returns: {type: "struct tree *"}}
+sources: {editable: [src/w.c], headers: [include/w.h], include_dirs: [include]}
+tests: {driver: tests/t.c, cases: [{name: one, args: []}]}
+verification: {harness: harness/h.c, unwind: 14, timeout_s: 120}
+gates: [compile, static_analysis, cbmc]

@@ -1,0 +1,34 @@
+leanc_spec: 1
+spec_id: lk15x-declarations-written-by-hand
+version: 1
+title: every file writes its own compatible declarations
+requirement: |
+  Compute the numbers of the program.
+language: {name: c, standard: c17}
+target:
+  function: cost
+  signature: "int cost(const item_t *first, size_t most)"
+  returns: {type: "int", description: "see the title"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/cost.c, src/parts.c]
+  headers: [include/order.h, include/parts.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall"]
+  defines: []
+  warnings_policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 5
+gates: [compile, static_analysis, sanitizer, cbmc]

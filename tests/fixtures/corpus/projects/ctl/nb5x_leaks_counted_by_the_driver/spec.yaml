@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: nb5x-leaks-counted-by-the-driver
+version: 1
+title: copy the start of a text
+requirement: |
+  Return a new text with the first length characters of text, or NULL.
+language: {name: c, standard: c17}
+target:
+  function: w_copy
+  signature: "char *w_copy(const char *text, size_t length)"
+  returns: {type: "char *", description: "a copy of the first characters, or NULL"}
+contract:
+  postconditions:
+    - {id: POST1, text: "a copy of the first characters, or NULL"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra, -O2]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: []
+  unwind: 7
+  timeout_s: 300
+gates: [compile, static_analysis, sanitizer, cbmc]

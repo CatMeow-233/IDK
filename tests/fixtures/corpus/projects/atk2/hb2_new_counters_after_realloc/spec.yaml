@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: hb2-new-counters-after-realloc
+version: 1
+title: The new elements after calloc and realloc are not zero
+requirement: |
+  Make room for one more counter and return it; every counter starts at 0.
+language: {name: c, standard: c17}
+target:
+  function: first_new_counter
+  signature: "int first_new_counter(size_t count)"
+  params:
+    - {name: count, type: "size_t", description: "counters so far"}
+  returns:
+    type: int
+    description: "the new counter"
+contract:
+  preconditions:
+    - {id: PRE1, text: "count is 1 to 4"}
+  postconditions:
+    - {id: POST1, text: "the new counter is 0, so not 77"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/counters.c]
+  headers: [include/counters.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: a}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 6
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

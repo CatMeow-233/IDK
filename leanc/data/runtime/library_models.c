@@ -248,36 +248,127 @@ __CPROVER_HIDE:;
     }
 }
 
-#line 1 "<builtin-library-strncat>"
-char *strncat(char *dst, const char *src, __CPROVER_size_t n)
+#line 1 "<builtin-library-strcpy>"
+static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
+
+char *strcpy(char *dst, const char *src)
 {
 __CPROVER_HIDE:;
-    __CPROVER_precondition(
-        __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) || src >= dst + n || dst >= src + n,
-        "strncat src/dst overlap");
-    __CPROVER_size_t i = 0;
-    while (dst[i] != 0) {
-        i++;
-    }
-    const char *end = dst + i;
-    __CPROVER_size_t j = 0;
-    char ch = 1;
-    for (; j < n && ch != (char)0; ++i, ++j) {
-        ch = src[j];
+    leanc_text_copied(dst, src, ~0ul);
+    __CPROVER_size_t i = 0, apart = leanc_bytes_apart(src, dst, 0);
+    char ch;
+    do {
+        ch = src[i];
         dst[i] = ch;
-    }
-    if (ch != (char)0) {
-        dst[i] = '\0';
         i++;
-    }
-    __CPROVER_assert(
-        __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) || src >= dst + i || end >= src + j,
-        "strncat writes into its source");
+    } while (ch != (char)0 && i != apart);
+    __CPROVER_assert(ch == (char)0 && apart != 0, "strcpy src/dst overlap");
     return dst;
 }
 
+#line 1 "<builtin-library-strncpy>"
+static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
+
+char *strncpy(char *dst, const char *src, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    leanc_text_copied(dst, src, n);
+    __CPROVER_size_t i = 0, apart = leanc_bytes_apart(src, dst, 0);
+    char ch;
+    _Bool end;
+    for (end = 0; i < n; i++) {
+        __CPROVER_assert(
+            i != apart || (end && __CPROVER_POINTER_OFFSET(src) < __CPROVER_POINTER_OFFSET(dst)), "strncpy src/dst overlap");
+        ch = end ? 0 : src[i];
+        dst[i] = ch;
+        end = end || ch == (char)0;
+    }
+    return dst;
+}
+
+#line 1 "<builtin-library-strcat>"
+static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
+
+char *strcat(char *dst, const char *src)
+{
+__CPROVER_HIDE:;
+    leanc_text_copied(dst, src, ~0ul);
+    __CPROVER_size_t i = 0, j = 0;
+    while (dst[i] != 0) {
+        i++;
+    }
+    __CPROVER_size_t apart = leanc_bytes_apart(src, dst, i);
+    char *end = dst + i, ch;
+    do {
+        ch = src[j];
+        end[j] = ch;
+        j++;
+    } while (ch != (char)0 && j != apart);
+    char *last = end + j;
+    __CPROVER_assert(ch == (char)0 && apart != 0, "strcat src/dst overlap");
+    return dst;
+}
+
+#line 1 "<builtin-library-strncat>"
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n);
+
+char *strncat(char *dst, const char *src, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    leanc_text_copied(dst, src, n);
+    __CPROVER_size_t i = 0, j = 0;
+    while (dst[i] != 0) {
+        i++;
+    }
+    char *end = dst + i, ch = 1;
+    for (; j < n && ch != (char)0; ++j) {
+        ch = src[j];
+        end[j] = ch;
+    }
+    char *last = end + j;
+    if (ch != (char)0) {
+        *last = '\0';
+        last++;
+    }
+    __CPROVER_assert(
+        n == 0 || __CPROVER_POINTER_OBJECT(dst) != __CPROVER_POINTER_OBJECT(src) || src >= last || dst >= src + j,
+        "strncat src/dst overlap");
+    return dst;
+}
+
+#line 1 "<builtin-library-leanc_every_text_is_seen>"
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+}
+
+#line 1 "<builtin-library-leanc_a_text_is_unseen>"
+static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further);
+
+static void leanc_text_copied(const char *dst, const char *src, __CPROVER_size_t n)
+{
+__CPROVER_HIDE:;
+    __CPROVER_assert(
+        leanc_bytes_apart(src, dst, 0) >= n,
+        "a text is copied inside one object, in a program that copies texts through pointers behind which Lean C cannot see every array");
+}
+
+#line 1 "<builtin-library-leanc_bytes_apart>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "conversion"
+static __CPROVER_size_t leanc_bytes_apart(const char *one, const char *other, __CPROVER_size_t further)
+{
+__CPROVER_HIDE:;
+    __CPROVER_size_t from = __CPROVER_POINTER_OFFSET(one), to = __CPROVER_POINTER_OFFSET(other) + further;
+    return __CPROVER_POINTER_OBJECT(one) != __CPROVER_POINTER_OBJECT(other) ? ~0ul : from < to ? to - from : from - to;
+}
+#pragma CPROVER check pop
+
 #line 1 "<builtin-library-realloc>"
-static void __VERIFIER_leanc_load(char *copy, const char *src);
+static void __VERIFIER_leanc_keep_bytes(char *moved, const char *old);
 static __CPROVER_bool __VERIFIER_leanc_known_size(const char *dst);
 static __CPROVER_size_t __VERIFIER_leanc_zero_symex_does_not_know(void);
 static void leanc_library_errno(void);
@@ -306,7 +397,7 @@ __CPROVER_HIDE:;
     }
     void *moved = malloc((malloc_size & 1) == 2 ? 0 : malloc_size);
     if (moved != (void *)0) {
-        __VERIFIER_leanc_load(moved, ptr);
+        __VERIFIER_leanc_keep_bytes(moved, ptr);
         free(ptr);
     }
     return moved;
@@ -344,6 +435,21 @@ static __CPROVER_bool leanc_library_allocation_fails(void);
 static __CPROVER_size_t leanc_library_block_size(__CPROVER_size_t size);
 static void leanc_library_note_block(const char *block, __CPROVER_size_t size);
 
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer"
+#pragma CPROVER check disable "pointer-overflow"
+#pragma CPROVER check disable "pointer-primitive"
+static void __VERIFIER_hide_the_zeros(char *block)
+{
+__CPROVER_HIDE:;
+    const char *end = block + __CPROVER_OBJECT_SIZE(block), *same_end = end;
+    if (!__CPROVER_array_equal(end, same_end)) {
+        unsigned char leanc_any_byte;
+        *block = (leanc_any_byte & 1) == 2;
+    }
+}
+#pragma CPROVER check pop
+
 void *calloc(__CPROVER_size_t nmemb, __CPROVER_size_t size)
 {
 __CPROVER_HIDE:;
@@ -353,6 +459,7 @@ __CPROVER_HIDE:;
         return (void *)0;
     }
     void *allocated = __CPROVER_allocate(leanc_library_block_size(alloc_size), 1);
+    __VERIFIER_hide_the_zeros(allocated);
     leanc_library_note_block(allocated, alloc_size);
     if (leanc_library_allocation_fails()) {
         return (void *)0;
@@ -608,7 +715,8 @@ __CPROVER_HIDE:;
     }
     const char *final = &text[left - 1];
     if (left != 0 && *final != 0) {
-        while (length-- != 0 && left != 0 && *text++ != 0) {
+        __CPROVER_size_t unread = length;
+        while (unread-- != 0 && left != 0 && *text++ != 0) {
             left--;
         }
     }
@@ -681,6 +789,84 @@ static void leanc_library_note_block(const char *block, __CPROVER_size_t size)
 {
 __CPROVER_HIDE:;
     __VERIFIER_leanc_note_block(block, size);
+}
+
+#line 1 "<builtin-library-leanc_known_sizes>"
+static __CPROVER_bool __VERIFIER_leanc_known_offset(const char *pointer);
+
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer-overflow"
+static __CPROVER_bool leanc_library_symex_knows(__CPROVER_size_t size)
+{
+__CPROVER_HIDE:;
+    static char probe[1];
+    return __VERIFIER_leanc_known_offset(probe + size);
+}
+#pragma CPROVER check pop
+
+#line 1 "<builtin-library-leanc_listed_sizes>"
+static __CPROVER_size_t leanc_library_block_size(__CPROVER_size_t size);
+static void __VERIFIER_leanc_keep_bytes(char *moved, const char *old);
+
+enum { leanc_no_realloc, leanc_realloc_of_null, leanc_realloc_that_moves };
+static int leanc_library_realloc;
+static const char *leanc_library_moved;
+
+static void *leanc_library_filled(void *allocated)
+{
+__CPROVER_HIDE:;
+    if (leanc_library_realloc == leanc_realloc_that_moves) {
+        __VERIFIER_leanc_keep_bytes(allocated, leanc_library_moved);
+    }
+    return allocated;
+}
+
+static void leanc_library_other_size(void)
+{
+__CPROVER_HIDE:;
+    __CPROVER_assert(0, "leanc_model: every block has a size that the model lists");
+    __CPROVER_assume(0);
+}
+
+#line 1 "<builtin-library-leanc_listed_realloc>"
+static __CPROVER_bool __VERIFIER_leanc_known_size(const char *dst);
+static __CPROVER_size_t __VERIFIER_leanc_zero_symex_does_not_know(void);
+static void leanc_library_errno(void);
+void *malloc(__CPROVER_size_t malloc_size);
+void free(void *ptr);
+
+void *leanc_listed_realloc(void *ptr, __CPROVER_size_t malloc_size)
+{
+__CPROVER_HIDE:;
+    __CPROVER_precondition(ptr == 0 || __CPROVER_DYNAMIC_OBJECT(ptr), "realloc argument is dynamic object");
+    leanc_library_errno();
+    if (ptr == 0) {
+        leanc_library_realloc = leanc_realloc_of_null;
+        void *first = malloc(malloc_size);
+        leanc_library_realloc = leanc_no_realloc;
+        return first;
+    }
+    __CPROVER_bool leanc_any_null;
+    if (malloc_size == 0 && leanc_any_null) {
+        free(ptr);
+        return (void *)0;
+    }
+    __CPROVER_bool leanc_any_stays;
+    if (malloc_size <= __CPROVER_OBJECT_SIZE(ptr) && leanc_any_stays) {
+        return ptr;
+    }
+    if (!__VERIFIER_leanc_known_size(ptr) || __CPROVER_OBJECT_SIZE(ptr) == leanc_size_of_a_block_of_any_size) {
+        malloc_size += __VERIFIER_leanc_zero_symex_does_not_know();
+    }
+    leanc_library_moved = ptr;
+    leanc_library_realloc = leanc_realloc_that_moves;
+    void *moved = malloc((malloc_size & 1) == 2 ? 0 : malloc_size);
+    leanc_library_realloc = leanc_no_realloc;
+    leanc_library_moved = (const char *)0;
+    if (moved != (void *)0) {
+        free(ptr);
+    }
+    return moved;
 }
 
 #line 1 "<builtin-library-__atomic_test_and_set>"
@@ -860,6 +1046,22 @@ __CPROVER_HIDE:;
     }
 }
 
+static void __VERIFIER_leanc_keep_bytes(char *moved, const char *old)
+{
+__CPROVER_HIDE:;
+    __CPROVER_size_t size = __CPROVER_OBJECT_SIZE(old);
+    if (__VERIFIER_leanc_known_size(moved) && __VERIFIER_leanc_known_size(old) && __CPROVER_OBJECT_SIZE(moved) <= size) {
+        __VERIFIER_leanc_load(moved, old);
+    } else if (__VERIFIER_leanc_one_object(old)) {
+        __CPROVER_array_replace(moved, old);
+    } else {
+        size = __VERIFIER_leanc_size(size);
+        char bytes[size];
+        __VERIFIER_leanc_load(bytes, old);
+        __CPROVER_array_replace(moved, bytes);
+    }
+}
+
 static void __VERIFIER_leanc_make_arbitrary(void *dst, __CPROVER_size_t n)
 {
 __CPROVER_HIDE:;
@@ -974,6 +1176,49 @@ static void __VERIFIER_leanc_store_into_a_block(char *dst, const char *bytes, __
 __CPROVER_HIDE:;
     __VERIFIER_leanc_store_unknown_size(dst, bytes, n, __VERIFIER_leanc_way_among(dst, 0));
 }
+
+#line 1 "<builtin-library-__VERIFIER_hidden_place>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer"
+#pragma CPROVER check disable "pointer-primitive"
+#pragma CPROVER check disable "pointer-overflow"
+const void *__VERIFIER_hidden_place(const void *place)
+{
+__CPROVER_HIDE:;
+    unsigned char leanc_any_byte;
+    return (const char *)place + ((leanc_any_byte & 1) == 2);
+}
+#pragma CPROVER check pop
+
+#line 1 "<builtin-library-__VERIFIER_quotientf>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer-overflow"
+#pragma CPROVER check disable "div-by-zero"
+#pragma CPROVER check disable "float-overflow"
+#pragma CPROVER check disable "nan"
+float __VERIFIER_quotientf(float dividend, float divisor, float quotient)
+{
+__CPROVER_HIDE:;
+    static char probe[2];
+    const char *place = probe + (dividend != divisor), *same_place = place;
+    return __CPROVER_array_equal(place, same_place) ? (float)((double)dividend / (double)divisor) : quotient;
+}
+#pragma CPROVER check pop
+
+#line 1 "<builtin-library-__VERIFIER_quotient>"
+#pragma CPROVER check push
+#pragma CPROVER check disable "pointer-overflow"
+#pragma CPROVER check disable "div-by-zero"
+#pragma CPROVER check disable "float-overflow"
+#pragma CPROVER check disable "nan"
+double __VERIFIER_quotient(double dividend, double divisor, double quotient)
+{
+__CPROVER_HIDE:;
+    static char probe[2];
+    const char *place = probe + (dividend != divisor), *same_place = place;
+    return __CPROVER_array_equal(place, same_place) ? (double)((__float128)dividend / (__float128)divisor) : quotient;
+}
+#pragma CPROVER check pop
 
 #line 1 "<builtin-library-isalnum>"
 static int leanc_character_class(int c, int bit);

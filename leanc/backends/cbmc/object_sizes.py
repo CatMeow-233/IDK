@@ -4,6 +4,7 @@ import re
 import sys
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
+from enum import Enum
 from math import prod
 from typing import Any
 
@@ -12,10 +13,12 @@ from leanc.backends.cbmc.symbol_records import BIT_FIELD_TYPE, COMPLEX_TYPE, REC
 from leanc.backends.cbmc.symbol_table import (
     CODE_TYPE_ID, CPROVER_PREFIX, IDENTIFIER_KEY, SOURCE_LOCATION_KEY, SYMBOL_EXPRESSION_ID, SymbolTable, named_sub, node_id,
 )
+from leanc.rules.inserted_checks import INSERTED_PREFIX
 from leanc.rules.library_models import MOVING_ALLOCATOR, OWN_ALLOCATORS
+from leanc.rules.named_arrays import ELEMENT_FITS
 from leanc.rules.record_layout import BITS_PER_BYTE
 
-__all__ = ["ALLOCATORS", "CBMC_LONGEST_FLATTENED_ARRAY", "ObjectSizes", "object_sizes"]
+__all__ = ["ALLOCATORS", "CBMC_LONGEST_FLATTENED_ARRAY", "BlocksOfAnySize", "ObjectSizes", "blocks_of_any_size", "object_sizes"]
 
 CBMC_LONGEST_FLATTENED_ARRAY = 1000
 HEAP_ALLOCATORS = OWN_ALLOCATORS | {MOVING_ALLOCATOR}
@@ -26,12 +29,14 @@ FIRST_SIZE_ARGUMENT = {MOVING_ALLOCATOR: 1}
 SIZEOF_TYPE_KEY = "#c_sizeof_type"
 CONSTANT_ID = "constant"
 ADDRESS_ID = "address_of"
-SIDE_EFFECT_ID = "side_effect"
+SIDE_EFFECT_ID, STATEMENT_EXPRESSION = "side_effect", "statement_expression"
+OF_LEAN_C = (INSERTED_PREFIX, "__VERIFIER_", "__CPROVER_assert")
+SIZES_OF_LEAN_C = frozenset({ELEMENT_FITS})
 COMPOUND_LITERAL_ID = "compound_literal"
 ALLOCATE_STATEMENT = "allocate"
 STRUCT_TAG = "struct_tag"
 EQUAL_PARTS = SEQUENCE_TYPES | {COMPLEX_TYPE}
-BOOL_TYPE = "c_bool"
+BOOL_TYPE, POINTER_TYPE = "c_bool", "pointer"
 MORE_THAN_A_BYTE = 2
 LONGEST_NUMBER = 8
 TYPES_WITHOUT_AN_OBJECT = frozenset({CODE_TYPE_ID, "bool", "empty", "struct"})
@@ -58,6 +63,12 @@ class ObjectSizes:
     long_elements_stay: bool = False
 
 
+class BlocksOfAnySize(Enum):
+    NONE = 0
+    WITHOUT_POINTERS = 1
+    WITH_POINTERS = 2
+
+
 def _parts(node: Any) -> list[Any]:
     return operands(node) + [part for key, part in (node.get("namedSub") or {}).items() if key != SOURCE_LOCATION_KEY]
 
@@ -75,7 +86,14 @@ def _keeps_its_sizes(call: list[Any], own_sizes: Collection[str]) -> bool:
     function = node_id(named_sub(call[0], IDENTIFIER_KEY)) if len(call) > 1 else None
     if function not in own_sizes:
         return False
-    return function in ALLOCATORS or all(node_id(node) != SIDE_EFFECT_ID for argument in call[1:] for node in _nodes(argument))
+    return function in ALLOCATORS or not any(_may_pass_a_size_on(node) for argument in call[1:] for node in _nodes(argument))
+
+
+def _may_pass_a_size_on(node: Any) -> bool:
+    if node_id(node) != SIDE_EFFECT_ID or node_id(named_sub(node, "statement")) == STATEMENT_EXPRESSION:
+        return False
+    target = str(node_id(named_sub(operands(node)[0], IDENTIFIER_KEY)) if operands(node) else "")
+    return not target.rpartition("::")[2].startswith(OF_LEAN_C)
 
 
 def _measured_types(value: Any, own_sizes: Collection[str] = ()) -> list[Any]:
@@ -100,7 +118,7 @@ def _members(types: TypeSizes, node: Any) -> list[Any]:
         return operands(node)
     if node_id(node) not in RECORD_TAG_TYPES:
         return []
-    return [named_sub(member, "type") for member in operands(named_sub(types.resolved(node), "components"))]
+    return [named_sub(member, "type") for member in types.components(types.resolved(node))]
 
 
 def _has_inner_bit_fields(types: TypeSizes, node: Any, outer: int = 0) -> bool:
@@ -211,7 +229,7 @@ def _cut_record(types: TypeSizes, node: Any, *, is_block: bool) -> tuple[str, st
     while node_id(node) in SEQUENCE_TYPES:
         node = operands(node)[0]
     size = _bytes(types, node)
-    if size == UNKNOWN_SIZE:
+    if size == UNKNOWN_SIZE or (total == UNKNOWN_SIZE and types.shifted_bit_fields(node)):
         return ANY_STORE
     return ALWAYS if total == UNKNOWN_SIZE else where, _cuts(types, node, f"(at % {size})") if _members(types, node) else ""
 
@@ -235,6 +253,24 @@ def _allocations(value: Any) -> Iterator[tuple[list[Any], bool]]:
     for node in _nodes(value):
         if node_id(named_sub(node, "statement")) == ALLOCATE_STATEMENT:
             yield operands(node)[:1], False
+
+
+def _holds_a_pointer(types: TypeSizes, node: Any) -> bool:
+    return node_id(node) == POINTER_TYPE or any(_holds_a_pointer(types, member) for member in _members(types, node))
+
+
+def blocks_of_any_size(tables: Iterable[SymbolTable]) -> BlocksOfAnySize:
+    sizes_are_open, elements = False, []
+    for table in tables:
+        types = TypeSizes(table)
+        for symbol in table.values():
+            if symbol.is_type or symbol.name.startswith(CPROVER_PREFIX):
+                continue
+            elements += [_holds_a_pointer(types, node) for node in _measured_types(symbol.value_node, SIZES_OF_LEAN_C)]
+            sizes_are_open |= any(is_ours and (not sizes or prod(map(_constant, sizes)) >= UNKNOWN_SIZE) for sizes, is_ours in _allocations(symbol.value_node))
+    if not sizes_are_open:
+        return BlocksOfAnySize.NONE
+    return BlocksOfAnySize.WITH_POINTERS if any(elements) else BlocksOfAnySize.WITHOUT_POINTERS
 
 
 def _moved_types(value: Any) -> list[Any]:
@@ -274,7 +310,7 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
             if symbol.type_id in SEQUENCE_TYPES | RECORD_TAG_TYPES:
                 elements.append(_element(types, symbol.type_node))
             elements += [_element(types, node) for node in [*literals, *_addressed_objects(parts)]]
-            measured = _measured_types(value, (ALLOCATORS | WRITERS) - defined)
+            measured = _measured_types(value, (ALLOCATORS | WRITERS) - defined | SIZES_OF_LEAN_C)
             whole = [node for node in (symbol.type_node, *literals) if node_id(node) in RECORD_TAG_TYPES]
             measured_elements += [_array_element(types, node) for node in measured]
             moved += [_array_element(types, node) for node in _moved_types(value)]
@@ -288,7 +324,7 @@ def object_sizes(tables: Iterable[SymbolTable]) -> ObjectSizes:
             cut_records.update(_cut_record(types, node, is_block=True) for node in measured)
             whole = [node for node in whole if _bytes(types, node) != UNKNOWN_SIZE and not _has_longer_parts(types, node)]
             lossy_places.update((_bytes(types, node), _lossy_places(types, node)) for node in whole)
-    if UNKNOWN_SIZE in blocks:
+    if max(blocks) >= UNKNOWN_SIZE:
         block_elements += measured_elements
     every_named_object_fits = max(named) <= CBMC_LONGEST_FLATTENED_ARRAY
     longest_block_element = _longest(block_elements, UNKNOWN_SIZE - 1)

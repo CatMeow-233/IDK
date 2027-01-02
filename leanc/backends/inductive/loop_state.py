@@ -9,7 +9,6 @@ from leanc.foundation.models import Location
 from leanc.foundation.reasons import Reason
 from leanc.lang.clang_ast import KIND_KEY, NAME_KEY, PLACE_KEY, VAR_DECL
 from leanc.rules.clang_nodes import PARAMETER_DECL, Unit
-from leanc.rules.loop_callees import functions_loops_may_run
 
 __all__ = ["LOOP_STATE_DETAIL", "unchecked_loop_state"]
 
@@ -64,8 +63,7 @@ def _skipped_objects(units: Iterable[Unit]) -> Iterator[Place]:
                 yield Location(file=file, line=line), SKIPPED_OBJECT.format(variable=node[NAME_KEY])
 
 
-def unchecked_loop_state(table: SymbolTable, units: Sequence[Unit], with_loops: Collection[str]) -> BuildProblem | None:
-    run_by_loops = functions_loops_may_run(units, with_loops)
+def unchecked_loop_state(table: SymbolTable, units: Sequence[Unit], run_by_loops: Collection[str]) -> BuildProblem | None:
     found = sorted((*_in_callees(table, run_by_loops), *_skipped_objects(units)), key=lambda item: (item[0].short(), item[1]))
     if not found:
         return None

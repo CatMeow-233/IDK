@@ -134,8 +134,8 @@ def test_replayed_vacuity_outputs(tmp_path, silent_gcc):
 
 def test_vacuity_run_timeout_is_timeout(tmp_path):
     ok = (FIX / "json" / "arr_get_ok.verify.json").read_text()
-    ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get", timeout_s=1)
-    _fake_tools(ctx, cbmc=_fake_cbmc_by_mode(tmp_path, ok, "exec sleep 30"))
+    ctx = make_cbmc_project(tmp_path, src="arr_get_ok", harness="arr_get_harness", function="arr_get", timeout_s=3)
+    _fake_tools(ctx, cbmc=_fake_cbmc_by_mode(tmp_path, ok, "while :; do :; done"))
     res = run_cbmc(ctx)
     assert res.outcome is Outcome.TIMEOUT and res.status is Status.TIMEOUT
     assert "vacuity run" in res.summary and "timed out" in res.summary
@@ -143,8 +143,9 @@ def test_vacuity_run_timeout_is_timeout(tmp_path):
         DIVERGENCE_PREPROCESS_RUNS + CLANG_PREPROCESS_RUNS + SYMBOL_TABLE_RUNS + IMPLICIT_INT_RUNS + OPERAND_TREE_RUNS
         + RECORD_LAYOUT_RUNS + APPROVED_TEXT_RUNS
     )
-    assert [i.timed_out for i in res.invocations] == [False] * (frontend_runs + PROPERTY_LIST_RUNS + 1) + [True]
-    assert res.details["vacuity"]["status"] == "skipped"
+    whole_and_sliced = [True, True]
+    assert [i.timed_out for i in res.invocations] == [False] * (frontend_runs + PROPERTY_LIST_RUNS + 1) + whole_and_sliced
+    assert res.details["vacuity"]["status"] == "skipped" and not res.details["notes"]
 
 
 def test_vacuity_run_garbage_is_error(tmp_path):

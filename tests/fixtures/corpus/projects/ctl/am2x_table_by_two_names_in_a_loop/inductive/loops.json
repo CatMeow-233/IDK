@@ -1,0 +1,18 @@
+{
+ "loops": [
+  {
+   "file": "src/w.c",
+   "line": 7,
+   "invariant": [
+    "0 <= i",
+    "i <= n",
+    "steps == i"
+   ],
+   "assigns": [
+    "i",
+    "steps"
+   ],
+   "decreases": "n - i"
+  }
+ ]
+}

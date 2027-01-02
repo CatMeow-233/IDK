@@ -1,0 +1,48 @@
+leanc_spec: 1
+spec_id: lc21x-level-in-two-bytes
+version: 1
+title: A bit-field in two bytes, and an assigns clause with all of them
+requirement: |
+  Count the bytes up to 9 and set the level to 240 when a prefix of them had the expected checksum.
+language: {name: c, standard: c17}
+target:
+  function: scan
+  signature: "void scan(union marks *s, const uint8_t *data, int n, const uint8_t *want)"
+  params:
+    - {name: s, type: "union marks *", description: "the state"}
+    - {name: data, type: "const uint8_t *", description: "bytes"}
+    - {name: n, type: "int", description: "number of bytes"}
+    - {name: want, type: "const uint8_t *", description: "the expected checksum"}
+  returns:
+    type: void
+    description: "nothing"
+contract:
+  preconditions:
+    - {id: PRE1, text: "all pointers are valid"}
+  postconditions:
+    - {id: POST1, text: "at most nine steps are counted"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/scan.c]
+  headers: [include/scan.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: block
+tests:
+  driver: tests/test_scan.c
+  cases:
+    - {name: a, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/bounded.c
+  unwind: 8
+  timeout_s: 240
+inductive:
+  harness: harness/inductive.c
+  contracts: inductive/loops.json
+  functions: [scan]
+gates: [compile, static_analysis, sanitizer, cbmc, inductive]

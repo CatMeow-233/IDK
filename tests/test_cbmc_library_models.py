@@ -110,11 +110,20 @@ def _model_runs(result: StageResult) -> dict[str, bool]:
 
 
 def test_a_program_without_such_a_call_gives_cbmc_the_same_input_as_before(tmp_path, needs_cbmc, needs_dwarfdump):
-    result = _verified(tmp_path, "char copy[5];\n    strcpy(copy, text);\n    return strlen(copy) > 2;")
+    result = _verified(tmp_path, "const char *last = strrchr(text, text[0]);\n    return strlen(last) > 2;")
     assert result.outcome is Outcome.PASS, result.summary
     assert result.details["library_models"] == NO_LIBRARY_MODELS and not _library_unit(tmp_path).exists()
     assert _model_runs(result) == {"verify": False, "vacuity": False, "coverage": False}
     assert not any(OWN_MODELS_TEXT in line for line in result.details["assumptions"])
+
+
+def test_a_text_copied_over_itself_is_shown_at_the_call(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _verified(tmp_path, "char copy[9] = \"abc\";\n    strcpy(copy + 1, copy);\n    return copy[0] != 0;")
+    [failure] = result.failures
+    line = (tmp_path / "proj" / SOURCE_FILE).read_text().split("\n").index("    strcpy(copy + 1, copy);") + 1
+    assert (failure.description, failure.location.file, failure.location.line) == ("strcpy src/dst overlap", SOURCE_FILE, line)
+    assert [found.rule_id for found in result.diagnostics if found.location == failure.location] == ["precondition_instance"]
+    assert "A precondition of a C library function" in failure.explanation and "unwind" not in result.summary
 
 
 def test_code_that_reads_the_sign_only_passes_with_the_own_model(tmp_path, needs_cbmc, needs_dwarfdump):

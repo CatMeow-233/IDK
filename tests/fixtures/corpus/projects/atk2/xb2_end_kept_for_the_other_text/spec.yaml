@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: xb2-end-kept-for-the-other-text
+version: 1
+title: read one of two numbers
+requirement: |
+  Return one of the two one-digit numbers and set the first end pointer only.
+language: {name: c, standard: c17}
+target:
+  function: w_first
+  signature: "int w_first(const char lines[2][4], char *ends[2])"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the first end pointer is set and the second one is not"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, cbmc]

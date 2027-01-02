@@ -1,0 +1,31 @@
+leanc_spec: 1
+spec_id: xa1-tag-behind-a-copied-pointer
+version: 1
+title: name a job
+requirement: |
+  Store the text as the name of the job and its length as the number of bytes used.
+language: {name: c, standard: c17}
+target:
+  function: w_name
+  signature: "void w_name(struct w_job *job, const char *text)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the length is at most seven"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  warnings_policy: report
+static_analysis:
+  policy: report
+verification:
+  harness: harness/h.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 14
+  timeout_s: 300
+gates: [compile, cbmc]

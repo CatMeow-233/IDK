@@ -1,0 +1,37 @@
+leanc_spec: 1
+spec_id: hb7-mask-grown-without-zeros
+version: 1
+title: A mask that forgets to clear its new part
+requirement: |
+  Make a mask longer; the new places are free (0).
+language: {name: c, standard: c17}
+target:
+  function: mask_grow
+  signature: "int mask_grow(struct mask *m, size_t size)"
+  returns: {type: "int", description: "0 when memory runs out"}
+contract:
+  postconditions:
+    - {id: POST1, text: "see the harness"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/m.c]
+  headers: [include/m.h]
+  include_dirs: [include]
+compile:
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 4
+  timeout_s: 90
+gates: [compile, static_analysis, sanitizer, cbmc]

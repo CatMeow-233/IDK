@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from leanc.backends.cbmc.library_models import MEMORY_HELPER_PREFIX
 from leanc.backends.cbmc.output import CBMC_JSON
 from leanc.backends.cbmc.symbol_table import CPROVER_PREFIX, LINK_RENAME_RE
+from leanc.backends.cbmc.unknown_pointers import has_a_check
 from leanc.backends.counterexample.locations import is_cprover_pseudo_file, relative_file
 from leanc.foundation.errors import JSON_LOAD_ERRORS
 from leanc.foundation.models import Location
@@ -128,6 +129,7 @@ class StandIn:
 class SymexListing:
     stand_ins: dict[str, StandIn]
     steps: tuple[Step, ...]
+    messages: tuple[dict, ...] = ()
 
     def _unresolved(self, name: str, function: str | None) -> dict[str, StandIn]:
         same = {full: found for full, found in self.stand_ins.items() if _without_scopes(full) == name}
@@ -184,13 +186,14 @@ def _is_known_object(target: str) -> bool:
     return target.startswith(OBJECT) and not target.startswith(NUMBER_AS_ADDRESS) and STAND_IN_RE.search(target) is None
 
 
-def _stand_ins(messages: list) -> dict[str, StandIn]:
+def _stand_ins(messages: list, checked: Collection[str]) -> dict[str, StandIn]:
     stand_ins: dict[str, StandIn] = defaultdict(StandIn)
     for message in messages:
         if TARGETS_KEY not in message:
             continue
         pointer, value = message[POINTER_KEY], message[VALUE_KEY]
-        is_resolved = all(map(_is_known_object, message[TARGETS_KEY]))
+        targets = message[TARGETS_KEY]
+        is_resolved = all(map(_is_known_object, targets)) or (len(checked) > 0 and has_a_check(pointer, targets, checked))
         for name in STAND_IN_RE.findall(value):
             found = stand_ins[name]
             if not is_resolved:
@@ -229,11 +232,12 @@ def _steps(text: str) -> Iterator[Step]:
         yield Step(place, in_project, shown, "\n".join(lines))
 
 
-def read_listing(listing: str) -> SymexListing | str:
+def read_listing(listing: str, checked: Collection[str] = ()) -> SymexListing | str:
     messages, heading, steps = listing.partition(STEPS_HEADING)
     if not heading:
         return f"no line {STEPS_HEADING.strip()!r}"
     try:
-        return SymexListing(_stand_ins(CBMC_JSON.decode(messages + END_OF_LIST)), tuple(_steps(steps)))
+        listed = CBMC_JSON.decode(messages + END_OF_LIST)
+        return SymexListing(_stand_ins(listed, checked), tuple(_steps(steps)), tuple(listed))
     except (*JSON_LOAD_ERRORS, KeyError, TypeError, AttributeError) as unreadable:
         return f"{type(unreadable).__name__}: {unreadable}"

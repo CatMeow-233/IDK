@@ -1,19 +1,26 @@
 from __future__ import annotations
 
+import re
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from cbmc_support import make_cbmc_project
+from record_layout_support import HARNESS as HARNESS_OF_THE_PLACED, SOURCE_FILE, layout_project
 
 from leanc.backends.cbmc import run_cbmc
-from leanc.backends.cbmc.argv import MODES, VERIFY_MODES
-from leanc.backends.cbmc.library_models import TEXT_SCAN, library_models
+from leanc.backends.cbmc.argv import MODES, MODES_WITH_THE_TEXT_SCANS, VACUITY_MODES
+from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, library_models, model_sections
+from leanc.backends.cbmc.listed_blocks import without_hidden_zeros
 from leanc.backends.cbmc.preprocess import NOT_UTF8_OUTPUT, SILENT_PREPROCESSING_FAILURE
-from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT, ProgramInputs, with_library_models
+from leanc.backends.cbmc.program_inputs import (
+    BUILD_SUBDIR, CONVERTED_SUFFIX, LIBRARY_UNIT, ProgramInputs, texts_that_note_sizes, with_library_models,
+)
 from leanc.backends.cbmc.symbol_table import CPROVER_DECLARATION_RULE
 from leanc.backends.cbmc.vacuity_sites import SITE_ID_INFIX
 from leanc.foundation.status import Outcome, Status
+from leanc.rules.array_check_functions import ARRAY_TAKEN, NOTES_FOR_THE_CHECKS, POINTER_TAKEN
 from leanc.rules.library_models import TEXT_ENDS
 from leanc.toolchain.context import BackendContext
 
@@ -25,6 +32,7 @@ PINNED_DATE_TIME = '"Jan  1 1970" " " "00:00:00"'
 SECOND_DAY_EPOCH_S = 86400 + 3600
 SECOND_DAY_DATE_TIME = '"Jan  2 1970" " " "01:00:00"'
 PREPROCESSED_HARNESS = "harness/h.i"
+VACUITY_HARNESS_WITH_UNIONS = f"vacuity{CONVERTED_SUFFIX}/{PREPROCESSED_HARNESS}"
 SHADOW_FORMS = ["param", "local", "function_param", "file_scope", "file_object"]
 MODE_DIRS = {"verify": "verify", "vacuity": "vacuity", "coverage": "verify"}
 EDITABLE = "src/impl.c"
@@ -39,6 +47,21 @@ OVERLAPPING_COPY = (
     "int add(int a, int b)\n{\n    char buf[8] = {0};\n    memcpy(buf + 1, buf, 4);\n    return (a & 1) + (b & 1) + buf[0];\n}\n"
 )
 OVERLAPPING_COPY_LINE = 7
+ADDED_CHECK_RE = re.compile(r"^_Bool (__VERIFIER_\w+)\([^)]*\)\n\{\n(.*?)^\}$", re.M | re.S)
+HOLDS = "__CPROVER_HIDE:;\n    return 1;\n"
+NOTE_RE = re.compile(r"^void (__VERIFIER_\w+)\([^)]*\)\n\{\n(.*?)^\}$", re.M | re.S)
+WRITTEN_RE = re.compile(r"^ +(\w+)(?:\[\w+\]|\.\w+)* =", re.M)
+STATE_OF_THE_CHECKS = "__CPROVER_lean_c_"
+ARRAY_CHECKS = "+array_checks"
+PLACED = (
+    '#include "w.h"\n#include <string.h>\nstruct line { char name[4], full[8]; };\n'
+    "static char *place(struct line *line, int is_full)\n{\n    return is_full ? line->full : line->name;\n}\n"
+    "static void put(char *to, const unsigned char *from, size_t size)\n{\n    memcpy(to, from, size);\n}\n"
+    "unsigned w_tally(const unsigned char *table, size_t count)\n{\n    struct line line = {{0}, {0}};\n"
+    "    put(place(&line, count == 1), table, count);\n    if (line.full[0] != (count == 1 ? (char)table[0] : 0)) {\n"
+    "        return 9999;\n    }\n    return count;\n}\n"
+)
+NEVER_REACHED = PLACED[: PLACED.index("return 9999")].count("\n") + 1
 
 
 def _context(tmp_path: Path, harness: str, **verification) -> BackendContext:
@@ -63,24 +86,92 @@ def test_every_cbmc_run_reads_only_the_preprocessed_units_of_its_mode(tmp_path):
     assert result.outcome is Outcome.PASS, result.summary
     root = (ctx.build_dir / BUILD_SUBDIR).resolve()
     for mode, argv in result.details["argv"].items():
-        directory = root / MODE_DIRS[mode]
-        assert _units(argv) == [str(directory / "src/impl.i"), str(directory / PREPROCESSED_HARNESS), str(root / LIBRARY_UNIT)], mode
+        directory, of_a_unit_with_unions = root / MODE_DIRS[mode], root / f"{MODE_DIRS[mode]}{CONVERTED_SUFFIX}"
+        assert _units(argv) == [str(directory / "src/impl.i"), str(of_a_unit_with_unions / PREPROCESSED_HARNESS), str(root / LIBRARY_UNIT)], mode
         assert "src/impl.c" not in argv and "harness/h.c" not in argv
-    vacuity_harness = (root / "vacuity" / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
+    vacuity_harness = (root / VACUITY_HARNESS_WITH_UNIONS).read_text(encoding="utf-8")
     assert '__CPROVER_assert(0, "leanc_reach:" "after_call")' in vacuity_harness
     assert "leanc_reach" not in (root / "verify" / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
 
 
-def test_only_the_verify_runs_scan_the_texts_that_the_calls_check(tmp_path):
+def test_only_the_verify_runs_and_the_search_for_bounds_scan_the_texts_that_the_calls_check(tmp_path):
     ctx = _context(tmp_path, "count_zeros_harness")
     prepared = ProgramInputs(as_preprocessed=(), verify=("verify.i",), vacuity=("vacuity.i",), sites=(), library=("other.i",))
     for functions, reads_another_text in (({"puts", TEXT_ENDS}, True), ({"puts"}, False)):
         text = library_models(functions, (), malloc_may_fail=False, objects=lambda: None).text
         inputs = with_library_models(ctx, prepared, text)
         texts = {mode: [Path(unit).read_text(encoding="utf-8") for unit in inputs.for_mode(mode)[2:]] for mode in MODES}
-        assert {mode: inputs.for_mode(mode)[:2] for mode in MODES} == {mode: ("vacuity.i" if mode == "vacuity" else "verify.i", "other.i") for mode in MODES}
-        assert all((text in read) == (mode in VERIFY_MODES or not reads_another_text) for mode, read in texts.items())
-        assert {read.replace("place <= length && 1)", f"place <= length && {TEXT_SCAN})") for [read] in texts.values()} == {text}
+        assert {mode: inputs.for_mode(mode)[:2] for mode in MODES} == {mode: ("vacuity.i" if mode in VACUITY_MODES else "verify.i", "other.i") for mode in MODES}
+        assert all((text in read) == (mode in MODES_WITH_THE_TEXT_SCANS or not reads_another_text) for mode, read in texts.items())
+        assert {_with_the_checks_of(text, read) for [read] in texts.values()} == {text}
+
+
+def test_inputs_that_are_put_back_read_the_models_of_the_present_blocks(tmp_path):
+    ctx = _context(tmp_path, "count_zeros_harness")
+    prepared = ProgramInputs(as_preprocessed=(), verify=("verify.i",), vacuity=("vacuity.i",), sites=())
+    cleared, plain = (library_models({name}, (), malloc_may_fail=False, objects=lambda: None).text for name in ("calloc", "malloc"))
+    earlier = with_library_models(ctx, prepared, cleared)
+    for text in (cleared, plain, cleared):
+        assert with_library_models(ctx, replace(earlier, zeros_are_known=True), text).zeros_are_known is None
+        for zeros_are_known, expected in ((None, text), (False, text), (True, without_hidden_zeros(text))):
+            models = {replace(earlier, zeros_are_known=zeros_are_known).for_mode(mode)[-1] for mode in MODES}
+            assert {Path(path).read_text(encoding="utf-8") for path in models} == {expected}
+
+
+def test_the_probes_read_the_shorter_checks_beside_known_zeros_too(tmp_path):
+    ctx = _context(tmp_path, "count_zeros_harness")
+    prepared = ProgramInputs(as_preprocessed=(), verify=("verify.i",), vacuity=("vacuity.i",), sites=())
+    text = library_models({"calloc", "puts", TEXT_ENDS}, (), malloc_may_fail=False, objects=lambda: None).text
+    known = without_hidden_zeros(text)
+    inputs = replace(with_library_models(ctx, prepared, text), zeros_are_known=True)
+    assert len({text, known, for_the_probes(known)}) == 3
+    read = {mode: Path(inputs.for_mode(mode)[-1]).read_text(encoding="utf-8") for mode in MODES}
+    assert read == {mode: known if mode in MODES_WITH_THE_TEXT_SCANS else for_the_probes(known) for mode in MODES}
+
+
+def test_the_search_for_block_sizes_reads_the_checks_as_the_probes_do(tmp_path):
+    ctx = _context(tmp_path, "count_zeros_harness")
+    prepared = ProgramInputs(
+        as_preprocessed=(), verify=("verify.i",), vacuity=("vacuity.i",), sites=(), library=("arrays.i", "other.i"), read_by_the_probes={"arrays.i": "short.i"},
+    )
+    text = library_models({"puts", TEXT_ENDS}, (), malloc_may_fail=False, objects=lambda: None).text
+    *units, models = texts_that_note_sizes(ctx, with_library_models(ctx, prepared, "the models of the verify run"), text)
+    assert units == ["verify.i", "short.i", "other.i"] and Path(models).read_text(encoding="utf-8") == for_the_probes(text) != text
+
+
+def _with_the_checks_of(text: str, read: str) -> str:
+    checks = {check[1]: check[0] for check in ADDED_CHECK_RE.finditer(text)}
+    return ADDED_CHECK_RE.sub(lambda check: checks[check[1]] if check[2] == HOLDS else check[0], read)
+
+
+def test_the_probes_read_every_check_of_an_array_as_one_that_holds():
+    checks = array_check_model()
+    of_the_probes = for_the_probes(checks)
+    bodies = {check[1]: check[2] for check in ADDED_CHECK_RE.finditer(of_the_probes)}
+    assert sorted(bodies) == sorted(re.findall(r"^_Bool (\w+)\(", checks, re.M)) and set(bodies.values()) == {HOLDS}
+    assert len(bodies) > 5 and _with_the_checks_of(NOTE_RE.sub("", checks), NOTE_RE.sub("", of_the_probes)) == NOTE_RE.sub("", checks)
+    assert [name for name, model in model_sections().items() if for_the_probes(model) != model] == [TEXT_ENDS]
+
+
+def test_the_probes_skip_what_only_the_checks_read_and_keep_the_place_that_a_function_takes():
+    notes, of_the_probes = (dict(NOTE_RE.findall(text)) for text in (array_check_model(), for_the_probes(array_check_model())))
+    skipped = {name for name, body in of_the_probes.items() if body == "__CPROVER_HIDE:;\n"}
+    assert skipped == set(NOTES_FOR_THE_CHECKS) and {name: body for name, body in notes.items() if name not in skipped} == {
+        name: body for name, body in of_the_probes.items() if name not in skipped
+    }
+    assert all(place.startswith(STATE_OF_THE_CHECKS) for body in notes.values() for place in WRITTEN_RE.findall(body))
+    places = {ARRAY_TAKEN, POINTER_TAKEN}
+    assert skipped.isdisjoint(places | {name for name in notes for place in places if f"{name}(" in notes[place]})
+
+
+@pytest.mark.usefixtures("needs_layout_tools")
+def test_the_probes_run_the_program_with_the_place_that_a_helper_returns(tmp_path):
+    ctx = layout_project(tmp_path, source=PLACED, harness=HARNESS_OF_THE_PLACED)
+    result = run_cbmc(ctx)
+    assert result.outcome is Outcome.PASS, result.summary
+    read = {mode: [Path(unit).name for unit in _units(argv) if ARRAY_CHECKS in unit] for mode, argv in result.details["argv"].items()}
+    assert read == {"verify": ["+array_checks.i"], "vacuity": ["+array_checks_of_the_probes.i"], "coverage": ["+array_checks_of_the_probes.i"]}
+    assert result.details["unreached_code"]["files"] == {SOURCE_FILE: {"functions": [], "lines": [NEVER_REACHED]}}
 
 
 def test_a_harness_armed_by_the_raw_verify_output_sees_the_state_before_the_verify_run(tmp_path):
@@ -90,7 +181,7 @@ def test_a_harness_armed_by_the_raw_verify_output_sees_the_state_before_the_veri
     assert raw_output == (ctx.raw_dir / "cbmc-verify.json").resolve() and raw_output.is_file()
     assert result.outcome is Outcome.INCONCLUSIVE and result.status is Status.UNKNOWN, result.summary
     assert result.details["vacuity"]["probes"] == {"after_call": False}
-    assert "if (0)" in (ctx.build_dir / BUILD_SUBDIR / "vacuity" / PREPROCESSED_HARNESS).read_text(encoding="utf-8")
+    assert "if (0)" in (ctx.build_dir / BUILD_SUBDIR / VACUITY_HARNESS_WITH_UNIONS).read_text(encoding="utf-8")
 
 
 def test_the_build_clock_is_pinned_in_every_preprocessed_text(tmp_path):

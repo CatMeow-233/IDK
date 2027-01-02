@@ -3,19 +3,21 @@ from __future__ import annotations
 import os
 import signal
 import time
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from itertools import chain, count
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
-from leanc.backends.cbmc.argv import COVER_MODES, Mode, build_cbmc_argv
-from leanc.backends.cbmc.cost import where_it_stopped
+from leanc.backends.cbmc.argv import APPROVED_BOUNDS, COVER_MODES, Mode, build_cbmc_argv
+from leanc.backends.cbmc.cost import SOLVING, where_it_stopped
 from leanc.backends.cbmc.output import CbmcOutput, interpret_output
 from leanc.backends.cbmc.second_solver import how_it_ran, second_solver
 from leanc.backends.counterexample.locations import location_from_cbmc
 from leanc.backends.termination import OUT_OF_MEMORY_SIGNALS, trusted_tool_terminating_signal
 from leanc.foundation.models import Diagnostic, ToolInvocation
+from leanc.foundation.reasons import WAY_OUT
+from leanc.foundation.run_ahead import Beside
 from leanc.foundation.runner import MIB, Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.specs.model import VerificationConfig
@@ -44,6 +46,12 @@ MEMORY_REMEDY = (
     "(write one loop, or give one of the two its own bound in verification.unwindset)"
 )
 
+TIME_REMEDY = (
+    "the solver took the time: let the harness choose from smaller ranges, choose fewer values or claim less, then raise timeout_s. A product, a "
+    "quotient or a remainder of values that the harness leaves open costs most, `seconds / 3600` too"
+)
+RUNS_WITH_THEIR_OWN_REMEDY = frozenset({"pointers"})
+
 ExpectedSection = Literal["result", "goals"]
 
 
@@ -53,12 +61,13 @@ class FrontendFailure(NamedTuple):
     rule: str
 
 
+TOO_MANY_OBJECTS = "too many addressed objects"
 FRONTEND_FAILURES = (
     FrontendFailure("PARSING ERROR", "could not parse the program (PARSING ERROR)", "parsing-error"),
     FrontendFailure(
         "CONVERSION ERROR", "could not type-check / convert the program (CONVERSION ERROR)", "conversion-error"
     ),
-    FrontendFailure("too many addressed objects", "needs a larger verification.object_bits in the spec (8 if not set)", "object-bits"),
+    FrontendFailure(TOO_MANY_OBJECTS, "needs a larger verification.object_bits in the spec (8 if not set)", "object-bits"),
 )
 FRONTEND_ERROR_MARKERS = tuple(failure.marker for failure in FRONTEND_FAILURES)
 
@@ -74,6 +83,7 @@ class CbmcRun:
     raw_ref: str
     output: CbmcOutput
     invocation: ToolInvocation
+    smaller: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -105,14 +115,23 @@ def snapshot_cwd(ctx: BackendContext) -> Path:
 
 
 def analysis_options(ctx: BackendContext, mode: Mode, limits: Limits) -> dict[str, Any]:
-    return {"limits": limits, "cwd": snapshot_cwd(ctx), "second_try": None if mode in COVER_MODES else second_solver(ctx)}
+    second_try = None if mode in COVER_MODES else second_solver(ctx)
+    return {"limits": replace(limits, drops_indentation=True), "cwd": snapshot_cwd(ctx), "second_try": second_try}
 
 
 def execute_cbmc(
-    ctx: BackendContext, mode: Mode, limits: Limits, inputs: Sequence[str], log_name: str, selected: Sequence[str] = ()
+    ctx: BackendContext,
+    mode: Mode,
+    limits: Limits,
+    inputs: Sequence[str],
+    log_name: str,
+    selected: Sequence[str] = (),
+    smaller: Mapping[str, int] = APPROVED_BOUNDS,
+    beside: Beside | None = None,
+    needs_every_check: bool = True,
 ) -> CbmcRun:
-    argv = build_cbmc_argv(ctx, mode=mode, inputs=inputs, selected=selected)
-    proc = ctx.run(argv, **analysis_options(ctx, mode, limits))
+    argv = build_cbmc_argv(ctx, mode=mode, inputs=inputs, selected=selected, smaller=smaller, needs_every_check=needs_every_check)
+    proc = ctx.run(argv, beside=beside, **analysis_options(ctx, mode, limits))
     raw_path = new_raw_file(ctx, f"cbmc-{mode}")
     raw_path.write_text(proc.stdout, encoding="utf-8")
     raw_ref = ctx.relrun(raw_path)
@@ -125,6 +144,7 @@ def execute_cbmc(
         raw_ref=raw_ref,
         output=interpret_output(proc.stdout),
         invocation=proc.to_invocation(TOOL, ctx.run_dir, log_name, note, stdout_path=raw_ref),
+        smaller=dict(smaller),
     )
 
 
@@ -181,6 +201,12 @@ def messages_excerpt(output: CbmcOutput, stderr: str, limit: int = MAX_LISTED_IT
 def ran_out_of_memory(run: CbmcRun) -> bool:
     texts = " ".join([*run.output.error_texts(), run.proc.stderr]).lower()
     return any(marker in texts for marker in OUT_OF_MEMORY_MARKERS)
+
+
+def stopped_by_a_limit(run: CbmcRun) -> bool:
+    proc = run.proc
+    too_many_objects = TOO_MANY_OBJECTS in " ".join(run.output.error_texts())
+    return proc.timed_out or proc.output_truncated or too_many_objects or ran_out_of_memory(run)
 
 
 def _invariant_report(text: str) -> str | None:
@@ -260,11 +286,13 @@ def tool_problem(run: CbmcRun, limits: Limits, ctx: BackendContext, *, expect: E
     if proc.error:
         return ToolProblem(Outcome.ERROR, f"{what} could not be started: {proc.error}")
     if proc.timed_out:
-        stopped = "; ".join(filter(None, (f"{what} was stopped {where_it_stopped(output)}", how_it_ran(ctx, proc))))
+        place = where_it_stopped(output)
+        in_the_solver = place.startswith(SOLVING) and run.mode not in RUNS_WITH_THEIR_OWN_REMEDY
+        stopped = "; ".join(filter(None, (f"{what} was stopped {place}", how_it_ran(ctx, proc))))
         return ToolProblem(
             Outcome.TIMEOUT,
             f"{what} timed out after {proc.time_limit} (verification.timeout_s={verification.timeout_s:g}, "
-            f"timeout scale {ctx.options.timeout_scale:g}); no verdict",
+            f"timeout scale {ctx.options.timeout_scale:g}); no verdict" + (f"; {WAY_OUT}{TIME_REMEDY}" if in_the_solver else ""),
             [Diagnostic(tool=TOOL, rule_id=STOPPED_RUN_RULE, message=stopped)],
         )
     if proc.output_truncated:
