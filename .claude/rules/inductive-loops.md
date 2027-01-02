@@ -1,0 +1,55 @@
+---
+paths:
+  - "leanc/backends/inductive/annotation.py"
+  - "leanc/backends/inductive/harness_loops.py"
+  - "leanc/backends/inductive/linked_program.py"
+  - "leanc/backends/inductive/loop_state.py"
+  - "leanc/backends/inductive/loops.py"
+  - "leanc/backends/inductive/type_names.py"
+  - "leanc/lang/c_expr.py"
+  - "leanc/lang/c_expr_lexer.py"
+  - "leanc/rules/bit_field_writes.py"
+  - "leanc/rules/loop_callees.py"
+  - "leanc/rules/loop_contracts.py"
+  - "leanc/rules/loop_fronts.py"
+  - "leanc/rules/loop_names.py"
+  - "leanc/rules/loop_sites.py"
+  - "tests/contracted_loops_support.py"
+  - "tests/goto_program_support.py"
+  - "tests/inductive_soundness_support.py"
+  - "tests/loop_contract_support.py"
+  - "tests/loop_site_support.py"
+  - "tests/test_bit_field_writes.py"
+  - "tests/test_c_expr*.py"
+  - "tests/test_inductive_harness_loops.py"
+  - "tests/test_inductive_inner_loops.py"
+  - "tests/test_inductive_loop_jumps.py"
+  - "tests/test_inductive_loop_state.py"
+  - "tests/test_inductive_loops*.py"
+  - "tests/test_inductive_own_names.py"
+  - "tests/test_inductive_soundness_semantics.py"
+  - "tests/test_linked_program.py"
+  - "tests/test_loop_callees.py"
+  - "tests/test_loop_contracts*.py"
+  - "tests/test_loop_fronts.py"
+  - "tests/test_loop_names.py"
+  - "tests/test_loop_sites*.py"
+  - "tests/test_type_names.py"
+---
+# inductive gate: loop contracts, sites, fronts, DFCC, loop state
+- see .claude/rules/spec-and-flags.md: `inductive spec`
+- see .claude/rules/inductive-link-and-runs.md: `inductive PASS needs`, `inductive range havoc`, `inductive lost accesses, further builds`
+- see .claude/rules/cbmc-operand-types.md: `insertions of a unit together`
+- see .claude/rules/cbmc-library-models.md: `library models`
+- see .claude/rules/inductive-harness.md: `inductive reserved names`
+- see .claude/rules/cbmc-gate.md: `cbmc target never entered`
+
+- rules/loop_sites (on cbmc --preprocess output): a loop contract (file, line) matches exactly one for|while|do|goto keyword whose linemarker origin is that line; it must be for/while, spelled on that source line (no macro loop), with a ( ) header ending in the same file and a { block body (not ;, not <%). clause, probe and jump insertions carry no line break and apply in descending offset. anything else -> site problem, never a guess. jump insertions (verify build): every goto in the body of a contracted loop becomes `{ ; goto out; }`: goto-instrument 5.95.1 puts the loop's exit check (loop_step_unwinding, then the end of its variables) before the target of a jump that belongs to the loop, and a path that comes to that label another way fails it where symex knows that the jump is never taken; behind the empty statement the jump is no longer part of the loop, as with any statement before it. what the check would show there, the unwinding assertions show.
+- inductive loop fronts (rules/loop_fronts, backends/inductive/annotation, harness_loops; both builds): every contracted loop and every loop of the harness becomes `{ __CPROVER_assume(1); <loop> __CPROVER_assume(1); }`: goto-instrument 5.95.1 (insert_before_and_update_jumps) redirects a conditional jump that falls through into a loop head to that loop, so the else branch leaves the proof; behind the loop, because a jump out of the outer loop directly behind an inner one ends in its abort (dfcc_instrument_loop.cpp add_exit_instructions, in a function that calls through a pointer; ctl/jf2x). MUST be an instruction that stays: remove_skip deletes `;`, a typedef and a static in functions that call through pointers; the assumption leaves the formula as it was (measured: equal variables and clauses; a declaration changed the model that CBMC finds, and its JSON trace of a copied heap block of that size ran out of memory). verify build, only for a loop inside another one or in a function that a loop may run, in place of the assumption: `int lean_c_front; if (lean_c_front) { <start of the for loop> <each assigns entry> __CPROVER_assume(0); }`, a path of its own that changes nothing: DFCC compares an inner list with the one around it only after a complete first turn. a place is written to itself as a `struct { __typeof__(place) lean_c_all; }` (arrays too), a range is overwritten with __CPROVER_array_replace, object_whole with __CPROVER_havoc_object; a variable that the start of the for loop declares is left out. MUST NOT declare an object per place: a helper called ten times then needs more than 8 object bits. body start of a contracted loop: `(void)sizeof(&(entry));` per member entry, goto-cc refuses a bit-field (CBMC forgets and compares whole bytes) -> contract_rejected. rules/bit_field_writes (editable units and harness, functions with a loop or run by one): DFCC compares a write to a bit-field with its width in whole bytes from its first byte, so a field that can reach one more byte (8 bits from bit 4; the start is taken from the widths before it, a guess on the safe side) is written behind `*s = *s` of its struct. a condition that a contracted for loop leaves out is written as 1: CBMC gives `for (;;)` the line of its first statement, so the contract had no loop. honest cost: a bit-field that starts a byte (CBMC is right there), an inner entry that no turn writes and the clause around it leaves out. insertions at one offset merge in the order of the layers (loop_sites.merged).
+- inductive linked program (backends/inductive/linked_program; verify build, after the residual loops, goto-instrument --add-library --remove-function-pointers --show-goto-functions --json-ui as DFCC starts) -> INCONCLUSIVE: a conditional jump directly before a loop head or before the conditional latch of a do loop with another target; a call with more arguments than a project function with a body declares (dfcc puts its write set behind all arguments, so the function takes the first extra one for it, and NULL switches its checks off), unless the function changes nothing, calls nothing and takes no address and the first extra argument is a pointer or an integer (at a number with a fraction or a struct CBMC stops). MUST NOT give a loop of data/runtime/library_models.c such a jump (tests/test_linked_program).
+- inductive names (rules/loop_names, layer loop_names of cbmc/insertions, inductive texts only): a static const object of a function with a loop gets an asm label and a declaration at file scope before the function, because DFCC forgets every static of the looping function; a static function with a loop, or a static object of a clause, whose name another editable unit has is renamed <name>_in_<file> in its unit and in its clauses, because CBMC renames at linking in the code only, not in the clauses; the places are those of the tree of the text that CBMC reads (preprocess.text_as_read: behind rules/decayed_arrays, not the preprocessed text); code that another rule writes again gets the new name too (Insertions.in_a_copy), and a name that would land in code that is taken out is an ERROR. not renamed (names.remedies): a function that reads __func__ (its size would change), a name at a place that clang's tree does not show (typeof). backends/inductive/type_names: struct, union, enum and type names with two meanings are read from the symbol tables of the compiled units as linking.cpp does (types equal without # comments, incomplete ones fit, then everything that uses such a type), and the unit with a loop contract is compiled again with names of its own; MUST NOT compare clang's spelling (an unnamed member spells its place), nor give the types from after the renaming to program.shared_name_problem (CompiledUnits.with_written_types: a struct of a header would differ between a renamed file and the others). a type name that is also another name stays (names.types_in_conflict, told on failure). LoopNames.as_checked MUST reach every check that compares names of the syntax trees with names of CBMC (tests/test_inductive_own_names); remedies.in_the_words_of_the_code turns every new name back in the stage result.
+- inductive DFCC only (backends/inductive/loops DFCC_ARGS): goto-instrument --dfcc main --apply-loop-contracts. MUST NOT use --loop-contracts-file (accepts side-effecting clauses) or --apply-loop-contracts without --dfcc (library writes not checked against assigns); both measured false passes (tests/test_inductive_soundness_semantics).
+- inductive clause text reaches a tool only as lang/c_expr render output inserted into cbmc --preprocess output under build/ (rules/loop_contracts.parse_loop_contracts, rules/loop_sites.annotate); no macro names (editable #defines + c_expr.STANDARD_MACRO_NAMES); clause <= 500 chars, 256 tokens, depth 32; contracts file strict JSON (extra/duplicate keys rejected), <= 64 loops, 1..16 invariant and assigns entries, decreases required (without it a non-terminating loop verifies).
+- inductive residual loop: after DFCC, any loop outside <builtin-library-*> and the harness, and any loop of a harness function that a loop of an editable source may run (backends/inductive/loops.residual_loops on --show-loops, rules/loop_callees) -> loop_without_contract INCONCLUSIVE, cbmc not run. a loop of the harness among them also goes to approved_file_problems: only a human can write that function without a loop.
+- inductive loops without a contract (harness, library models): DFCC checks a write in one against __address_of_write_set_loop_N, which only a loop with a contract sets, never against the write set of the caller. the first write fails that check, unless it goes to a variable of the loop: then the check is `true`, symex takes the pointer as NULL from there on, and no write of the loop is checked. harness_loops makes that the first write of every harness loop (`({ int lean_c_first = 0; }), ` before a condition, `if (..., 0) ; else ` before a do body; a `do { ... } while (0)` without break and continue becomes a block, its words in comments, in the editable units too: a stub with such a macro is compared with the assigns clause; both builds): sound, because main() has no write set, so these checks say nothing about the claim; if symex kept the pointer, the gate would only refuse as before. MUST NOT let a contracted loop run such a loop (line residual loop; measured on 46f5979: a harness function that counts its calls -> VERIFIED_INDUCTIVE). a library model that writes through a pointer MUST NOT begin its loop with a variable of the loop (tests/test_inductive_harness_loops).
+- inductive loop state (backends/inductive/loop_state, rules/loop_callees; linked verify program, before DFCC) -> INCONCLUSIVE, details.unchecked_loop_state: a function that a loop of an editable source may run (transitively; a call through a pointer = every function whose address is taken) has a non-const static local (DFCC allows its writes and never havocs it; those of the looping function itself are havoced) or a name starting nondet / __VERIFIER, or _assert / _wassert (DFCC skips it: its writes are unchecked; library units are exempt; the other names DFCC skips are reserved); a variable or parameter named *$object (DFCC skips it).
