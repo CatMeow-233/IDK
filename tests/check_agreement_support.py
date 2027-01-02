@@ -11,6 +11,7 @@ from enum_operand_support import SOURCE, DirectRuns, enum_context
 from front_end_words_support import run_in
 
 from leanc.backends.cbmc.argv import CHECK_FLAGS
+from leanc.backends.cbmc.evaluation_order import open_order
 from leanc.backends.cbmc.execution import cbmc_limits
 from leanc.backends.cbmc.operand_conversions import ReadUnit, operands_converted
 from leanc.backends.counterexample.properties import property_class
@@ -162,6 +163,12 @@ def native_errors(directory: Path, cases: list[tuple[Shape, tuple]], declaration
 def checked_text(directory: Path, text: str, checks: Iterable[str] = OPTIONAL_CHECKS) -> ReadUnit:
     ctx = enum_context(directory)
     return operands_converted(ctx, cbmc_limits(ctx), SOURCE, text, ctx.build_dir / "checks", DirectRuns(ctx, []), tuple(checks))
+
+
+def with_order_checks(read: ReadUnit) -> ReadUnit:
+    order = open_order([read.tree])
+    assert not order.places
+    return read.with_order_checks(order.checks_in(SOURCE))
 
 
 def whole_program(read: ReadUnit) -> str:

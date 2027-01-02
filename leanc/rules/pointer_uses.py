@@ -10,6 +10,7 @@ from leanc.rules.clang_nodes import (
 )
 from leanc.rules.clang_tree import CASTS, Wrap, end_offset, source_offset
 from leanc.rules.inserted_checks import KNOWN_OBJECT, NOT_NULL
+from leanc.rules.library_models import OWN_MODELS
 from leanc.rules.pointer_checks import INTEGER_TO_POINTER, points_to_an_object
 
 __all__ = ["KNOWN_OBJECT_CHECK", "KNOWN_OBJECT_FUNCTIONS", "known_object_checks", "not_null"]
@@ -75,7 +76,7 @@ def _reads_through_its_arguments(call: dict) -> bool:
     if call["kind"] == ATOMIC_BUILT_IN:
         return True
     name = called_function(call) or ""
-    return name in CBMC_LIBRARY_MODELS or BUILT_IN_RE.match(name) is not None
+    return name in CBMC_LIBRARY_MODELS | OWN_MODELS or BUILT_IN_RE.match(name) is not None
 
 
 def _check(access: dict, operand: dict, pointer: dict) -> str | None:

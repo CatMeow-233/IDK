@@ -1,0 +1,38 @@
+leanc_spec: 1
+spec_id: r-texts-in-a-macro
+version: 1
+title: a hint with a number
+requirement: |
+  Print a hint, or a dash for each even round, `rounds` times, and give the number of a card with 100 more than the rounds.
+language: {name: c, standard: c17}
+target:
+  function: w_hint
+  signature: "int w_hint(struct w_hint *hint, int rounds)"
+  returns: {type: "int", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as the harness asserts"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 6
+  unwindset: {strcpy.0: 30, puts.0: 30}
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

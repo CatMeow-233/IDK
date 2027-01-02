@@ -33,7 +33,7 @@ int add(int a, int b) {{
 # 1 "/fake/share/frama-c/libc/stdlib.h" 1 3
 extern long strtol
   (const char *text, char **end, int base);
-extern int printf(const char *format, ...); extern int abs(int j); extern int __fc_errno;
+extern int printf(const char *format, ...); extern int snprintf(char *s, unsigned long n, const char *format, ...); extern int abs(int j); extern int __fc_errno;
 """
 CONTRACT_RE = r"(/\*@(?:(?!\*/).)*\*/)\s*((?:extern |__FC_EXTERN_FOR_MACRO\(\w+\) )[^;{{}}]*?\b{}\s*\([^;]*;)"
 GENERATED_CONTRACT_RE = r"(/\*@(?:(?!\*/).)*\*/)\s*(int {}_va_\d+\([^;]*;)"
@@ -49,11 +49,15 @@ def _library_run(fake_framac, function: str, statement: str, **report):
     return run_wp(fake_framac(PASSING, PASS_CONSOLE, clang_text=text, cpu_limited_runs=smoke_tests, property_report=report, **texts))
 
 
-def test_a_proof_from_a_library_contract_that_was_not_compared_is_not_accepted(fake_framac):
-    res = _library_run(fake_framac, "strtol", 'a = strtol("1", 0, 10);')
+@pytest.mark.parametrize(
+    ("function", "statement", "named"),
+    [("strtol", 'a = strtol("1", 0, 10);', "strtol"), ("snprintf_va_1", 'a = snprintf(0, 0, "x");', "snprintf")],
+)
+def test_a_proof_from_a_library_contract_that_was_not_compared_is_not_accepted(fake_framac, function, statement, named):
+    res = _library_run(fake_framac, function, statement)
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     (gap,) = res.details["model_gaps"]
-    assert gap == {"file": "src/impl.c", "line": 2, "problem": OTHER_CONTRACT.format("strtol"), "editable": True}
+    assert gap == {"file": "src/impl.c", "line": 2, "problem": OTHER_CONTRACT.format(named), "editable": True}
     assert [failure.property_id for failure in res.failures] == ["model-gap"] and res.details["precondition_witness"] is None
 
 

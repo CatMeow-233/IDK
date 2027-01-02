@@ -9,6 +9,10 @@ from leanc.rules.optional_checks import WAYS_TO_KEEP_AN_INTENDED_RESULT
 MAX_EXPLAINED_INPUTS = 12
 
 _DEREFERENCE_HINTS = (
+    (
+        "__ctype_b_loc",
+        "A function of <ctype.h> takes EOF or the value of an unsigned char: write isdigit((unsigned char)c) where c is a char.",
+    ),
     ("pointer null", "A NULL pointer is dereferenced."),
     ("outside object bounds", "Memory outside the bounds of an object is accessed (for example an off-by-one index)."),
     ("deallocated dynamic object", "Memory is accessed after it was freed (use after free)."),

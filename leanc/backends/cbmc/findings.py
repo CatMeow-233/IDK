@@ -11,6 +11,7 @@ from leanc.backends.cbmc.bodiless import (
     unmodelled_reason,
 )
 from leanc.backends.cbmc.compile_flags import forced_include_reasons
+from leanc.backends.cbmc.evaluation_order import RULE_OF_A_FAILURE
 from leanc.backends.cbmc.execution import (
     MAX_LISTED_ITEMS,
     MEMORY_REMEDY,
@@ -89,8 +90,13 @@ def record_dependent_violations(gate: CbmcGate, dependent: list[DependentViolati
 
 
 def without_limits_of_cbmc(gate: CbmcGate, violated: list[dict]) -> list[dict]:
+    open_orders = [result for result in violated if result.get("description") in RULE_OF_A_FAILURE]
+    if open_orders:
+        gate.report_order(gate.inputs.order.failed(open_orders))
     real = []
     for result in violated:
+        if result in open_orders:
+            continue
         if result.get("description") == LOST_STORE:
             gate.refuse_pointers([lost_store(result)])
             continue

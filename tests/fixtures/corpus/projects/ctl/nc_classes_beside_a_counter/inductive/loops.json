@@ -1,0 +1,11 @@
+{
+  "loops": [
+    {
+      "file": "src/w.c",
+      "line": 10,
+      "invariant": ["line->at <= size", "line->digits >= 0", "line->digits <= (int)line->at"],
+      "assigns": ["line->at", "line->digits"],
+      "decreases": "size - line->at"
+    }
+  ]
+}

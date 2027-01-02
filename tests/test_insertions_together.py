@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from check_agreement_support import checked_text, whole_program
+from check_agreement_support import checked_text, whole_program, with_order_checks
 from enum_operand_support import SOURCE
 from front_end_words_support import run_in
 
@@ -11,7 +11,7 @@ from leanc.backends.cbmc.library_models import known_object_model
 from leanc.rules.constant_sites import constant_sites
 from leanc.rules.float_quotients import UNSURE_QUOTIENT
 from leanc.rules.inserted_checks import (
-    KNOWN_OBJECT, NO_TRUTH_VALUE, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, WRITES_TO_A_LITERAL, ZERO_DIVISOR, without_inserted_sizes,
+    KNOWN_OBJECT, NO_TRUTH_VALUE, OPEN_ORDER, OUT_OF_RANGE, OUTSIDE_THE_ARRAY, WRITES_TO_A_LITERAL, ZERO_DIVISOR, without_inserted_sizes,
 )
 from leanc.toolchain.tools import find_cbmc, find_clang
 
@@ -37,6 +37,7 @@ again:;
     int *walk = cells;
     *walk++ += step;
     ++*walk++;
+    p->cell[at - A][p->u.byte++ & 1] += (int)(v[i] / y);
     return cells[step + p->of] + kept + step + cells[0] * cells[1] + (int)(walk - cells) + names[0][0];
 }}
 int main(void)
@@ -88,9 +89,9 @@ def _program(arguments: str, use: str, truth: str = "1") -> str:
 
 
 def _failures(tmp_path, text: str, *, pointers: bool) -> set[str]:
-    read = checked_text(tmp_path / "project", text, EVERY_CLASS)
+    read = with_order_checks(checked_text(tmp_path / "project", text, EVERY_CLASS))
     checked = whole_program(read.with_pointer_checks) + known_object_model() if pointers else whole_program(read)
-    assert (KNOWN_OBJECT in checked) is pointers
+    assert (KNOWN_OBJECT in checked) is pointers and OPEN_ORDER in checked
     (tmp_path / "unit.i").write_text(checked, encoding="utf-8")
     done = run_in(tmp_path, [str(find_cbmc()), "unit.i", "--unwind", "3", "--unwinding-assertions"])
     assert "VERIFICATION" in done.stdout, done.stdout[-800:] + done.stderr[-800:]

@@ -20,14 +20,21 @@ __all__ = [
     "OUTSIDE_THE_ARRAY",
     "OUT_OF_RANGE",
     "PROPERTY_CLASS_OF_INSERTED_CHECKS",
+    "OPEN_ORDER",
+    "REPLACED_MEMBER",
     "RIGHT_VALUE",
+    "TEXT_BEYOND_THE_ARRAY",
+    "TEXT_WITHOUT_AN_END",
     "WRITES_TO_A_LITERAL",
     "ZERO_DIVISOR",
     "asserted_before",
+    "can_be_read",
     "checked_byte",
     "checked_place",
     "checked_value",
     "copied",
+    "places_are_apart",
+    "size_in_bytes",
     "size_of_an_element",
     "without_inserted_sizes",
 ]
@@ -39,6 +46,8 @@ INSERTED_SIZE_RE = re.compile(rf"{re.escape(SIZE_MARK)}.*?{re.escape(SIZE_MARK)}
 CHECKED_VALUE, LEFT_VALUE, RIGHT_VALUE = f"{INSERTED_PREFIX}value", f"{INSERTED_PREFIX}left", f"{INSERTED_PREFIX}right"
 OUT_OF_RANGE = "arithmetic overflow on float to integer type conversion (the value does not fit the type, or is not a number)"
 OUTSIDE_THE_ARRAY = "array index outside the bounds of the array that the expression names"
+TEXT_BEYOND_THE_ARRAY = "text that does not fit in the array that"
+TEXT_WITHOUT_AN_END = "text that cannot be read to its end in the array that"
 ZERO_DIVISOR = "division by zero (floating point, a zero of either sign)"
 NOT_A_NUMBER = "NaN on * (zero times infinity)"
 BEYOND_THE_FLOAT = "arithmetic overflow on floating-point narrowing"
@@ -48,9 +57,13 @@ NO_TRUTH_VALUE = "a _Bool whose byte is neither 0 nor 1"
 WRITES_TO_A_LITERAL = "write to a string literal, which stops the compiled program"
 NOT_NULL = "a pointer that the program uses is not NULL"
 KNOWN_OBJECT = "CBMC knows the place that a pointer of the program points to"
+OPEN_ORDER = "one part of an expression changes what another part reads or changes, in an open order; compute one part in a statement of its own first"
+REPLACED_MEMBER = "a struct literal reads what an earlier member of it has replaced; store the literal in a second variable first"
 PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     OUT_OF_RANGE: "overflow",
     OUTSIDE_THE_ARRAY: "array_bounds",
+    TEXT_BEYOND_THE_ARRAY: "array_bounds",
+    TEXT_WITHOUT_AN_END: "precondition_instance",
     ZERO_DIVISOR: "division-by-zero",
     NOT_A_NUMBER: "NaN",
     BEYOND_THE_FLOAT: "overflow",
@@ -60,6 +73,8 @@ PROPERTY_CLASS_OF_INSERTED_CHECKS = {
     WRITES_TO_A_LITERAL: "string-literal",
     NOT_NULL: "pointer_dereference",
     KNOWN_OBJECT: "pointer_dereference",
+    OPEN_ORDER: "evaluation-order",
+    REPLACED_MEMBER: "evaluation-order",
 }
 
 
@@ -91,8 +106,30 @@ def copied(code: str) -> str:
     return f"{SIZE_MARK}{code}{SIZE_MARK}"
 
 
+def _size_of(place: str) -> str:
+    return copied(f"sizeof({place})")
+
+
+def size_in_bytes(place: str) -> str:
+    return f"(long){_size_of(place)}"
+
+
 def size_of_an_element(array: str) -> str:
-    return copied(f"sizeof(({array})[0])")
+    return _size_of(f"({array})[0]")
+
+
+def can_be_read(member: str, holder: str) -> str:
+    size = f"__CPROVER_POINTER_OFFSET(&({member})) - __CPROVER_POINTER_OFFSET({holder}) + {_size_of(member)}"
+    return f"__CPROVER_r_ok({holder}, {size})"
+
+
+def places_are_apart(one: str, other: str, one_is_a_pointer: bool = False, other_is_a_pointer: bool = False) -> str:
+    first, second = one if one_is_a_pointer else f"&({one})", other if other_is_a_pointer else f"&({other})"
+    other_objects = f"!__CPROVER_same_object({first}, {second})"
+    if one_is_a_pointer or other_is_a_pointer:
+        return other_objects
+    begin, end = f"__CPROVER_POINTER_OFFSET({first})", f"__CPROVER_POINTER_OFFSET({second})"
+    return f"{other_objects} || {begin} + {_size_of(one)} <= {end} || {end} + {_size_of(other)} <= {begin}"
 
 
 def without_inserted_sizes(text: str) -> str:

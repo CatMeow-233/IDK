@@ -15,6 +15,7 @@ from leanc.backends.cbmc.harness_view import PREPROCESS_ONLY
 from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
+from leanc.rules.asm_names import OtherName, names_bound_differently
 from leanc.rules.enum_operands import differing_function
 from leanc.rules.include_trace import without_directive_trace
 from leanc.rules.outside_macros import MacroRead, UnitFiles, project_macro_read
@@ -260,6 +261,15 @@ def _text_problem(source: str, difference: TokenDifference, why: str) -> TextPro
     return TextProblem(source, reason, location)
 
 
+def _name_problem(source: str, found: OtherName, why: str) -> TextProblem:
+    reason = (
+        f"{found.name}() of {source} is the library function {found.by_clang} to clang and {found.by_cbmc} to CBMC, so CBMC checked "
+        f"a call of another function than the build makes ({why}); a feature-test macro such as _GNU_SOURCE is defined for one of "
+        "the tools only: define it in compile.defines, for both; no verified verdict"
+    )
+    return TextProblem(source, reason, Location(file=source))
+
+
 def uncompared_text(source: str, why: str) -> TextProblem:
     reason = f"the project text clang reads for {source} cannot be compared with the text CBMC checked: {why}"
     return TextProblem(source, reason, Location(file=source))
@@ -278,9 +288,11 @@ def project_text_agreement(
     by_clang, by_cbmc = (project_tokens(text, project_file) for text in texts)
     difference = first_difference(by_clang, by_cbmc)
     outside = macro_read_outside(ctx, UnitFiles(project_file, file_text(ctx)), *texts)
-    if difference is None and outside is None:
+    other_name = names_bound_differently(*texts, {token.text for token in (*by_clang, *by_cbmc)})
+    same_library = outside is None and other_name is None
+    if difference is None and same_library:
         return Agreement.SAME_TOKENS
-    whole_units = (by_clang, by_cbmc) if outside is None else tuple(project_tokens(text, str) for text in texts)
+    whole_units = (by_clang, by_cbmc) if same_library else tuple(project_tokens(text, str) for text in texts)
     if INCOMPLETE_TYPE in unit.checked_text or any(token.text in GCC_FLOAT_TYPES for token in by_cbmc):
         why = f"{NOT_COMPARED}{GCC_ONLY_TYPE}"
     elif any(SANITIZER_EXEMPTION in text for text in texts):
@@ -293,4 +305,6 @@ def project_text_agreement(
         return Agreement.SAME_IR
     if isinstance(why, ToolProblem):
         return why
-    return _macro_problem(unit.source, outside, why) if difference is None else _text_problem(unit.source, difference, why)
+    if difference is not None:
+        return _text_problem(unit.source, difference, why)
+    return _name_problem(unit.source, other_name, why) if outside is None else _macro_problem(unit.source, outside, why)

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from leanc.lang.clang_ast import FUNCTION_DECL
 from leanc.rules import clang_tree
+from leanc.rules.c_names import C23_STRING_TO_NUMBER_FUNCTIONS, STRING_TO_NUMBER_FUNCTIONS
 from leanc.rules.clang_nodes import (
     ADDRESS_OF, ARRAY_DECAY, BINARY_OPERATOR, CALL, DEREFERENCE, LOAD, REFERENCE, STEPS, SUBSCRIPT, UNARY_OPERATOR, called_function,
     callee_name, inner, nodes, type_text,
@@ -15,12 +16,12 @@ from leanc.rules.clang_tree import (
 )
 from leanc.rules.constant_values import EvaluatedCode
 from leanc.rules.inserted_checks import CHECKED_VALUE, LEFT_VALUE, WRITES_TO_A_LITERAL, checked_value, copied
-from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS
+from leanc.rules.library_models import CPROVER_NAME_PREFIX, FORMAT_ARGUMENT, MEASURED_MODELS, OWN_MODELS, TEXT_ENDS, TEXT_WRITERS
 from leanc.rules.object_lifetimes import COMPOUND_LITERAL, STATEMENTS_THAT_ARE_BLOCKS
 
 __all__ = [
     "LITERAL_TEST", "MAY_WRITE_TO_A_LITERAL", "READERS", "WRITERS", "LiteralWrite", "literal_test", "literal_writes",
-    "literals_behind_pointers", "refuse_a_literal_test", "writers_used_as_values",
+    "literals_behind_pointers", "refuse_names_of_added_functions", "writers_used_as_values",
 ]
 
 STRING_LITERAL, NAME_OF_THE_FUNCTION = "StringLiteral", "PredefinedExpr"
@@ -40,15 +41,20 @@ DECLARED = f"_Bool {LITERAL_TEST}(const void *);"
 SIZE_TYPE = "unsigned long"
 POSITION_OF_THE_SIZE = {
     "memcpy": 2, "memmove": 2, "memset": 2, "__builtin_memset": 2, "strncpy": 2, "bzero": 1, "__CPROVER_havoc_slice": 1,
+    "snprintf": 1,
 }
+STORES_ITS_ARGUMENT = STRING_TO_NUMBER_FUNCTIONS | C23_STRING_TO_NUMBER_FUNCTIONS
 WRITERS: frozenset[str] = frozenset(
-    {"strcpy", "strcat", "strncat", "time", "__atomic_clear", "__atomic_test_and_set", "__CPROVER_havoc_object", *POSITION_OF_THE_SIZE}
+    {
+        "strcpy", "strcat", "strncat", "sprintf", "time", "__atomic_clear", "__atomic_test_and_set", "__CPROVER_havoc_object",
+        *POSITION_OF_THE_SIZE, *STORES_ITS_ARGUMENT,
+    }
 )
-WRITTEN_BY_AN_ATOMIC_ACCESS = {
+WRITTEN_ARGUMENTS = dict.fromkeys(STORES_ITS_ARGUMENT, (1,)) | {
     "__atomic_load_n": (), "__atomic_load": (1,), "__atomic_exchange": (0, 2), "__atomic_compare_exchange": (0, 1),
     "__atomic_compare_exchange_n": (0, 1),
 }
-READERS: frozenset[str] = (OWN_MODELS | MEASURED_MODELS | {"__assert_fail"}) - {"strchr", "strrchr"}
+READERS: frozenset[str] = (OWN_MODELS | MEASURED_MODELS | {"__assert_fail"}) - {"strchr", "strrchr"} - STORES_ITS_ARGUMENT
 MAY_WRITE_TO_A_LITERAL = (
     "a string literal goes through a function pointer to a parameter that is no pointer to const, and the program uses a library function that "
     "writes, such as strcpy, as a value: the call may write to the literal"
@@ -94,6 +100,8 @@ def _uses_that_keep_no_pointer(node: dict) -> list[dict]:
     if node["kind"] == CONDITIONAL or node.get("opcode") == ONLY_THE_LAST:
         return parts[:1]
     called, name = (called_function(node), callee_name(node) or "") if node["kind"] == CALL else (None, "")
+    if called in TEXT_WRITERS:
+        return parts[2:]
     if called in FORMAT_ARGUMENT or name.startswith(CPROVER_NAME_PREFIX) and name not in WRITERS:
         return parts[1:]
     return [part for part in parts[1:] if not _may_be_written_through(part)] if called in READERS else []
@@ -181,9 +189,10 @@ class LiteralWrite:
         )
 
 
-def refuse_a_literal_test(text: str) -> None:
-    if LITERAL_TEST in text:
-        raise RefusedCode(f"the text holds the name {LITERAL_TEST}, which Lean C gives to a function that it adds to the program")
+def refuse_names_of_added_functions(text: str) -> None:
+    for name in (LITERAL_TEST, TEXT_ENDS):
+        if name in text:
+            raise RefusedCode(f"the text holds the name {name}, which Lean C gives to a function that it adds to the program")
 
 
 def _any_of(conditions: list[str]) -> str:
@@ -204,8 +213,8 @@ def _around(node: dict, opening: str, closing: str) -> Wrap:
 def _written_through(called: str | None, arguments: list[dict]) -> list[dict]:
     if called is None:
         return arguments
-    if called in WRITTEN_BY_AN_ATOMIC_ACCESS:
-        return [arguments[position] for position in WRITTEN_BY_AN_ATOMIC_ACCESS[called]]
+    if called in WRITTEN_ARGUMENTS:
+        return [arguments[position] for position in WRITTEN_ARGUMENTS[called] if position < len(arguments)]
     if called in WRITERS or _ATOMIC_RE.fullmatch(called):
         return arguments[:1]
     return arguments[-1:] if _OVERFLOW_CHECK_RE.fullmatch(called) else []

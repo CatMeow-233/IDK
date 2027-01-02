@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from leanc.backends.cbmc.bodiless import UNMODELLED_CONSEQUENCE
 from leanc.backends.cbmc.compile_flags import CompileFlagTranslation
 from leanc.backends.cbmc.static_state import static_state_statement
+from leanc.rules.library_models import TEXT_ENDS
 from leanc.specs.model import InputBound
 from leanc.toolchain.context import BackendContext
 
@@ -25,7 +26,7 @@ EDITABLE_ASSUMPTIONS = (
 OWN_MODELS_TEXT = (
     "library functions answered by Lean C's models instead of CBMC's (a comparison returns any value of the right sign "
     "but INT_MIN; memcpy, memmove and memset write the bytes the C library writes, where CBMC's lose some; the others "
-    "give every result of the C library and of CBMC's model)"
+    "give every result of the C library, the functions of characters and numbers those of the C locale)"
 )
 INPUT_BOUND_LABEL = "input bound (as documented in the spec; not compared with the harness, whose code decides the inputs)"
 MAX_LISTED_PLACES = 20
@@ -108,7 +109,8 @@ def _model_statements(ctx: BackendContext) -> list[str]:
 
 
 def own_models_statements(functions: Sequence[str]) -> list[str]:
-    return [f"{OWN_MODELS_TEXT}: {', '.join(functions)}"] if functions else []
+    of_the_program = [name for name in functions if name != TEXT_ENDS]
+    return [f"{OWN_MODELS_TEXT}: {', '.join(of_the_program)}"] if of_the_program else []
 
 
 def _standard_statement(compile_options: CompileFlagTranslation) -> str:

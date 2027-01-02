@@ -1,0 +1,19 @@
+{
+ "loops": [
+  {
+   "file": "src/w.c",
+   "line": 10,
+   "invariant": [
+    "i <= n",
+    "n > 1 || log->used == start + i",
+    "n > 1 || start > 254 || i == 0 || log->bytes[start] == ((parts[1].text[0] * 7u) % 251u == 31u)"
+   ],
+   "assigns": [
+    "i",
+    "log->used",
+    "__CPROVER_object_upto(log->bytes, 256)"
+   ],
+   "decreases": "n - i"
+  }
+ ]
+}

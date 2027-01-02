@@ -79,12 +79,12 @@ FAIL 依關卡而定；`STATUS_OF_FAILED_STAGE` 中 `inductive` 為 `UNKNOWN`，
   （`-include`、`-imacros` 等）時，通過的 `cbmc` / `inductive` 關卡改為 `INCONCLUSIVE`（`UNKNOWN`）。
   之後逐記號比較兩邊文字中屬於專案檔案的行（每個可編輯原始檔與 harness；harness 由 `clang -E` 以 gnu 變體的標準與 `-D__CPROVER__` 讀取一次）。
   差異只有在 clang 把兩份文字編譯成相同的程式碼（`-O1`、不跑最佳化 pass、帶 sanitizer 檢測）時才接受；專案檔案定義或取消定義的巨集若被之後進入的專案外標頭檔
-  讀取（特性測試巨集與 `NDEBUG` 除外），也要求相同的程式碼；否則 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，原因代碼
+  讀取（特性測試巨集與 `NDEBUG` 除外），或專案檔案提到的函式對兩個工具不是同一個函式庫函式（只對 clang 定義 `_GNU_SOURCE` 時的 `strtol`），也要求相同的程式碼；否則 `cbmc` 關卡為 `INCONCLUSIVE`（`UNKNOWN`，原因代碼
   `project_text_differs`，`details.project_text`），反例仍是反例；`inductive` 關卡對它的 harness 做同樣的比較，有差異時為 `TOOL_ERROR`。
   `compile.flags` 含 CBMC 收不到、且未證明不改變所檢查程式的選項（`-ffast-math`、`-mfma` 下可融合的乘加等）時，通過的 `cbmc` 關卡
   也改為 `INCONCLUSIVE`，摘要指明該選項；反例照常回報。
   可編輯原始檔、受保護標頭檔或 harness 中的運算式，其結果取決於 C 未規定的求值順序（`x + next(&x)`：CBMC 與 clang、gcc 的順序不同），或初始值改變它所初始化的物件、賦值的結構字面值讀取可能已被取代的成員（`s = (struct pair){s.b, s.a}`）時，`cbmc` 與 `inductive` 關卡為
-  `INCONCLUSIVE`，摘要與 `details.evaluation_order` 指出檔案與行號，反例仍是反例；clang 印不出完整的語法樹時，原本會通過的關卡為 `TOOL_ERROR`（逾時則為 `TIMEOUT`）。
+  `INCONCLUSIVE`，摘要與 `details.evaluation_order` 指出檔案與行號，反例仍是反例；只是兩個指標或索引可能指向同一位置時（`b->bytes[b->used++] = data[i]`）改為在每次執行中檢查，有執行讓兩者相遇才為 `INCONCLUSIVE`；clang 印不出完整的語法樹時，原本會通過的關卡為 `TOOL_ERROR`（逾時則為 `TIMEOUT`）。
   CBMC 不知道某個指標指向哪個物件（值為任意，只由假設或條件決定）時，經由它的寫入會消失，所以 `cbmc` 與 `inductive` 關卡為 `INCONCLUSIVE`。
   只因另一個指標可能為 `NULL` 而不知道物件時（`p->q->r` 之前有空指標檢查），關卡會在每次存取前加上檢查並再驗證一次；檢查都成立時由該次執行給出判定，否則拒絕不變並指出行號。
   `cbmc` 關卡的摘要與 `details.unknown_pointers` 指出該指標（交給 `memcpy()` 這類函式的，則指出呼叫的檔案與行號），反例仍是反例。`inductive` 關卡拒絕每個由整數做出的指標（只有這些列在它的 `details.unknown_pointers`），以及經由可能是任意位址的指標（迴圈移動的、某條路徑上未指定值的）的寫入和重複讀取；

@@ -1,0 +1,36 @@
+leanc_spec: 1
+spec_id: o16-order-stepped-parameter
+version: 1
+title: a function that steps through the parts it is given
+requirement: |
+  Append how many of the parts are marked by their first byte.
+language: {name: c, standard: c17}
+target:
+  function: w_put
+  signature: "void w_put(struct w_log *log, const struct w_part *parts, unsigned n)"
+  returns: {type: "void", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "the new byte is the number of marked parts"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: [a]}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow]
+  unwind: 6
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]
