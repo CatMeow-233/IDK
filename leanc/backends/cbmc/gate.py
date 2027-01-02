@@ -7,7 +7,6 @@ from leanc.backends.cbmc.compile_flags import normalize_host_architecture, platf
 from leanc.backends.cbmc.constant_agreement import NO_CONSTANT_AGREEMENT, check_constants
 from leanc.backends.cbmc.cost import stopped_in_the_solver
 from leanc.backends.cbmc.coverage import coverage_by_file, unreached_code
-from leanc.backends.cbmc.evaluation_order import EVALUATION_ORDER_DETAIL, open_order
 from leanc.backends.cbmc.execution import STAGE, TOOL, CbmcRun, ToolProblem, messages_excerpt, ran_out_of_memory
 from leanc.backends.cbmc.findings import (
     OPERAND_AGREEMENT,
@@ -255,7 +254,7 @@ def _checks_beside_the_verify_run(
 def _start_solver_runs(gate: CbmcGate, harness_text: str) -> None:
     gate.reserve_record("verify")
     gate.start_ahead("verify")
-    if vacuity_run_wanted(gate.ctx.spec.verification, harness_text):
+    if vacuity_run_wanted(gate.ctx.spec.verification, harness_text) and not gate.stops_at_a_refused_call:
         start_vacuity(gate)
     if gate.gap_reasons or gate.inputs.unconverted is not None:
         return
@@ -300,11 +299,8 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
     gate.diagnostics.extend(words.diagnostics())
     for reason in FrontEndWords(words.in_the_harness).gap_reasons():
         gate.record_unit_problem(verification.harness, reason)
-    if inputs.trees is not None:
-        order = open_order(inputs.trees)
-        gate.details[EVALUATION_ORDER_DETAIL] = order.listed()
-        gate.gap_reasons.extend(order.gap_reasons())
-        gate.diagnostics.extend(order.diagnostics())
+    if inputs.trees is not None and inputs.order is not None:
+        gate.report_order(inputs.order)
         gate.refuse_names(misread_names(inputs.trees))
     tables = unit_symbol_tables(ctx, gate.limits, inputs, gate.invocations)
     if not isinstance(tables, ToolProblem):
@@ -377,7 +373,9 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         if unexplained:
             return undecided_verdict(gate, tally, verify_run)
 
-    vacuity_problem, vacuity_reasons = check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_reports))
+    vacuity_problem, vacuity_reasons = (
+        (None, []) if gate.stops_at_a_refused_call else check_vacuity(gate, harness_text, unwind_insufficient=bool(unwind_reports))
+    )
     inconclusive = model_gap_reasons(gate, split) + ([unwind_text] if unwind_text else []) + vacuity_reasons
     if vacuity_problem is not None:
         return gate.fail_with(vacuity_problem, vacuity_problem.summary + _also(inconclusive))

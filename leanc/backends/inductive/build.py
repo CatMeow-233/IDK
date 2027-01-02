@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from leanc.backends.cbmc.evaluation_order import OpenOrder
 from leanc.backends.cbmc.front_end_words import DIVERGENT_WORDS, front_end_words
 from leanc.backends.cbmc.harness import find_probes
 from leanc.backends.cbmc.library_models import (
@@ -93,7 +94,7 @@ from leanc.lang.c_lexer import CSource
 from leanc.rules.assigned_conditions import assigned_condition_sites
 from leanc.rules.clang_nodes import Unit
 from leanc.rules.harness_assumptions import assumption_texts, listed_assumptions
-from leanc.rules.library_models import HAVOC_SLICE, refused_models
+from leanc.rules.library_models import HAVOC_SLICE, LOCALE_CHANGERS, refused_models
 from leanc.rules.pointer_uses import KNOWN_OBJECT_FUNCTIONS
 from leanc.rules.loop_contracts import LoopContracts, parse_loop_contracts
 from leanc.rules.loop_sites import FunctionEntry, MatchedLoop
@@ -141,6 +142,7 @@ class InductiveBuild:
     cprover: str = ""
     harness_text: str = ""
     trees: tuple[Unit, ...] = ()
+    order: OpenOrder = OpenOrder(())
     library: tuple[str, ...] = ()
     limits: Limits | None = None
     harness_view: ClangView | None = None
@@ -337,10 +339,13 @@ class _Builder:
             self.result.trees += (tree,)
             self.editable[position] = replace(unit, pp=text)
         with_probes = self.harness[BuildMode.VACUITY].text
-        harness = converted_harness(self.steps, self.root, self.inductive.harness, with_probes, pointer_checks=self.pointer_checks)
+        harness = converted_harness(
+            self.steps, self.root, self.inductive.harness, with_probes, self.result.trees, pointer_checks=self.pointer_checks
+        )
         if isinstance(harness, BuildProblem):
             return harness
         self.result.trees += (harness.tree,)
+        self.result.order = harness.order
         self.literals = harness.literals
         for mode, text in harness.texts.items():
             self.harness[mode] = replace(self.harness[mode], text=text)
@@ -396,7 +401,8 @@ class _Builder:
         program = [harness.table, *tables]
         _, copy_models = called_library_functions([models.table])
         called, defined = called_library_functions(program)
-        if mode is BuildMode.VERIFY and called & (ARGUMENT_RULES | {HAVOC_SLICE} | refused_models(called)):
+        checked = called & (ARGUMENT_RULES | {HAVOC_SLICE} | refused_models(called)) or LOCALE_CHANGERS & (called | defined)
+        if mode is BuildMode.VERIFY and checked:
             problem = refused_call_problem(self.steps, units)
             if problem is not None:
                 return problem

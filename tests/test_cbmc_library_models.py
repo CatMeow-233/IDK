@@ -8,7 +8,9 @@ from leanc.backends.approved_view import APPROVED_FILE_PROBLEMS
 from leanc.backends.cbmc import run_cbmc
 from leanc.backends.cbmc.assumptions import OWN_MODELS_TEXT
 from leanc.backends.cbmc.execution import MAX_LISTED_ITEMS
-from leanc.backends.cbmc.library_models import LIBRARY_MODEL_RULE_ID, model_sections
+from leanc.backends.cbmc.library_models import (
+    DECLARED_WITH_ANOTHER_KIND_OF_TYPE, LIBRARY_MODEL_RULE_ID, LOCALE_CHANGED, MODEL_NOT_MEASURED, NOT_A_READ_OF_THE_TABLE, model_sections,
+)
 from leanc.backends.cbmc.program_inputs import BUILD_SUBDIR, LIBRARY_UNIT
 from leanc.backends.cbmc.unknown_pointers import UNKNOWN_POINTERS_DETAIL
 from leanc.foundation.models import StageResult
@@ -33,10 +35,11 @@ MAGNITUDE = 'static const unsigned rank[3] = {1, 0, 2};\n    return rank[strcmp(
 COMPARES_PADDING = "struct { char kind; int value; } left = {1, 2}, right = left;\n    return memcmp(&left, &right, sizeof left) != 0;"
 LONG_LITERAL = 'return puts("a literal longer than the unwinding bound") < 0;'
 UNTERMINATED = "text[4] = 'x';\n    return fputs(text, stdout) < 0;"
-HEADER_CALL = "#include <ctype.h>\n#define W_UPPER(value) (isupper)(value)\n"
-UPPER = "return W_UPPER(text[0]) != 0;"
-UPPER_LINE = 11
-THREE_PROBLEMS = "size_t low = (size_t)table & 1;\n    low = low++ + 1;\n    return W_UPPER(text[0]) != low;"
+HEADER_CALL = "#include <locale.h>\n#define W_LOCALE(value) (setlocale((value), \"C\") != NULL)\n"
+CHANGES_THE_LOCALE = "return W_LOCALE(text[0]) != 0;"
+LOCALE_BODY = "char *setlocale(int category, const char *name) { static char given[2]; return category != 0 && name != NULL ? given : NULL; }\n"
+LOCALE_LINE = 11
+THREE_PROBLEMS = "size_t low = (size_t)table & 1;\n    low = low++ + 1;\n    return W_LOCALE(text[0]) != low;"
 SMALL_STREAM = 'return fputs("x", (FILE *)(void *)text) < 0;'
 UNCHECKED_BLOCK = (
     '#include "p.h"\n#include <errno.h>\n#include <stdlib.h>\nint twice(int value)\n{\n    errno = 0;\n    int *kept = malloc(sizeof *kept);\n'
@@ -73,6 +76,24 @@ int main(void)
     return 0;
 }
 """
+CHARACTERS_AND_NUMBERS = {
+    "an unsigned char": ("return isdigit((unsigned char)text[0]) ? 1 : 0;", Outcome.PASS),
+    "a plain char": ("return isdigit(text[0]) ? 1 : 0;", Outcome.FAIL),
+    "a class as an index": ("static const char kept[2] = {0};\n    return (unsigned)kept[isdigit((unsigned char)text[0])];", Outcome.FAIL),
+    "a function as a value": ("int (*belongs)(int) = isspace;\n    return belongs((unsigned char)text[0]) != 0;", Outcome.PASS),
+    "a number that is checked": (
+        "static const char kept[4] = {0};\n    char *end;\n    errno = 0;\n    long value = strtol(text, &end, 10);\n"
+        "    return errno == 0 && end != text && *end == 0 && value >= 0 && value < 4 ? (unsigned)kept[value] : 0;",
+        Outcome.PASS,
+    ),
+    "a text without a number": ("static const char kept[1] = {0};\n    char *end;\n    (void)strtol(text, &end, 10);\n    return (unsigned)kept[end == text];", Outcome.FAIL),
+    "a number that fits": ("static const char kept[2] = {0};\n    return (unsigned)kept[atoi(text) > 9999];", Outcome.PASS),
+    "a base that does not exist": ("return strtoul(text, 0, 1) != 0;", Outcome.FAIL),
+}
+CHANGED_TABLE = (
+    "((unsigned short *)*__ctype_b_loc())['1'] = 0;\n    const unsigned short *classes = *__ctype_b_loc();\n"
+    "    return isdigit((unsigned char)text[0]) != 0 && &(*__ctype_b_loc())['1'] != classes;"
+)
 NO_LIBRARY_MODELS = {"own": [], "refused": []}
 
 
@@ -103,6 +124,18 @@ def test_code_that_reads_the_sign_only_passes_with_the_own_model(tmp_path, needs
     assert _library_unit(tmp_path).read_text() == model_sections()["strcmp"]
     assert _model_runs(result) == {"verify": True, "vacuity": True, "coverage": True}
     assert f"{OWN_MODELS_TEXT}: strcmp" in result.details["assumptions"]
+
+
+@pytest.mark.parametrize(("body", "outcome"), CHARACTERS_AND_NUMBERS.values(), ids=CHARACTERS_AND_NUMBERS)
+def test_characters_and_numbers_are_read_as_glibc_reads_them(tmp_path, needs_cbmc, needs_dwarfdump, body, outcome):
+    result = _verified(tmp_path, body, extra="#include <ctype.h>\n#include <errno.h>\n")
+    assert result.outcome is outcome, result.summary
+
+
+def test_the_character_table_is_only_read_as_the_macros_read_it(tmp_path, needs_cbmc, needs_dwarfdump):
+    result = _verified(tmp_path, CHANGED_TABLE, extra="#include <ctype.h>\n")
+    assert result.outcome is Outcome.INCONCLUSIVE and NOT_A_READ_OF_THE_TABLE in result.summary, result.summary
+    assert [call["location"]["line"] for call in result.details["library_models"]["refused"]] == [11, 12, 13]
 
 
 def test_the_negated_result_of_a_comparison_does_not_overflow(tmp_path, needs_cbmc, needs_dwarfdump):
@@ -175,39 +208,59 @@ def test_the_own_allocation_fails_where_the_spec_lets_it_fail(tmp_path, needs_cb
 
 
 def test_a_function_whose_model_is_not_measured_is_refused_with_its_place(tmp_path, needs_cbmc, needs_dwarfdump):
-    result = _verified(tmp_path, UPPER, extra=HEADER_CALL)
-    assert result.outcome is Outcome.INCONCLUSIVE and f"{SOURCE_FILE}:{UPPER_LINE}" in result.summary
+    result = _verified(tmp_path, CHANGES_THE_LOCALE, extra=HEADER_CALL)
+    assert result.outcome is Outcome.INCONCLUSIVE and f"{SOURCE_FILE}:{LOCALE_LINE}" in result.summary
     (refused,) = result.details["library_models"]["refused"]
-    assert (refused["function"], refused["location"]["file"], refused["location"]["line"]) == ("isupper", SOURCE_FILE, UPPER_LINE)
-    assert [item.location.line for item in result.diagnostics if item.rule_id == LIBRARY_MODEL_RULE_ID] == [UPPER_LINE]
+    assert (refused["function"], refused["location"]["file"], refused["location"]["line"]) == ("setlocale", SOURCE_FILE, LOCALE_LINE)
+    assert [item.location.line for item in result.diagnostics if item.rule_id == LIBRARY_MODEL_RULE_ID] == [LOCALE_LINE]
     (code,) = [code for code in stage_reason_codes(result) if code.code is Reason.UNMODELLED_CALLEE]
-    assert code.location.line == UPPER_LINE and code.detail.startswith("isupper()")
+    assert code.location.line == LOCALE_LINE and code.detail.startswith("setlocale()")
+
+
+@pytest.mark.parametrize(
+    ("read", "undefined", "defined"),
+    [
+        ("isalpha((unsigned char)text[0]) != 0", f"setlocale() {LOCALE_CHANGED}", Outcome.INCONCLUSIVE),
+        ("(unsigned)text[0] > 9", f"setlocale() is called; {MODEL_NOT_MEASURED}", Outcome.PASS),
+    ],
+    ids=["beside a class", "alone"],
+)
+def test_a_body_of_the_harness_does_not_change_the_locale_of_the_own_models(tmp_path, needs_cbmc, needs_dwarfdump, read, undefined, defined):
+    body, extra = f"if (!W_LOCALE(text[0])) return 0;\n    return {read};", "#include <ctype.h>\n" + HEADER_CALL
+    without_a_body = _verified(tmp_path / "undefined", body, extra=extra)
+    assert without_a_body.outcome is Outcome.INCONCLUSIVE and undefined in without_a_body.summary, without_a_body.summary
+    with_a_body = _verified(tmp_path / "defined", body, extra=extra, harness=HARNESS + LOCALE_BODY)
+    assert with_a_body.outcome is defined and (undefined in with_a_body.summary) is (defined is not Outcome.PASS), with_a_body.summary
+
+
+def test_a_library_function_with_a_wrong_floating_type_is_refused_at_its_declaration(tmp_path, needs_cbmc, needs_dwarfdump):
+    source = 'extern float atoi(const char *);\n#include "w.h"\nunsigned w_tally(const unsigned char *table, size_t count)\n{\n    return count > 9 && atoi((const char *)table) > 0;\n}\n'
+    result = run_cbmc(layout_project(tmp_path, source=source, header=HEADER.format(extra="")))
+    assert result.outcome is Outcome.INCONCLUSIVE and f"{SOURCE_FILE}:1: atoi() {DECLARED_WITH_ANOTHER_KIND_OF_TYPE}" in result.summary
 
 
 def test_a_refused_call_hides_no_other_problem(tmp_path, needs_cbmc, needs_dwarfdump):
     result = _verified(tmp_path, THREE_PROBLEMS, extra=HEADER_CALL)
     assert result.outcome is Outcome.INCONCLUSIVE, result.summary
     located = {(code.code, code.location.line) for code in stage_reason_codes(result)}
-    assert located == {(Reason.UNMODELLED_CALLEE, UPPER_LINE + 2), (Reason.GATE_INCONCLUSIVE, UPPER_LINE + 1)}
+    assert located == {(Reason.UNMODELLED_CALLEE, LOCALE_LINE + 2), (Reason.GATE_INCONCLUSIVE, LOCALE_LINE + 1)}
     held = result.summary.partition(". Also: ")[2]
-    assert f"{SOURCE_FILE}:{UPPER_LINE}: `(size_t)table` uses an address as a number" in held
+    assert f"{SOURCE_FILE}:{LOCALE_LINE}: `(size_t)table` uses an address as a number" in held
 
 
 def test_the_summary_lists_the_first_refused_calls_and_the_details_all(tmp_path, needs_cbmc, needs_dwarfdump):
-    body = "\n    ".join(f"if (W_UPPER(text[{value % 5}]) == {value}) return 1;" for value in range(MAX_LISTED_ITEMS + 2)) + "\n    return 0;"
+    body = "\n    ".join(f"if (W_LOCALE(text[{value % 5}]) == {value}) return 1;" for value in range(MAX_LISTED_ITEMS + 2)) + "\n    return 0;"
     result = _verified(tmp_path, body, extra=HEADER_CALL)
-    assert result.outcome is Outcome.INCONCLUSIVE and result.summary.count("isupper() is called") == MAX_LISTED_ITEMS
+    assert result.outcome is Outcome.INCONCLUSIVE and result.summary.count("setlocale() is called") == MAX_LISTED_ITEMS
     assert "2 more library call(s) refused" in result.summary
     assert len(result.details["library_models"]["refused"]) == MAX_LISTED_ITEMS + 2
 
 
 def test_the_harness_is_held_to_the_same_rule_and_a_counterexample_still_wins(tmp_path, needs_cbmc, needs_dwarfdump):
-    harness = HARNESS.replace("return 0;", 'char *end;\n    (void)strtol("1", &end, 10);\n    return 0;').replace(
-        "#include", "#include <stdlib.h>\n#include", 1
-    )
+    harness = HARNESS.replace("return 0;", 'setlocale(LC_ALL, "C");\n    return 0;').replace("#include", "#include <locale.h>\n#include", 1)
     refused = _verified(tmp_path / "pass", SIGN_ONLY, harness=harness)
     assert refused.outcome is Outcome.INCONCLUSIVE
     (problem,) = refused.details[APPROVED_FILE_PROBLEMS]
     assert problem in refused.summary and problem.startswith(HARNESS_FILE)
     result = _verified(tmp_path / "fail", MAGNITUDE, harness=harness)
-    assert result.outcome is Outcome.FAIL and "strtol()" in result.summary and HARNESS_FILE in result.summary
+    assert result.outcome is Outcome.FAIL and "setlocale()" in result.summary and HARNESS_FILE in result.summary

@@ -15,7 +15,7 @@ from leanc.foundation.models import Diagnostic, Location
 from leanc.foundation.runner import Limits, ProcResult
 from leanc.foundation.status import Outcome
 from leanc.rules.address_values import refuse_address_values
-from leanc.rules.array_indexes import array_index_checks
+from leanc.rules.array_indexes import array_index_checks, text_checks
 from leanc.rules.array_sizes import refuse_code_in_array_sizes
 from leanc.rules.bit_field_operands import bit_field_casts
 from leanc.rules.clang_nodes import Unit
@@ -39,12 +39,13 @@ from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
 from leanc.rules.pointer_uses import known_object_checks
 from leanc.rules.preprocessor import origin_lines
 from leanc.rules.skipped_declarations import refuse_skipped_declarations
+from leanc.rules.text_arguments import promoted_arguments
 from leanc.rules.truth_values import TruthValueChecks, truth_value_checks, truth_values_behind_pointers
 from leanc.rules.unchecked_conversions import CheckedConversions, checked_conversions, checked_enum_reads, refuse_unreported_wraps
 from leanc.rules.unprototyped_calls import refuse_function_pointers_of_another_type, refuse_unprototyped_calls
 from leanc.rules.unused_functions import without_unused_library_functions
 from leanc.rules.writable_literals import (
-    LiteralWrite, literal_writes, literals_behind_pointers, refuse_a_literal_test, writers_used_as_values,
+    LiteralWrite, literal_writes, literals_behind_pointers, refuse_names_of_added_functions, writers_used_as_values,
 )
 from leanc.specs.compile_options import CharSignedness, is_char_signedness_option, requested_char_signedness
 from leanc.specs.unapplied_flags import without_tool_output
@@ -106,6 +107,7 @@ class WholeProgram:
     literals: frozenset[str] = frozenset()
     writers_used_as_values: frozenset[str] = frozenset()
     truth_values_behind_pointers: frozenset[str] = frozenset()
+    order_checks: frozenset[str] = frozenset()
 
     def __or__(self, other: WholeProgram) -> WholeProgram:
         return WholeProgram(*(getattr(self, part.name) | getattr(other, part.name) for part in fields(self)))
@@ -123,6 +125,7 @@ class _Insertions:
     literal_writes: tuple[LiteralWrite, ...] = ()
     pointers: tuple[Wrap, ...] | None = None
     mandatory_behind_pointers: tuple[Wrap, ...] = ()
+    order: tuple[Wrap, ...] = ()
 
     @property
     def with_pointer_checks(self) -> _Insertions | None:
@@ -154,7 +157,7 @@ class _Insertions:
             if program.literals and (write.is_certain or program.writers_used_as_values)
             for check in write.checks
         )
-        return wrapped(text, (*checks, *self.statements, *written, *exact))
+        return wrapped(text, (*checks, *self.order, *self.statements, *written, *exact))
 
 
 @dataclass(frozen=True)
@@ -173,6 +176,9 @@ class ReadUnit:
 
     def mandatory_checks_beside(self, program: WholeProgram) -> str:
         return self.inserted.mandatory_checks(self.checked, program)
+
+    def with_order_checks(self, checks: tuple[Wrap, ...]) -> ReadUnit:
+        return replace(self, inserted=replace(self.inserted, order=checks))
 
     @property
     def with_pointer_checks(self) -> ReadUnit | None:
@@ -244,7 +250,7 @@ class _Unit:
         return integer_types(char_is_unsigned=requested_char_signedness(self.ctx.spec.compile.flags) is CharSignedness.UNSIGNED)
 
     def insertions(self, root: dict, view: str, elements: ElementKinds) -> _Insertions:
-        refuse_a_literal_test(view)
+        refuse_names_of_added_functions(view)
         refuse_code_in_array_sizes(root)
         refuse_skipped_declarations(root)
         refuse_jumps_in_loop_headers(root)
@@ -255,7 +261,7 @@ class _Unit:
         refuse_unprototyped_calls(root, view)
         refuse_function_pointers_of_another_type(root, view)
         refuse_outliving_temporaries(root, view)
-        rewrite = enum_rewrite(root, view).with_casts(bit_field_casts(root, view))
+        rewrite = enum_rewrite(root, view).with_casts((*bit_field_casts(root, view), *promoted_arguments(root)))
         code = EvaluatedCode.of(root, view, elements.integers)
         wraps_are_reported = UNSIGNED_OVERFLOW in self.checks
         conversions, negations = CheckedConversions(), ()
@@ -270,8 +276,10 @@ class _Unit:
         casts = (*conversions.into_enums, *rewrite.operands, *conversions.of_bit_fields, *negations)
         accesses, pointers = pointer_accesses(code, elements), known_object_checks(root, view)
         read_again = (*casts, *(access.exact for access in accesses))
+        texts = text_checks(code, elements)
         other_checks = (
-            *array_index_checks(code, self.ctx.spec.verification.object_bits),
+            *array_index_checks(code, texts.texts, self.ctx.spec.verification.object_bits),
+            *texts.checks,
             *zero_divisor_checks(code),
             *float_to_integer_checks(code),
             *dropped_operands(code),
@@ -281,7 +289,7 @@ class _Unit:
         behind_pointers = (*quotient_checks(code, (*read_again, *(pointers or ()))), *other_checks)
         truth_values, writes = truth_value_checks(code), literal_writes(code)
         optional = (*conversions.checks, *products, *narrowings)
-        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root))
+        statements = (*loop_exits(root, view), *block_ends(root, view), *arbitrary_start_values(root), *texts.declarations)
         reserved = INSERTED_NAME_RE.search(view)
         if reserved is not None and any((mandatory, optional, *truth_values, enum_reads, statements, writes)):
             raise RefusedCode(NAME_IN_USE.format(name=reserved.group()))

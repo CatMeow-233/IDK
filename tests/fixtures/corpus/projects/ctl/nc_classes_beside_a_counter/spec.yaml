@@ -1,0 +1,41 @@
+leanc_spec: 1
+spec_id: nc-classes-beside-a-counter
+version: 1
+title: a line of numbers and marks
+requirement: |
+  Copy the marks of a line in capitals and read the numbers of the line; return how many characters were read.
+language: {name: c, standard: c17}
+target:
+  function: w_read
+  signature: "size_t w_read(struct w_line *line, const char *text, size_t size)"
+  returns: {type: "size_t", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as the harness asserts"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 6
+  timeout_s: 300
+inductive:
+  harness: harness/w_inductive.c
+  contracts: inductive/loops.json
+  functions: [w_read]
+gates: [compile, sanitizer, cbmc, inductive]

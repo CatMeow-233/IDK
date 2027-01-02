@@ -1,0 +1,33 @@
+leanc_spec: 1
+spec_id: nc7-locale-of-the-environment
+version: 1
+title: The harness changes the locale and the letters are those of the C locale
+requirement: return 1 if the text starts with a letter of the locale
+language: {name: c, standard: c17}
+target:
+  function: is_letter
+  signature: "int is_letter(const char *text)"
+  returns: {type: "int", description: "0 or 1"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as asserted in the harness"}
+sources:
+  editable: [src/p.c]
+  headers: [include/p.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall, -Wextra]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/t.c
+  cases:
+    - {name: basic, args: []}
+verification:
+  harness: harness/h.c
+  checks: []
+  unwind: 8
+  timeout_s: 120
+gates: [compile, static_analysis, sanitizer, cbmc]

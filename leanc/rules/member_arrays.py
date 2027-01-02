@@ -16,7 +16,7 @@ POINTER_KIND = "pointer"
 ADDITIONS = frozenset({"+", "-"})
 INTEGER_LITERAL = "IntegerLiteral"
 STATEMENT_EXPRESSION = "StmtExpr"
-RECORD_TYPE = "RecordType"
+RECORD_TYPE, RECORDS = "RecordType", ("struct ", "union ")
 TYPE_KEYS = ("type", "argType")
 ENDS_OF_THE_ARITHMETIC = frozenset({CALL, STATEMENT_EXPRESSION})
 ELEMENT, POINTER = ("(*({ &", "; }))"), ("({ ", "; })")
@@ -50,6 +50,17 @@ class ElementKinds:
     def _kind(self, name: str) -> str:
         integer = self.integers.get(name)
         return name if integer is None else f"{'signed' if integer.signed else 'unsigned'} {integer.bits}"
+
+    def is_a_record(self, spelled: str) -> bool:
+        return spelled.startswith(RECORDS) or spelled in self.typedefs.get(spelled, ())
+
+    def written_out(self, spelled: str) -> str:
+        name, opening, lengths = spelled.partition("[")
+        aliases = self.typedefs.get(name.strip(), set())
+        if len(aliases) != 1 or name.strip() in aliases:
+            return spelled
+        element, opening_of_the_element, its_lengths = self.written_out(*aliases).partition("[")
+        return f"{element}{opening}{lengths}{opening_of_the_element}{its_lengths}"
 
     def in_member_arrays(self, project: Iterable[dict], declarations: Iterable[dict]) -> frozenset[str]:
         records, pending = _records_by_name(declarations), list(project)

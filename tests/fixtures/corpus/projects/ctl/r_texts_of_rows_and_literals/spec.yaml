@@ -1,0 +1,38 @@
+leanc_spec: 1
+spec_id: r-texts-of-rows-and-literals
+version: 1
+title: a cell of a sheet
+requirement: |
+  Write a text into the cell `at` of a sheet, print the cell (or its number if it is empty) and the first cell, and give the number
+  in the cell and the number that a helper writes into the owner while its base is computed.
+language: {name: c, standard: c17}
+target:
+  function: w_cell
+  signature: "long w_cell(struct w_sheet *sheet, size_t at, const char *text)"
+  returns: {type: "long", description: "see the requirement"}
+contract:
+  postconditions:
+    - {id: POST1, text: "as the harness asserts"}
+  safety:
+    - {id: SAFE1, text: "no out-of-bounds access", checks: [bounds, pointer]}
+sources:
+  editable: [src/w.c]
+  headers: [include/w.h]
+  include_dirs: [include]
+compile:
+  flags: [-Wall]
+  defines: []
+  warnings_policy: report
+static_analysis:
+  policy: report
+tests:
+  driver: tests/test_w.c
+  cases:
+    - {name: first, args: []}
+  sanitizers: [address, undefined, leak]
+verification:
+  harness: harness/w_harness.c
+  checks: [bounds, pointer, signed-overflow, unsigned-overflow]
+  unwind: 9
+  timeout_s: 300
+gates: [compile, sanitizer, cbmc]

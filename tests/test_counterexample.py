@@ -422,3 +422,8 @@ def test_robust_to_malformed_results():
     )
     assert g.location == Location(file="a.c", line=2)
     assert isinstance(fingerprint(g), str)
+
+
+def test_an_index_outside_the_character_table_is_explained_by_the_argument_of_the_macro():
+    text = "dereference failure: pointer outside object bounds in (*return_value___ctype_b_loc)[(signed long int)(signed int)*s]"
+    assert "isdigit((unsigned char)c)" in explain_counterexample(_cx("f.pointer_dereference.1", text))

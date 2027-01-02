@@ -36,8 +36,8 @@ ROUNDEVEN = "double roundeven(double value);"
 ROUNDEVEN_DEFINITION = "\ndouble roundeven(double value) { return value; }\n"
 MEMRCHR = "void *memrchr(const void *s, int c, size_t n);"
 MEMRCHR_DEFINITION = "\nvoid *memrchr(const void *s, int c, size_t n) { (void)c; (void)n; return (void *)s; }\n"
-ATOI = "int atoi(const char *s);"
-ATOI_CALL = '#include "nocase.h"\nint eq_nocase(const char *x, const char *y, size_t len) { return (size_t)atoi(x) == len + (size_t)atoi(y); }\n'
+CLOCK = "long clock(void);"
+CLOCK_CALL = '#include "nocase.h"\nint eq_nocase(const char *x, const char *y, size_t len) { return (size_t)clock() == len && x == y; }\n'
 MEMRCHR_CALL = '#include "nocase.h"\nint eq_nocase(const char *x, const char *y, size_t len) { return memrchr(x, y[0], len) != 0; }\n'
 GNU_MACRO_NAMES_HEADER = HEADER_TEMPLATE.replace("{DECLARATION}", "extern int unix;\nextern int linux;\nextern int i386;")
 GNU_KEYWORD_NAMES_HEADER = HEADER_TEMPLATE.replace("{DECLARATION}", "extern int asm;\nextern int typeof;")
@@ -70,7 +70,7 @@ def _import_reason(tmp_path, name: str, declaration: str, source: str) -> list[s
 
 
 def test_c_library_list_names_the_reason_of_a_header_prototyped_import(needs_clang, tmp_path):
-    assert _import_reason(tmp_path, "atoi", ATOI, ATOI_CALL) == [LibraryReason.C_LIBRARY.value]
+    assert _import_reason(tmp_path, "clock", CLOCK, CLOCK_CALL) == [LibraryReason.C_LIBRARY.value]
 
 
 def test_iso_c_list_names_its_reason(needs_clang, tmp_path):

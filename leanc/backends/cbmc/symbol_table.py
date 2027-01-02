@@ -7,6 +7,7 @@ from typing import Any
 from leanc.backends.cbmc.output import only_message_value
 
 __all__ = [
+    "ARRAY_TYPE_ID",
     "CODE_TYPE_ID",
     "CPROVER_PREFIX",
     "CPROVER_DECLARATION_RULE",

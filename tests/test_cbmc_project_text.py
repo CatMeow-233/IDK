@@ -269,6 +269,37 @@ def test_ordinary_macros_around_library_headers_need_no_compile(tmp_path, header
     assert _agreements(_project(tmp_path, header, "3", flags=["-std=c17"])) == SAME
 
 
+GNU_FOR_CLANG = _branch("defined(__clang__)", "#define _GNU_SOURCE", "") + "\n#include <stdlib.h>"
+GNU_FOR_CBMC = _branch("defined(__clang__)", "", "#define _GNU_SOURCE") + "\n#include <stdlib.h>"
+READS_A_NUMBER = 'strtol("0b11", 0, 0)'
+
+
+@pytest.mark.parametrize(
+    ("header", "bound"),
+    [(GNU_FOR_CLANG, "__isoc23_strtol to clang and strtol to CBMC"), (GNU_FOR_CBMC, "strtol to clang and __isoc23_strtol to CBMC")],
+    ids=["clang", "CBMC"],
+)
+def test_a_library_function_that_is_another_one_to_one_tool_is_a_problem(tmp_path, header, bound):
+    result = run_cbmc(_project(tmp_path, header, READS_A_NUMBER, flags=["-std=c17"]))
+    [problem] = result.details["project_text"]["problems"]
+    assert problem["reason"].startswith(f"strtol() of {EDITABLE} is the library function {bound}, so CBMC checked")
+    assert f"{OTHER_CODE}, first in window_tally()" in problem["reason"] and problem["reason"] in result.summary
+    assert Reason.PROJECT_TEXT_DIFFERS in {code.code for code in stage_reason_codes(result)}
+
+
+@pytest.mark.parametrize(
+    ("header", "slot", "agreement"),
+    [
+        (GNU_FOR_CLANG, 'atoi("3")', Agreement.SAME_TOKENS),
+        (GNU_FOR_CLANG, "(__extension__ ({ size_t strtol = 3; strtol; }))", Agreement.SAME_IR),
+        ("#define _GNU_SOURCE\n#include <stdlib.h>", READS_A_NUMBER, Agreement.SAME_TOKENS),
+    ],
+    ids=["not named", "a variable", "both tools"],
+)
+def test_a_library_function_that_is_the_same_one_or_not_called_is_none(tmp_path, header, slot, agreement):
+    assert _agreements(_project(tmp_path, header, slot, flags=["-std=c17"]))[EDITABLE] is agreement
+
+
 def test_the_function_whose_code_differs_is_named(tmp_path):
     slot = "static inline size_t w_slot(void) { return W_SLOT; }"
     found = _agreements(_project(tmp_path, f"{REGION}\n{SLOT_MACRO}\n{slot}", "w_slot()"))[EDITABLE]
