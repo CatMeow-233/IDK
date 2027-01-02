@@ -52,8 +52,8 @@ _CBMC_MAJOR_RE = re.compile(r"^\s*(\d+)\.")
 SLICE_FORMULA = "--slice-formula"
 ONLY_UNWINDING_ASSERTIONS = ("--no-assertions", SLICE_FORMULA)
 
-Mode = Literal["verify", "stores", "pointers", "bounds", "vacuity", "sliced", "coverage", "paths", "conditions"]
-MODES: tuple[str, ...] = ("verify", "stores", "pointers", "bounds", "vacuity", "sliced", "coverage", "paths", "conditions")
+Mode = Literal["verify", "stores", "pointers", "bounds", "vacuity", "sliced", "parts", "coverage", "paths", "conditions"]
+MODES: tuple[str, ...] = ("verify", "stores", "pointers", "bounds", "vacuity", "sliced", "parts", "coverage", "paths", "conditions")
 VERIFY_MODES = ("verify", "stores", "pointers")
 MODES_WITH_THE_TEXT_SCANS = (*VERIFY_MODES, "bounds")
 VACUITY_MODES = ("vacuity", "sliced")
@@ -86,6 +86,8 @@ def _mode_args(spec: Spec, mode: Mode, *, needs_every_check: bool) -> list[str]:
         return [SLICE_FORMULA] if mode == "sliced" else []
     if mode == "bounds":
         return [*ONLY_UNWINDING_ASSERTIONS]
+    if mode == "parts":
+        return []
     if mode in VERIFY_MODES:
         return [*_property_check_flags(spec), *([RETAIN_TRIVIAL_CHECKS] if needs_every_check else []), SHOW_POINTS_TO_SETS]
     criterion = EVERY_CONDITION if mode == "conditions" else COVERAGE_CRITERION

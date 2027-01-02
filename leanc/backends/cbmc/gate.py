@@ -74,6 +74,7 @@ from leanc.backends.cbmc.symbol_names import misread_names
 from leanc.backends.cbmc.target_entry import read_the_calls, record_the_target
 from leanc.backends.cbmc.vacuity_stage import check_vacuity, start_vacuity, vacuity_run_wanted
 from leanc.backends.cbmc.verdict_runs import run_for_the_verdict
+from leanc.backends.cbmc.watched_pointers import PARTS, cut_pointer_problem
 from leanc.foundation.models import Diagnostic, Location, StageResult
 from leanc.foundation.runner import MIB, Limits
 from leanc.foundation.status import Outcome
@@ -460,6 +461,10 @@ def run_cbmc(ctx: BackendContext) -> StageResult:
         apart = linked_program_problem(ctx, gate.limits, gate.inputs.verify, LINKED_PROGRAM, gate.invocations)
         if apart is not None:
             return gate.stopped(apart)
+    cut = cut_pointer_problem(gate)
+    if cut is not None:
+        gate.hold_problem(PARTS, cut)
+        return gate.fail_with(cut)
     judged, gate.inputs = gate.inputs, as_written
     gate.use_bounds(shown_bounds(first_run))
     _record_unreached_code(gate, first_run)

@@ -16,7 +16,9 @@ from leanc.backends.cbmc.evaluation_order import OpenOrder, open_order
 from leanc.backends.cbmc.execution import STAGE, TOOL, ToolProblem, auxiliary_run_problem, snapshot_cwd
 from leanc.backends.cbmc.harness_view import harness_view_argv
 from leanc.backends.cbmc.insertions import PointerChecks, WholeProgram
-from leanc.backends.cbmc.library_models import array_check_model, for_the_probes, hidden_place_model, known_object_model
+from leanc.backends.cbmc.library_models import (
+    array_check_model, for_the_probes, hidden_place_model, known_object_model, pointer_parts_model, with_noted_stores,
+)
 from leanc.backends.cbmc.listed_blocks import without_hidden_zeros
 from leanc.backends.cbmc.operand_conversions import ReadUnit, array_length_problem, operands_converted, with_arrays_handed_over
 from leanc.backends.cbmc.preprocess import (
@@ -40,6 +42,7 @@ from leanc.rules.array_lengths import Lengths, lengths_by_name, uses_of_unknown_
 from leanc.rules.clang_nodes import Unit as SyntaxTree
 from leanc.rules.clang_tree import Wrap
 from leanc.rules.named_arrays import has_array_checks
+from leanc.rules.pointer_parts import WatchedCode
 from leanc.rules.pointer_stores import LostStore
 from leanc.rules.preprocessor import has_linemarker_for
 from leanc.rules.writable_literals import literal_test
@@ -66,6 +69,7 @@ __all__ = [
     "with_library_models",
     "with_looks_in_the_harness",
     "with_pointer_checks",
+    "with_watched_pointers",
 ]
 
 BUILD_SUBDIR = "cbmc"
@@ -92,6 +96,7 @@ OF_THE_PROBES_SUFFIX, KNOWN_ZEROS_DIR = "_of_the_probes", "known_zeros"
 LIBRARY_THAT_NOTES_SIZES_UNIT = "+library_models_that_note_sizes.i"
 HIDDEN_PLACE_UNIT = "+hidden_place.i"
 ARRAY_CHECKS_UNIT = "+array_checks.i"
+WATCHED_DIR, POINTER_PARTS_UNIT = "watched", "+pointer_parts.i"
 NATIVE_PATHS_DIR, NATIVE_RUNS_UNIT = "native_paths", "+native_runs.i"
 CLANG_NOT_FOUND = "clang is not available to compare the program text it compiles with the text CBMC checks"
 
@@ -507,6 +512,15 @@ def with_pointer_checks(ctx: BackendContext, inputs: ProgramInputs, checks: Poin
 def with_exact_stores(ctx: BackendContext, inputs: ProgramInputs, lost: Collection[LostStore], records: Collection[str]) -> ProgramInputs:
     exact = [read.with_exact_stores(lost, records) for _, read in inputs.read]
     return _written_again(ctx, inputs, exact, STORES_SUFFIX, _write(_build_root(ctx), HIDDEN_PLACE_UNIT, hidden_place_model()))
+
+
+def with_watched_pointers(ctx: BackendContext, inputs: ProgramInputs, codes: Iterable[WatchedCode]) -> ProgramInputs:
+    root, models = _build_root(ctx) / WATCHED_DIR, inputs.for_mode("parts")[len(inputs.verify) :]
+    read = tuple((unit, read.with_watched_pointers(code, inputs.program)) for (unit, read), code in zip(inputs.read, codes, strict=True))
+    verify = tuple(_write(root, unit.target, watched.text_beside(inputs.program)) for unit, watched in read)
+    noted = tuple(_write(root, posixpath.basename(path), with_noted_stores(Path(path).read_text(encoding="utf-8"))) for path in models)
+    library = (*noted, _write(root, POINTER_PARTS_UNIT, pointer_parts_model()))
+    return replace(inputs, verify=verify, library=library, read_by_the_probes={}, with_known_zeros={}, read=read)
 
 
 def with_address_reads(ctx: BackendContext, inputs: ProgramInputs) -> tuple[str, ...]:

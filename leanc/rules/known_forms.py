@@ -216,25 +216,27 @@ def _has_a_second_name(node: dict) -> bool:
     return has_linkage and any(part["kind"] == ASM_LABEL_KIND and is_in_the_project(part) for part in inner(node))
 
 
-def _doubts(declaration: dict, functions: Collection[str]) -> Iterator[Doubt]:
+def _doubts(declaration: dict, functions: Collection[str], *, with_attributes: bool) -> Iterator[Doubt]:
     code = list(nodes(declaration))
     called = {id(without_casts(inner(node)[0])) for node in code if node["kind"] == CALL}
     for node in code:
         form = ASM_LABEL_KIND if _has_a_second_name(node) else _unknown_form(node)
         if form is not None:
-            yield Doubt.about(UNKNOWN_CODE.format(form=form), node)
+            if with_attributes or not form.endswith(ATTRIBUTE_SUFFIX):
+                yield Doubt.about(UNKNOWN_CODE.format(form=form), node)
         elif node["kind"] == CALL and not _is_a_known_call(node, functions):
             yield Doubt.about(UNKNOWN_FUNCTION.format(name=called_function(node)), node)
         elif node["kind"] == REFERENCE and id(node) not in called and _may_write_as_a_value(node, functions):
             yield Doubt.about(UNKNOWN_FUNCTION.format(name=node["referencedDecl"]["name"]), node)
 
 
-def unknown_forms(units: Sequence[Unit]) -> Iterator[Doubt]:
+def unknown_forms(units: Sequence[Unit], *, with_attributes: bool = True) -> Iterator[Doubt]:
     shared, reached = {name for unit in units for name in unit.functions.keys() - unit.static_functions}, reached_declarations(units)
     for unit in units:
         functions = shared | unit.functions.keys()
         for declaration in unit.declarations:
             if declaration["kind"] != FUNCTION_DECL or id(declaration) in reached:
-                yield from _doubts(declaration, functions)
-            else:
-                yield from _doubts({**declaration, KEPT_CHILDREN: [part for part in inner(declaration) if part["kind"] != FUNCTION_BODY_KIND]}, functions)
+                yield from _doubts(declaration, functions, with_attributes=with_attributes)
+            elif with_attributes:
+                without_code = [part for part in inner(declaration) if part["kind"] != FUNCTION_BODY_KIND]
+                yield from _doubts({**declaration, KEPT_CHILDREN: without_code}, functions, with_attributes=True)

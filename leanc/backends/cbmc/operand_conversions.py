@@ -62,6 +62,7 @@ from leanc.rules.overflow_builtins import refuse_inexact_overflow_checks
 from leanc.rules.parameter_copies import parameter_copies
 from leanc.rules.pointer_checks import arbitrary_start_values, pointer_checks
 from leanc.rules.pointer_differences import pointer_differences
+from leanc.rules.pointer_parts import WatchedCode
 from leanc.rules.pointer_stores import LostStore, hidden_places, pointer_stores
 from leanc.rules.pointer_uses import compared_pointers, known_object_checks
 from leanc.rules.preprocessor import origin_lines
@@ -170,6 +171,11 @@ class ReadUnit:
     def with_exact_stores(self, lost: Collection[LostStore], records: Collection[str] = ()) -> ReadUnit:
         hidden = tuple(hidden_places(self.checked, self.inserted.stores, lost, records))
         return replace(self, inserted=replace(self.inserted, hidden_places=hidden))
+
+    def with_watched_pointers(self, code: WatchedCode, program: WholeProgram) -> ReadUnit:
+        watched = replace(self.inserted, watched=code)
+        watched.refuse_crossings(self.checked, program)
+        return replace(self, inserted=watched)
 
     def with_loop_names(self, names: Iterable[Wrap], program: WholeProgram, in_a_copy: Callable[[str], str] | None = None) -> ReadUnit:
         named = replace(self.inserted, loop_names=tuple(names), in_a_copy=in_a_copy)

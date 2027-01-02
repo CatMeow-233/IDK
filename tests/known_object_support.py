@@ -72,7 +72,7 @@ def _with_quotients(text: str) -> str:
     return text + "".join(model_sections()[name] for name in EXACT_QUOTIENTS if f"{name}(" in text)
 
 
-def _own_models(tmp_path: Path, read: ReadUnit) -> Path:
+def own_models(tmp_path: Path, read: ReadUnit) -> Path:
     unit, models = tmp_path / "unit.i", tmp_path / "+library_models.i"
     unit.write_text(read.text, encoding="utf-8")
     table = symbol_table(tmp_path, str(unit))
@@ -85,7 +85,7 @@ def _own_models(tmp_path: Path, read: ReadUnit) -> Path:
 
 def both_runs(tmp_path: Path, text: str, *, with_own_models: bool = False) -> tuple[set[str], list[str], set[str], list[str]]:
     read = read_unit(tmp_path, text)
-    library = [_own_models(tmp_path, read)] if with_own_models else []
+    library = [own_models(tmp_path, read)] if with_own_models else []
     plain = cbmc(tmp_path, _with_quotients(read.text), *library)
     trees, model = [read.tree], tmp_path / "known_object.i"
     second = second_run(copied_pointers(trees), plain.messages, trees, read.tells.array_flows)

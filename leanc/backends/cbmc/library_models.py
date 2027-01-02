@@ -56,10 +56,12 @@ __all__ = [
     "library_models",
     "memory_text",
     "model_sections",
+    "pointer_parts_model",
     "refused_calls",
+    "with_noted_stores",
 ]
 
-LIBRARY_MODELS_FILE, KNOWN_OBJECT_FILE, ARRAY_CHECKS_FILE = "library_models.c", "known_object.c", "array_checks.c"
+LIBRARY_MODELS_FILE, KNOWN_OBJECT_FILE, ARRAY_CHECKS_FILE, POINTER_PARTS_FILE = "library_models.c", "known_object.c", "array_checks.c", "pointer_parts.c"
 LIBRARY_MODEL_RULE_ID = "library-model"
 SECTION_RE = re.compile(r'^#line 1 "<builtin-library-(?P<name>\w+)>"$', re.M)
 ERRNO_CHANGED = "leanc_errno_changed"
@@ -95,6 +97,17 @@ A_CHECK_THAT_HOLDS = r"\1__CPROVER_HIDE:;\n    return 1;\n}"
 NOTE_RE = re.compile(rf"^(void (?:{'|'.join(NOTES_FOR_THE_CHECKS)})\([^)]*\)\n\{{\n).*?^\}}$", re.M | re.S)
 A_NOTE_NOBODY_READS = r"\1__CPROVER_HIDE:;\n}"
 NO_FORMATS: Mapping[str, Formats] = {}
+STORED, COPIED = "__VERIFIER_bytes_stored", "__VERIFIER_bytes_copied"
+NOTES = f"void {STORED}(const void *, __CPROVER_size_t); void {COPIED}(const void *, __CPROVER_size_t, const void *);\n"
+NOTED_STORES = (
+    (re.compile(r"(?<=^        )__VERIFIER_leanc_store\(dst, bytes, n\);$", re.M), f"{COPIED}(dst, n, src);"),
+    (re.compile(r"(?<=^        )__VERIFIER_leanc_store\(s, \(const char \*\)bytes, n\);$", re.M), f"{STORED}(s, n);"),
+    (re.compile(r"(?<=^    )__VERIFIER_leanc_store\(dst, leanc_any_bytes, n\);$", re.M), f"{STORED}(dst, n);"),
+    (re.compile(r"(?<=^        )__VERIFIER_leanc_keep_bytes\((\w+), (\w+)\);$", re.M), rf"{COPIED}(\1, __CPROVER_OBJECT_SIZE(\2), \2);"),
+    (re.compile(r"(?<=^        )(dst|end)\[([ij])\] = ch;$", re.M), rf"{STORED}(\1 + \2, 1);"),
+    (re.compile(r"(?<=^        )\*last = '\\0';$", re.M), f"{STORED}(last, 1);"),
+    (re.compile(r"\*\(\{ &s\[([^]]+)\]; \}\)(?= = )"), rf"{STORED}(s + (\1), 1);"),
+)
 NO_TYPED_BLOCKS = "leanc_no_typed_blocks"
 NOTED_TYPED_BLOCKS = "leanc_noted_typed_blocks"
 UNKNOWN_TYPED_BLOCKS = "leanc_unknown_typed_blocks"
@@ -201,6 +214,17 @@ class LibraryModels:
 @cache
 def array_check_model() -> str:
     return (leanc_runtime_dir() / ARRAY_CHECKS_FILE).read_text(encoding="utf-8")
+
+
+@cache
+def pointer_parts_model() -> str:
+    return (leanc_runtime_dir() / POINTER_PARTS_FILE).read_text(encoding="utf-8")
+
+
+def with_noted_stores(models: str) -> str:
+    for store, note in NOTED_STORES:
+        models = store.sub(rf"{note} \g<0>", models)
+    return f"{NOTES}{models}"
 
 
 @cache

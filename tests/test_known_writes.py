@@ -51,7 +51,7 @@ def test_every_known_write_that_leaves_its_place_fails_a_check(tmp_path):
     text = forms(HELD)
     read, model = handed_over(tmp_path, text), tmp_path / "known_object.i"
     model.write_text(known_object_model(PointerChecks.EVERY_ACCESS, read.tells.literals), encoding="utf-8")
-    checked = cbmc(tmp_path, read.with_pointer_checks(PointerChecks.EVERY_ACCESS).text, known_object_support._own_models(tmp_path, read), model)
+    checked = cbmc(tmp_path, read.with_pointer_checks(PointerChecks.EVERY_ACCESS).text, known_object_support.own_models(tmp_path, read), model)
     assert checked.results, checked.errors
     lines = {int(result["sourceLocation"]["line"]) for result in checked.results if result["status"] != PROPERTY_HOLDS and "line" in result.get("sourceLocation", {})}
     first = text.split("\n").index(next(line for line in text.split("\n") if line.startswith("    if (form == 0)")))
@@ -137,13 +137,13 @@ def test_every_entry_of_the_tables_stands_in_a_program_of_these_tests(tmp_path, 
 
 def test_the_functions_that_only_read_write_nothing(tmp_path):
     read = read_unit(tmp_path, READING)
-    assert failed(cbmc(tmp_path, read.text, known_object_support._own_models(tmp_path, read))) == set()
+    assert failed(cbmc(tmp_path, read.text, known_object_support.own_models(tmp_path, read))) == set()
 
 
 def test_a_walk_through_an_object_made_arbitrary_is_refuted(tmp_path):
     statement = "one.next = &end; void __CPROVER_havoc_object(void *); __CPROVER_havoc_object(&one); __CPROVER_assert(cells(&one) > 0, \"walked\");"
     read = read_unit(tmp_path, alone(statement, helpers=HELPERS))
-    assert not any(unknown_forms([read.tree])) and failed(cbmc(tmp_path, read.text, known_object_support._own_models(tmp_path, read)))
+    assert not any(unknown_forms([read.tree])) and failed(cbmc(tmp_path, read.text, known_object_support.own_models(tmp_path, read)))
 
 
 @pytest.mark.parametrize("name", FILES)

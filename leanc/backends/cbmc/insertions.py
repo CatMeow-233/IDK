@@ -14,6 +14,7 @@ from leanc.rules.constant_objects import ConstantObjects
 from leanc.rules.enum_operands import EnumRewrite
 from leanc.rules.inserted_checks import COMMENT_START
 from leanc.rules.member_arrays import PointerAccess, may_be_one_kind
+from leanc.rules.pointer_parts import WatchedCode
 from leanc.rules.pointer_stores import PointerStore
 from leanc.rules.store_places import StoredPlaces
 from leanc.rules.truth_values import TruthValueChecks
@@ -171,6 +172,7 @@ class Insertions:
     loop_names: tuple[Wrap, ...] = ()
     in_a_copy: Callable[[str], str] | None = None
     ends: tuple[Wrap, ...] = ()
+    watched: WatchedCode = WatchedCode()
 
     def beside_a_refused_unit(self) -> Insertions:
         return replace(self, unions=UnionTexts(), arguments=self.arguments.unmarked)
@@ -190,6 +192,7 @@ class Insertions:
 
     def layers(self, program: WholeProgram, *, with_optional_checks: bool = True) -> tuple[Layer, ...]:
         return (
+            Layer("the note of a value", self.watched.values),
             Layer("the check of a run that ends with a failure", self.ends),
             Layer("the union around a member, or the braces around a value", tuple(self.unions.beside(program.union_owners))),
             Layer("the kind of an argument behind the list of parameters", self.arguments.passed),
@@ -208,6 +211,7 @@ class Insertions:
             Layer("the end of the object behind a store", tuple(self.stored_places.beside(program.member_arrays, program.moved_elements)) if with_optional_checks else ()),
             Layer("the check of an array", (*self.named_arrays, *self.pointed_elements)),
             Layer("the name of a member array", tuple(self._exact_accesses(program))),
+            Layer("the note of a store or of a pointer that is read", self.watched.places),
             Layer("a step written as an assignment", self.steps),
             Layer("the value of a macro of <math.h>", self.numbers),
             Layer("a name for a loop contract", self.loop_names),
