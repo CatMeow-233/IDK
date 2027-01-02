@@ -31,6 +31,13 @@ MISREAD = {
     "a long that is rounded to a float": (" ensures \\result == \\round_float(\\NearestEven, 9007199254740993); ",
                                           " ensures \\result == \\round_float(\\NearestEven, ", LONG_AS_A_FLOAT),
 }
+RULE_IDS = {
+    GUARDED_LOOP_ASSIGNS: "guarded-loop-assigns",
+    SIGN_OF_ZERO: "sign-of-zero",
+    XOR_WITH_A_CONSTANT: "xor-with-a-constant",
+    LONG_AS_A_FLOAT: "long-to-float",
+    DOUBLY_ROUNDED_LITERAL.partition("{}")[0]: "doubly-rounded-literal",
+}
 READ_AS_WRITTEN = {
     "a frame for every behavior": " loop assigns i; for one: loop invariant i < 3; loop variant 3 - i; ",
     "clauses of a behavior": " for one: loop invariant i < 3; for one: assert i == 1; ",
@@ -45,7 +52,7 @@ READ_AS_WRITTEN = {
 
 @pytest.mark.parametrize(("contents", "before", "problem"), MISREAD.values(), ids=MISREAD)
 def test_a_clause_that_wp_reads_differently_is_reported_at_its_place(contents, before, problem):
-    assert misread_annotations(contents) == [(len(before), problem)]
+    assert misread_annotations(contents) == [(len(before), problem, RULE_IDS[problem.partition("0x1.")[0]])]
 
 
 @pytest.mark.parametrize("contents", READ_AS_WRITTEN.values(), ids=READ_AS_WRITTEN)

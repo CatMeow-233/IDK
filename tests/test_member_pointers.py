@@ -127,8 +127,8 @@ def test_a_function_of_another_editable_file_is_judged_by_its_body(tmp_path, nee
     prototypes = "struct s { int a; char b; }; void set(int *p); void clear(int *p);\n"
     caller = syntax_tree(tmp_path, prototypes + "void f(struct s *s) { set(&s->a); }\nvoid g(struct s *s) { clear(&s->a); }\n")
     callee = syntax_tree(tmp_path, "void set(int *p) { *p = 1; } void clear(int *p) { p[0] = p[1] = 0; }\n", OTHER_UNIT)
-    ((file, offset, problem),) = unmodelled_code({UNIT: caller, OTHER_UNIT: callee})
-    assert (file, problem) == (UNIT, MEMBER_POINTER) and (tmp_path / UNIT).read_text()[:offset].count("\n") == 2
+    ((file, offset, problem, rule_id),) = unmodelled_code({UNIT: caller, OTHER_UNIT: callee})
+    assert (file, problem, rule_id) == (UNIT, MEMBER_POINTER, "member-pointer") and (tmp_path / UNIT).read_text()[:offset].count("\n") == 2
 
 
 def test_a_function_declared_static_is_judged_by_the_body_of_its_own_unit(tmp_path, needs_clang):

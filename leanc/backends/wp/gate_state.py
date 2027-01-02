@@ -13,12 +13,13 @@ from leanc.backends.wp.verdict import Verdict, within_build_semantics
 from leanc.foundation.models import Diagnostic, FailureReport, StageResult, ToolInvocation
 from leanc.foundation.redact import redact
 from leanc.foundation.runner import Limits, ProcResult
-from leanc.foundation.status import outcome_to_status
+from leanc.foundation.status import Outcome, outcome_to_status
 from leanc.rules.acsl import TargetContract
 from leanc.toolchain.context import BackendContext
 from leanc.toolchain.framac import FramaC
 
 STAGE = "wp"
+TOOL = "frama-c-wp"
 STDERR_SEPARATOR = "\n--- stderr ---\n"
 
 
@@ -95,6 +96,10 @@ class WpGate:
         self.details["assumptions"] = wp_assumptions(
             self.ctx, self.details, self.compile_flags, verdict.outcome, model_verdict.outcome
         )
+        severity = "error" if verdict.outcome is Outcome.ERROR else "warning"
+        self.diagnostics += [
+            Diagnostic(tool=TOOL, rule_id=rule_id, severity=severity, message=verdict.summary) for rule_id in verdict.rule_ids
+        ]
         return StageResult(
             stage=STAGE,
             outcome=verdict.outcome,

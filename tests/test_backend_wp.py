@@ -14,6 +14,11 @@ from leanc.backends.wp.argv import MEMORY_MODEL, SMOKE_TEST_TIMEOUT_FLAG, SMOKE_
 from leanc.backends.wp.assumptions import compile_statements
 from leanc.backends.wp.compile_flags import classify_wp_compile_flags
 from leanc.backends.wp.cpu_limited_provers import SMOKE_TEST_CPU_LIMIT_S
+from leanc.backends.wp.console import ConsoleSummary
+from leanc.backends.wp.failures import CONTRACT_NOT_APPLIED_RULE
+from leanc.backends.wp.framac_run import CACHED_PROOF_RULE_ID
+from leanc.backends.wp.goals import ContractApplication, tally_goals
+from leanc.backends.wp.verdict import ProofEvidence, final_verdict
 from leanc.foundation.status import Outcome, Status
 from leanc.rules.source import source_violations
 from leanc.specs.loader import load_spec
@@ -31,6 +36,7 @@ from wp_support import (
     PASSING,
     X86_64_TARGET,
     fake_framac,
+    fake_goal,
     make_project,
 )
 
@@ -204,7 +210,7 @@ def test_dead_code_is_caught_by_smoke_tests(tmp_path, needs_framac):
 def test_no_approved_contract_is_inconclusive(tmp_path, needs_framac):
     res = run_wp(make_project(tmp_path, header=ADD_H.format(contract="/* plain comment, no ACSL */"), src=ADD_C))
     assert res.outcome is Outcome.INCONCLUSIVE
-    assert "no approved ACSL contract" in res.summary
+    assert "no approved ACSL contract" in res.summary and [found.rule_id for found in res.diagnostics] == ["no-approved-contract"]
     assert not res.invocations
 
 
@@ -212,7 +218,8 @@ def test_contract_not_seen_by_frama_c_is_not_pass(tmp_path, needs_framac):
     src = "int add(int a, int b)\n{\n    return a / 2 + b / 2;\n}\n"
     res = run_wp(make_project(tmp_path, header=ADD_H.format(contract=GOOD_CONTRACT), src=src))
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
-    assert any(f.property_id == "contract-not-applied" for f in res.failures)
+    assert any(f.property_id == CONTRACT_NOT_APPLIED_RULE for f in res.failures)
+    assert CONTRACT_NOT_APPLIED_RULE in {found.rule_id for found in res.diagnostics}
 
 
 def test_extra_contract_on_target_in_editable_code_is_rejected(tmp_path, needs_framac):
@@ -224,7 +231,7 @@ def test_extra_contract_on_target_in_editable_code_is_rejected(tmp_path, needs_f
     assert {v.rule for v in vs} == {"ACSL_CONTRACT"}
     res = run_wp(ctx)
     assert res.outcome is Outcome.INCONCLUSIVE and not res.invocations
-    assert "ACSL_CONTRACT" in res.summary
+    assert "ACSL_CONTRACT" in res.summary and [found.rule_id for found in res.diagnostics] == ["untrusted-acsl"]
 
 
 @pytest.mark.parametrize(
@@ -316,9 +323,11 @@ def test_fake_project_header_named_like_frama_c_is_error(tmp_path, fake_framac):
 def test_fake_cache_hit_is_error(fake_framac):
     res = run_wp(fake_framac(PASSING, "[wp] [Cache] found:3\n" + PASS_CONSOLE))
     assert res.outcome is Outcome.ERROR and "cache" in res.summary.lower()
+    assert [found.rule_id for found in res.diagnostics] == [CACHED_PROOF_RULE_ID]
     goals = [dict(g) for g in PASSING]
     goals[0]["cached"] = 1
-    assert run_wp(fake_framac(goals, PASS_CONSOLE)).outcome is Outcome.ERROR
+    res = run_wp(fake_framac(goals, PASS_CONSOLE))
+    assert res.outcome is Outcome.ERROR and [found.rule_id for found in res.diagnostics] == [CACHED_PROOF_RULE_ID]
 
 
 def test_fake_inconsistent_totals_are_error(fake_framac):
@@ -337,7 +346,36 @@ def test_fake_invalid_goal_is_fail(fake_framac):
     goals[0].update(passed=False, verdict="invalid")
     res = run_wp(fake_framac(goals, PASS_CONSOLE.replace("6 / 6", "5 / 6")))
     assert res.outcome is Outcome.FAIL and res.status is Status.COUNTEREXAMPLE_FOUND
-    assert res.failures[0].kind == "counterexample"
+    assert res.failures[0].kind == "counterexample" and "invalid" in {found.rule_id for found in res.diagnostics}
+
+
+@pytest.mark.parametrize(("passed", "verdict", "proved"), [(False, "valid", "5 / 6"), (True, "unknown", "6 / 6")])
+def test_fake_goal_is_proved_only_if_it_is_valid_and_passed(fake_framac, passed, verdict, proved):
+    goals = [{**PASSING[0], "passed": passed, "verdict": verdict}, *PASSING[1:]]
+    res = run_wp(fake_framac(goals, PASS_CONSOLE.replace("6 / 6", proved)))
+    assert res.outcome is Outcome.INCONCLUSIVE and f"1 goal(s) not proved: typed_add_ensures ({verdict})" in res.summary, res.summary
+
+
+@pytest.mark.parametrize(
+    ("function", "contract", "why"),
+    [
+        ("helper", ContractApplication(True, ""), "no proof obligation for add()"),
+        ("add", ContractApplication(False, "ensures"), "the approved contract was not applied to add() (no ensures goal for it)"),
+    ],
+)
+def test_proved_goals_that_leave_out_the_contract_or_the_target_are_no_proof(function, contract, why):
+    evidence = ProofEvidence(
+        target="add", tally=tally_goals([fake_goal("ensures", function=function)], target="add", snapshot="/s", share=None),
+        console=ConsoleSummary(proved=1, total=1), failures=[], missing_specification=[], model_gaps=[],
+        contract=contract, require_termination=False, provers=["alt-ergo"],
+    )
+    verdict = final_verdict(evidence)
+    assert verdict.outcome is Outcome.INCONCLUSIVE and why in verdict.summary
+
+
+def test_fake_error_on_the_console_counts_although_frama_c_exits_with_0(fake_framac):
+    res = run_wp(fake_framac(PASSING, "[kernel] User Error: something\n" + PASS_CONSOLE))
+    assert res.outcome is Outcome.ERROR and "Frama-C failed (exit code 0)" in res.summary, res.summary
 
 
 def test_fake_prover_failure_timeout_and_crash(fake_framac):
@@ -356,12 +394,14 @@ def test_fake_missing_specification_is_inconclusive(fake_framac):
                "ext, generating default exits, assigns and terminates.\n" + PASS_CONSOLE)
     res = run_wp(fake_framac(PASSING, console))
     assert res.outcome is Outcome.INCONCLUSIVE and "ext" in res.summary
+    assert "missing-specification" in {found.rule_id for found in res.diagnostics}
 
 
 @pytest.mark.parametrize("provers", [("script",), ("qed",), ("alt-ergo", "Qed"), ("qed:1",)])
 def test_a_name_that_starts_no_automatic_prover_is_rejected(fake_framac, provers):
     res = run_wp(fake_framac(PASSING, PASS_CONSOLE, provers=provers))
     assert res.outcome is Outcome.ERROR and "not an automatic prover" in res.summary
+    assert [found.rule_id for found in res.diagnostics] == ["non-automatic-prover"]
 
 
 def test_parse_console_summary_and_messages():

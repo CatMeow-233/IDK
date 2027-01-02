@@ -39,6 +39,13 @@ FROM_AN_ENUM = (
     "convert it to long first, for example (unsigned char)(long)level"
 )
 
+RULE_OF_A_MISSING_GOAL = {
+    UNSIGNED_NEGATION: "unsigned-negation",
+    INTO_A_WIDER_UNSIGNED_TYPE: "widened-negative-value",
+    INTO_AN_ENUM: "conversion-to-an-enum",
+    FROM_AN_ENUM: "conversion-from-an-enum",
+}
+
 
 def _is_integral(described: object) -> bool:
     spelled = spelled_type(described)
@@ -120,4 +127,4 @@ def _found(unit: Unit, checks: Collection[str]) -> Iterator[tuple[dict, str | No
 
 def code_without_a_goal(declarations: Mapping[str, list[dict]], checks: Collection[str]) -> list[UnmodelledCode]:
     found = (part for name, declared in declarations.items() for part in _found(Unit(name, declared), checks))
-    return sorted({UnmodelledCode(*node[PLACE_KEY], problem) for node, problem in found if problem is not None})
+    return sorted({UnmodelledCode(*node[PLACE_KEY], problem, RULE_OF_A_MISSING_GOAL[problem]) for node, problem in found if problem is not None})

@@ -83,6 +83,7 @@ def _other_goals_problem(proof: FramaCRun, run: CpuLimitedRun) -> Verdict | None
         Outcome.ERROR,
         f"the CPU-limited run of {run.provers[0]} covers other goals than the proof run, so it does not show that "
         "every smoke test was repeated; no verdict",
+        rule_ids=("smoke-run-of-other-goals",),
     )
 
 
@@ -103,4 +104,5 @@ def _other_text_problem(proof: FramaCRun, run: CpuLimitedRun) -> Verdict | None:
         Outcome.ERROR,
         f"Frama-C read another text of the editable sources in the CPU-limited run of {run.provers[0]} than in the "
         "proof run, so its smoke tests are not about the proved program; no verdict",
+        rule_ids=("smoke-run-of-another-text",),
     )

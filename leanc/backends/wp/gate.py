@@ -7,6 +7,7 @@ from pathlib import Path
 
 from leanc.backends.cbmc.entered_files import read_include_list
 from leanc.backends.cbmc.execution import ToolProblem
+from leanc.backends.cbmc.text_agreement import ENTERED_FILES_RULE_ID
 from leanc.backends.wp.annotation_pass import annotation_pass_problem, kept_annotation_pass
 from leanc.backends.wp.argv import (
     INT_ENUM_TYPES,
@@ -30,6 +31,7 @@ from leanc.backends.wp.entered_files import (
     kept_text, reserved_name_problem, without_macro_lines,
 )
 from leanc.backends.wp.failures import (
+    CONTRACT_NOT_APPLIED_RULE,
     SourceLines,
     contract_not_applied_failure,
     failure_diagnostic,
@@ -161,9 +163,13 @@ class _WpRun(WpGate):
 
     def _verdict_with_gaps(self, evidence: ProofEvidence, gaps: list[ModelGap]) -> Verdict:
         self.details[MODEL_GAPS_DETAIL] = gap_details(self, gaps)
-        self.failures += model_gap_failures(gaps, self.details["raw"]["wp_log"])
-        self.diagnostics += [failure_diagnostic(failure) for failure in self.failures]
+        self._add_model_gap_failures(gaps)
         return final_verdict(replace(evidence, model_gaps=[str(gap) for gap in gaps]))
+
+    def _add_model_gap_failures(self, gaps: list[ModelGap]) -> None:
+        failures = model_gap_failures(gaps, self.details["raw"]["wp_log"])
+        self.failures += failures
+        self.diagnostics += [failure_diagnostic(failure, gap.rule_id) for failure, gap in zip(failures, gaps, strict=True)]
 
     def _check_spec(self) -> Verdict | None:
         if self.wp is None:
@@ -216,7 +222,7 @@ class _WpRun(WpGate):
             self.details["why3_version"] = tool_version(fc.why3, "--version")
         for prover in self.wp.provers:
             if not is_automatic_prover(prover):
-                return Verdict(Outcome.ERROR, f"wp.provers contains {prover!r}, {NON_AUTOMATIC_PROVER_ADVICE}")
+                return Verdict(Outcome.ERROR, f"wp.provers contains {prover!r}, {NON_AUTOMATIC_PROVER_ADVICE}", rule_ids=("non-automatic-prover",))
             executable = prover_executable(fc, prover)
             if executable:
                 self.details["prover_versions"][prover] = tool_version(executable, "--version")
@@ -250,6 +256,7 @@ class _WpRun(WpGate):
             f"no approved ACSL contract: no prototype of {self.target}() in the protected headers "
             f"({', '.join(self.spec.sources.headers) or 'none'}) carries an ACSL contract with ensures/assigns "
             "clauses, so there is nothing to prove (the contract must be part of the approved spec)",
+            rule_ids=("no-approved-contract",),
         )
 
     def _reject_untrusted_acsl(self) -> Verdict | None:
@@ -263,11 +270,12 @@ class _WpRun(WpGate):
             Outcome.INCONCLUSIVE,
             f"the editable sources contain ACSL that could add unproved assumptions ({excerpt(untrusted)}); WP was "
             "not run because its verdict could not be trusted (the integrity gate reports these violations)",
+            rule_ids=("untrusted-acsl",),
         )
 
     def _check_reserved_names(self) -> Verdict | None:
         problem = reserved_name_problem(self.spec)
-        return None if problem is None else Verdict(Outcome.ERROR, problem)
+        return None if problem is None else Verdict(Outcome.ERROR, problem, rule_ids=("frama-c-name",))
 
     def _preprocess_with_clang(self) -> Verdict | None:
         for index, rel in enumerate(self.spec.sources.editable):
@@ -315,9 +323,11 @@ class _WpRun(WpGate):
                 return Verdict(Outcome.ERROR, f"no Frama-C or clang text of {rel} to compare, {ENTERED_FILES_CONSEQUENCE}")
             text, annotation_pass = kept_text(files[unit]), kept_annotation_pass(files[unit])
             problem = entered_files_problem(self.ctx, rel, by_clang, read_include_list(include_list_path(self.work, index)), text)
-            problem = problem or annotation_pass_problem(rel, text, annotation_pass)
             if problem is not None:
-                return Verdict(Outcome.ERROR, problem)
+                return Verdict(Outcome.ERROR, problem, rule_ids=(ENTERED_FILES_RULE_ID,))
+            problem = annotation_pass_problem(rel, text, annotation_pass)
+            if problem is not None:
+                return Verdict(Outcome.ERROR, problem, rule_ids=("annotation-pass",))
             self.unit_texts.append(UnitTexts(rel, by_clang, text, annotation_pass))
             overridden = overridden_initializers(self, index, by_clang)
             if overridden is None:
@@ -340,7 +350,7 @@ class _WpRun(WpGate):
             return Verdict(Outcome.ERROR, f"cannot prepare the Frama-C run: {exc}")
         problem = shell_unsafe_preprocessor_argument(ctx) or shell_unsafe_temp_dir(self.work / FRAMA_C_TEXT_DIR)
         if problem is not None:
-            return Verdict(Outcome.ERROR, f"cannot prepare the Frama-C run: {problem}")
+            return Verdict(Outcome.ERROR, f"cannot prepare the Frama-C run: {problem}", rule_ids=("frama-c-shell-text",))
         self.limits = Limits(
             timeout_s=ctx.timeout(wp.timeout_s),
             memory_mb=wp.memory_mb,
@@ -402,15 +412,16 @@ class _WpRun(WpGate):
         ]
         self.failures += [smoke_test_failure(entry, lines, self.target, report_ref) for entry in tally.smoke_failed]
         self.failures += unreachable_code_failures(run.console.unreachable_places, lines, self.details["raw"]["wp_log"])
-        self.failures += model_gap_failures(self.model_gaps, self.details["raw"]["wp_log"])
-        if self.failures:
+        if self.failures or self.model_gaps:
             self.diagnostics += missing_clause_diagnostics(run.console.messages)
         self.diagnostics += [failure_diagnostic(failure) for failure in self.failures]
+        self._add_model_gap_failures(self.model_gaps)
         contract = contract_application(self.contracts, tally.target_goals)
         if not contract.applied:
             self.failures.append(
                 contract_not_applied_failure(self.contracts, self.target, contract.missing_clause, report_ref)
             )
+            self.diagnostics.append(failure_diagnostic(self.failures[-1], CONTRACT_NOT_APPLIED_RULE))
         return contract
 
 

@@ -11,7 +11,7 @@ from leanc.rules.clang_tree import BIT_FIELD_MARK, FIELD_DECL, INITIALISER_LIST,
 from leanc.rules.dropped_checks import DROPPED_CHECK, dropped_checks
 from leanc.rules.evaluation_order import UNFIXED_ORDER, expressions_wp_may_order_differently
 from leanc.rules.folded_literals import FOLDED_LITERAL, folded_literals
-from leanc.rules.frama_c_conversions import misread_conversions
+from leanc.rules.frama_c_conversions import RULE_OF_A_CONVERSION, misread_conversions
 from leanc.rules.loop_headers import CONTINUE, JUMP_OF_ANOTHER_LOOP, jumps_in_loop_headers
 from leanc.rules.member_pointers import pointers_out_of_a_member
 from leanc.rules.symbol_names import names_every_verifier_may_misread
@@ -51,6 +51,7 @@ class UnmodelledCode(NamedTuple):
     file: str
     offset: int
     problem: str
+    rule_id: str
 
 
 def _type_spellings(node: dict) -> str:
@@ -79,7 +80,7 @@ def _used_bit_fields(unit: Unit) -> Iterator[UnmodelledCode]:
             if member.get(BIT_FIELD_MARK) and NAME_KEY in member and (
                 member.get("isReferenced") or _record_words(record, unit.declarations) & initialized_words
             ):
-                yield UnmodelledCode(*member[PLACE_KEY], f"bit-field '{member[NAME_KEY]}': {BIT_FIELD}")
+                yield UnmodelledCode(*member[PLACE_KEY], f"bit-field '{member[NAME_KEY]}': {BIT_FIELD}", rule_id="wide-bit-field")
 
 
 def _members_of_hidden_types(unit: Unit) -> Iterator[UnmodelledCode]:
@@ -87,7 +88,7 @@ def _members_of_hidden_types(unit: Unit) -> Iterator[UnmodelledCode]:
     shown = {node["id"] for node in in_unit if node[KIND_KEY] == FIELD_DECL}
     for node in in_unit:
         if node[KIND_KEY] == MEMBER and node["referencedMemberDecl"] not in shown:
-            yield UnmodelledCode(*node[PLACE_KEY], HIDDEN_TYPE)
+            yield UnmodelledCode(*node[PLACE_KEY], HIDDEN_TYPE, rule_id="hidden-type")
 
 
 class _QualifiedTypes:
@@ -121,10 +122,12 @@ class _QualifiedTypes:
         return MAYBE_CONST_RE.search(spelled, *own_qualifiers(spelled)) is not None
 
 
-def _lost_qualifiers(unit: Unit, types: _QualifiedTypes, qualifier: re.Pattern[str], problem: str) -> Iterator[UnmodelledCode]:
+def _lost_qualifiers(
+    unit: Unit, types: _QualifiedTypes, qualifier: re.Pattern[str], problem: str, rule_id: str
+) -> Iterator[UnmodelledCode]:
     for node in unit.nodes():
         if node.get("castKind") in POINTER_CONVERSIONS and types.loses(qualifier, node):
-            yield UnmodelledCode(*node[PLACE_KEY], problem)
+            yield UnmodelledCode(*node[PLACE_KEY], problem, rule_id)
 
 
 def _hands_out_a_constant_member(unit: Unit, types: _QualifiedTypes) -> bool:
@@ -137,14 +140,14 @@ def _hands_out_a_constant_member(unit: Unit, types: _QualifiedTypes) -> bool:
 def _lost_const(units: list[Unit]) -> Iterator[UnmodelledCode]:
     typed = [(unit, _QualifiedTypes(unit)) for unit in units]
     if any(_hands_out_a_constant_member(unit, types) for unit, types in typed):
-        yield from chain.from_iterable(_lost_qualifiers(unit, types, MAYBE_CONST_RE, CONST_DROPPED) for unit, types in typed)
+        yield from chain.from_iterable(_lost_qualifiers(unit, types, MAYBE_CONST_RE, CONST_DROPPED, rule_id="dropped-const") for unit, types in typed)
 
 
 def _continued_loops(unit: Unit) -> Iterator[UnmodelledCode]:
     for declaration in unit.declarations:
         for jump in jumps_in_loop_headers(declaration):
             if jump[KIND_KEY] == CONTINUE:
-                yield UnmodelledCode(*jump[PLACE_KEY], JUMP_OF_ANOTHER_LOOP)
+                yield UnmodelledCode(*jump[PLACE_KEY], JUMP_OF_ANOTHER_LOOP, rule_id="jump-in-a-loop-header")
 
 
 def unmodelled_code(declarations: Mapping[str, list[dict]]) -> list[UnmodelledCode]:
@@ -153,16 +156,16 @@ def unmodelled_code(declarations: Mapping[str, list[dict]]) -> list[UnmodelledCo
         chain(
             _used_bit_fields(unit),
             _members_of_hidden_types(unit),
-            _lost_qualifiers(unit, _QualifiedTypes(unit), MAYBE_VOLATILE_RE, VOLATILE_DROPPED),
+            _lost_qualifiers(unit, _QualifiedTypes(unit), MAYBE_VOLATILE_RE, VOLATILE_DROPPED, rule_id="dropped-volatile"),
             _continued_loops(unit),
         )
         for unit in units
     )
-    misread = (UnmodelledCode(*node[PLACE_KEY], problem) for unit in units for node, problem in misread_conversions(unit))
-    members = (UnmodelledCode(*node[PLACE_KEY], MEMBER_POINTER) for node in pointers_out_of_a_member(units))
-    dropped = (UnmodelledCode(*node[PLACE_KEY], DROPPED_CHECK) for unit in units for node in dropped_checks(unit))
-    folded = (UnmodelledCode(*node[PLACE_KEY], FOLDED_LITERAL) for unit in units for node in folded_literals(unit.declarations))
-    unordered = (UnmodelledCode(*place, UNFIXED_ORDER) for place in expressions_wp_may_order_differently(units))
+    misread = (UnmodelledCode(*node[PLACE_KEY], problem, RULE_OF_A_CONVERSION[problem]) for unit in units for node, problem in misread_conversions(unit))
+    members = (UnmodelledCode(*node[PLACE_KEY], MEMBER_POINTER, rule_id="member-pointer") for node in pointers_out_of_a_member(units))
+    dropped = (UnmodelledCode(*node[PLACE_KEY], DROPPED_CHECK, rule_id="dropped-check") for unit in units for node in dropped_checks(unit))
+    folded = (UnmodelledCode(*node[PLACE_KEY], FOLDED_LITERAL, rule_id="folded-literal") for unit in units for node in folded_literals(unit.declarations))
+    unordered = (UnmodelledCode(*place, UNFIXED_ORDER, rule_id="evaluation-order") for place in expressions_wp_may_order_differently(units))
     renamed = names_every_verifier_may_misread(units)
-    names = (UnmodelledCode(*place, f"{name}: {problem}") for problem, places in renamed.items() for place, name in places.items())
+    names = (UnmodelledCode(*place, f"{name}: {problem}", rule_id="symbol-name") for problem, places in renamed.items() for place, name in places.items())
     return sorted({*by_unit, *_lost_const(units), *misread, *dropped, *folded, *unordered, *members, *names})

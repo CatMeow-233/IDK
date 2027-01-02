@@ -15,6 +15,7 @@ OTHER_CONTRACT = (
     "promise what the C library does not keep); write the part you need as a function of the project"
 )
 SILENT_ABOUT_ERRNO = "Frama-C's contract of {}() says that a successful call keeps errno, which the C library does not promise; do not read errno here"
+RULE_OF_A_CONTRACT = {OTHER_CONTRACT: "library-contract", SILENT_ABOUT_ERRNO: "errno-after-library-call"}
 
 
 def _first_places(gate: WpGate, annotation_passes: list[str], names: frozenset[str]) -> dict[str, tuple[str, int]]:
@@ -36,4 +37,4 @@ def library_contract_gaps(gate: WpGate, assumed: dict, annotation_passes: list[s
     problems = {name: OTHER_CONTRACT for name in used if name not in ACCEPTED_CONTRACTS}
     if ERRNO_OF_FRAMA_C in places:
         problems |= {name: SILENT_ABOUT_ERRNO for name in used if name in CONTRACTS_SILENT_ABOUT_ERRNO}
-    return [ModelGap(*places.get(name, (None, None)), problem.format(name)) for name, problem in problems.items()]
+    return [ModelGap(*places.get(name, (None, None)), problem.format(name), RULE_OF_A_CONTRACT[problem]) for name, problem in problems.items()]

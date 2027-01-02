@@ -13,6 +13,7 @@ from leanc.backends.wp.assumptions import NOT_CHECKED_BY_RTE, NOT_PROVED_CLAUSES
 from leanc.backends.wp.frama_c_warnings import (
     HARMLESS_WARNING_KEYS,
     HARMLESS_WP_MESSAGES,
+    RULE_OF_A_WARNING,
     UNREADABLE_CAST,
     WHAT_TO_DO,
     warning_gap,
@@ -139,8 +140,9 @@ def test_a_warning_not_known_to_be_harmless_blocks_the_proof_at_its_line(fake_fr
     res = run_wp(fake_framac(PASSING, warning * 2 + PASS_CONSOLE))
     assert res.outcome is Outcome.INCONCLUSIVE and "WP's model does not cover this code" in res.summary
     assert "6/6 goals proved" in res.summary and "src/impl.c:2: [" in res.summary
-    (failure,) = res.failures
-    assert (failure.kind, failure.property_id, failure.location.short()) == ("unproved", "model-gap", "src/impl.c:2")
+    (failure,), (named,) = res.failures, res.diagnostics
+    assert (failure.kind, failure.property_id, failure.location.short()) == ("unproved", f"model-gap:{named.rule_id}", "src/impl.c:2")
+    assert named.rule_id == warning_gap(" ".join(warning.split())).rule_id != "unproved"
     assert not any(PROPERTY_REPORT_FLAG in run.argv for run in res.invocations)
 
 
@@ -172,7 +174,7 @@ def test_a_gap_is_named_beside_an_unproved_goal(fake_framac):
     goals = [fake_goal("ensures", passed=False, verdict="timeout"), *PASSING[1:]]
     res = run_wp(fake_framac(goals, UNION_WARNING.format(place="src/impl.c:2") + PASS_CONSOLE.replace("6 / 6", "5 / 6")))
     assert res.outcome is Outcome.INCONCLUSIVE
-    assert [failure.property_id for failure in res.failures] == ["typed_add_ensures", "model-gap"]
+    assert [failure.property_id for failure in res.failures] == ["typed_add_ensures", "model-gap:union-members"]
 
 
 @pytest.mark.parametrize("key", sorted(HARMLESS_WARNING_KEYS))
@@ -205,7 +207,8 @@ def test_an_argument_that_keeps_its_size_and_a_speed_hint_are_harmless(warning, 
 @pytest.mark.parametrize("text", ["Memory model hypotheses for function 'add': requires x", "No definition for 'level' interpreted as reads nothing"])
 def test_a_warning_with_a_known_remedy_names_it(text):
     advice = next(advice for sign, advice in WHAT_TO_DO.items() if sign in text)
-    assert warning_gap(f"[wp] src/impl.c:2: Warning: {text}").problem == f"[wp] {text}: {advice}"
+    gap = warning_gap(f"[wp] src/impl.c:2: Warning: {text}")
+    assert gap.problem == f"[wp] {text}: {advice}" and gap.rule_id in RULE_OF_A_WARNING.values()
 
 
 HYPOTHESES = "[wp] src/impl.c:2: Warning: Memory model hypotheses for function 'at': /*@ behavior wp_typed_nocast: {} */ int *at(int *p, int i);"
@@ -229,13 +232,13 @@ def test_only_the_separation_from_addressed_parameters_is_harmless(clauses, harm
 
 
 def test_a_warning_of_lean_c_s_own_module_holds_its_advice():
-    assert warning_gap("[wp] src/impl.c:2: Warning: leanc: read the cells one by one") == ModelGap("src/impl.c", 2, "read the cells one by one")
+    assert warning_gap("[wp] src/impl.c:2: Warning: leanc: read the cells one by one") == ModelGap("src/impl.c", 2, "read the cells one by one", "wp-correction")
     assert warning_gap("[kernel] src/impl.c:2: Warning: leanc: read the cells one by one").problem.startswith("[kernel] leanc: ")
 
 
 def test_a_line_with_a_warning_in_another_form_is_a_gap():
     gap = warning_gap("[wp] Goal typed_add_ensures: Warning: Target turned to False")
-    assert gap is not None and gap.file is None and "Target turned to False" in gap.problem
+    assert gap is not None and gap.file is None and "Target turned to False" in gap.problem and gap.rule_id == "frama-c-warning"
 
 
 def test_a_used_bit_field_of_a_system_header_is_a_gap_that_repair_cannot_close(tmp_path, fake_framac):
@@ -256,6 +259,7 @@ def test_text_that_frama_c_misreads_blocks_the_proof_at_its_line(fake_framac):
     assert res.outcome is Outcome.INCONCLUSIVE, res.summary
     literal = DOUBLY_ROUNDED_LITERAL.format(MISREAD_LITERAL)
     assert sorted((gap["line"], gap["problem"]) for gap in res.details["model_gaps"]) == [(2, literal), (3, literal), (4, GUARDED_LOOP_ASSIGNS)]
+    assert [found.rule_id for found in res.diagnostics] == ["doubly-rounded-literal", "doubly-rounded-literal", "guarded-loop-assigns"]
 
 
 @pytest.mark.parametrize(("answer", "outcome"), UNUSABLE_SYNTAX_TREES.values(), ids=UNUSABLE_SYNTAX_TREES)

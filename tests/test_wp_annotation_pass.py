@@ -75,6 +75,12 @@ def test_the_text_frama_c_writes_for_annotations_and_macros_is_the_same_code():
     assert annotation_pass_problem("src/a.c", PREPROCESSED, PARSED) is None
 
 
+def test_a_parsed_text_that_ends_early_is_reported():
+    kept = PARSED[: PARSED.index("\n  /*@ assert y > 0;")]
+    problem = annotation_pass_problem("src/a.c", PREPROCESSED, kept)
+    assert "kept 4 of " in problem and ANNOTATION_PASS_CONSEQUENCE in problem
+
+
 def test_a_statement_frama_c_joins_into_a_macro_is_reported():
     problem = annotation_pass_problem("src/a.c", HIDDEN_PREPROCESSED, HIDDEN_PARSED)
     assert problem is not None and ANNOTATION_PASS_CONSEQUENCE in problem
@@ -153,6 +159,7 @@ def test_code_frama_c_hides_in_a_macro_is_an_error(tmp_path):
     result = run_wp(_project(tmp_path, HIDING_ADD_C))
     assert result.outcome is Outcome.ERROR, result.summary
     assert ANNOTATION_PASS_CONSEQUENCE in result.summary and JOINED_STATEMENT.strip() in result.summary
+    assert [found.rule_id for found in result.diagnostics] == ["annotation-pass"]
 
 
 @pytest.mark.usefixtures("needs_framac", "needs_clang")

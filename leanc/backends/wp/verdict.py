@@ -9,6 +9,7 @@ from leanc.backends.wp.goals import ContractApplication, GoalTally
 from leanc.foundation.models import FailureReport
 from leanc.foundation.status import Outcome
 
+NO_OBLIGATION_RULE_ID = "no-proof-obligation"
 MAX_LISTED = 3
 MAX_LISTED_ITEM_CHARS = 300
 MAX_REFUTATION_CHARS = 600
@@ -18,6 +19,12 @@ MAX_VACUITY_CHARS = 400
 class Verdict(NamedTuple):
     outcome: Outcome
     summary: str
+    rule_ids: tuple[str, ...] = ()
+
+
+class _NotProved(NamedTuple):
+    text: str
+    rule_id: str | None = None
 
 
 def first_stop(*steps: Callable[[], Verdict | None]) -> Verdict | None:
@@ -54,7 +61,8 @@ def final_verdict(evidence: ProofEvidence) -> Verdict:
         return _refuted(evidence)
     problems = _reasons_not_proved(evidence)
     if problems:
-        return Verdict(Outcome.INCONCLUSIVE, f"Frama-C/WP: {evidence.proved_text}; " + "; ".join(problems))
+        rule_ids = tuple(problem.rule_id for problem in problems if problem.rule_id)
+        return Verdict(Outcome.INCONCLUSIVE, f"Frama-C/WP: {evidence.proved_text}; " + "; ".join(problem.text for problem in problems), rule_ids)
     return _proved(evidence)
 
 
@@ -74,35 +82,34 @@ def _unproved_listing(unproved: list[dict]) -> str:
     return f"{len(unproved)} goal(s) not proved: {listed}{more}"
 
 
-def _reasons_not_proved(evidence: ProofEvidence) -> list[str]:
+def _reasons_not_proved(evidence: ProofEvidence) -> list[_NotProved]:
     target = evidence.target
     tally = evidence.tally
-    problems: list[str] = []
+    problems: list[_NotProved] = []
     if not evidence.contract.applied:
-        problems.append(
-            f"the approved contract was not applied to {target}() (no {evidence.contract.missing_clause} goal for it)"
-        )
+        problems.append(_NotProved(f"the approved contract was not applied to {target}() (no {evidence.contract.missing_clause} goal for it)"))
     if tally.unproved:
-        problems.append(_unproved_listing(tally.unproved))
+        problems.append(_NotProved(_unproved_listing(tally.unproved)))
     if evidence.model_gaps:
-        problems.append(f"WP's model does not cover this code, so no proof about it is accepted: {excerpt(evidence.model_gaps)}")
+        problems.append(_NotProved(f"WP's model does not cover this code, so no proof about it is accepted: {excerpt(evidence.model_gaps)}"))
     unreachable = len(evidence.console.unreachable_places)
     if tally.smoke_failed or unreachable:
         listed = "; ".join(evidence.descriptions("vacuity"))
-        problems.append(
-            f"{len(tally.smoke_failed) + unreachable} smoke test(s) failed - the contract or code is (partly) vacuous: "
-            f"{listed[:MAX_VACUITY_CHARS]}"
-        )
+        failed = f"{len(tally.smoke_failed) + unreachable} smoke test(s) failed - the contract or code is (partly) vacuous"
+        problems.append(_NotProved(f"{failed}: {listed[:MAX_VACUITY_CHARS]}"))
     elif tally.smoke_total == 0:
-        problems.append("WP ran no smoke test, so vacuity cannot be excluded")
+        problems.append(_NotProved("WP ran no smoke test, so vacuity cannot be excluded", rule_id="no-smoke-test"))
     if evidence.missing_specification:
         problems.append(
-            "called function(s) with neither code nor ACSL specification ("
-            + ", ".join(evidence.missing_specification)
-            + "): WP would rely on clauses Frama-C generated, not on proved or approved facts"
+            _NotProved(
+                f"called function(s) with neither code nor ACSL specification ({', '.join(evidence.missing_specification)}): WP would rely on "
+                "clauses Frama-C generated, not on proved or approved facts",
+                rule_id="missing-specification",
+            )
         )
     if tally.non_smoke == 0 or not tally.target_goals:
-        problems.append(f"WP generated no proof obligation for {target}() (is it defined in the editable sources?)")
+        text = f"WP generated no proof obligation for {target}() (is it defined in the editable sources?)"
+        problems.append(_NotProved(text, NO_OBLIGATION_RULE_ID))
     return problems
 
 
@@ -127,4 +134,5 @@ def within_build_semantics(verdict: Verdict, unapplied_flags: tuple[str, ...]) -
         f"{verdict.summary} - under Frama-C's own model only: compile.flags {', '.join(unapplied_flags)} change the "
         "semantics of the built program and are not applied by Frama-C, so the proof does not cover the build "
         "(not PROVED)",
+        rule_ids=("unapplied-flag",),
     )

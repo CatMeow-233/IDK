@@ -140,6 +140,7 @@ REJECTED = {
     "statement extension": (body("    /*@ calls safe_array_get; */"), "ACSL_FORBIDDEN"),
     "checked statement contract": (body("    /*@ check ensures \\true; */"), "ACSL_FORBIDDEN"),
     "statement contract": (body("    /*@ requires idx < len; ensures \\true; */"), "ACSL_FORBIDDEN"),
+    "statement contract about a variable named as a loop clause": (body("    /*@ ensures variant == 1; */"), "ACSL_FORBIDDEN"),
     "global invariant": ("/*@ global invariant gi: 1 == 1; */\n" + GOOD, "ACSL_FORBIDDEN"),
     "type definition": ("/*@ type t = integer; */\n" + GOOD, "ACSL_FORBIDDEN"),
     "macro inside annotation": (body("#define HACK \\true\n    /*@ assert HACK; */"), "ACSL_MACRO"),

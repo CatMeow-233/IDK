@@ -4,14 +4,15 @@ import os
 import re
 from pathlib import Path
 
+from leanc.backends.wp.gate_state import TOOL
 from leanc.backends.wp.goals import SMOKE_PREFIX, goal_property
 from leanc.backends.wp.model_gaps import ModelGap
 from leanc.foundation.models import Diagnostic, FailureReport, Location, Severity
 from leanc.rules.acsl import TargetContract
 
-TOOL = "frama-c-wp"
 MAX_QUOTED_SOURCE_CHARS = 160
 MISSING_CLAUSE_RULE = "missing-clause"
+CONTRACT_NOT_APPLIED_RULE = "contract-not-applied"
 ELLIPSIS = "..."
 DIAGNOSTIC_RULE_BY_FAILURE_KIND = {"unproved": "unproved", "vacuity": "smoke-test", "counterexample": "invalid"}
 
@@ -176,7 +177,7 @@ def model_gap_failures(gaps: list[ModelGap], console_ref: str) -> list[FailureRe
             id=f"wp:model-gap:{number}",
             kind="unproved",
             tool=TOOL,
-            property_id="model-gap",
+            property_id=f"model-gap:{gap.rule_id}",
             description=f"not covered by WP's model: {gap.problem}",
             location=Location(file=gap.file, line=gap.line) if gap.file else None,
             explanation=MODEL_GAP_EXPLANATION,
@@ -193,7 +194,7 @@ def contract_not_applied_failure(
         id="wp:contract-not-applied",
         kind="unproved",
         tool=TOOL,
-        property_id="contract-not-applied",
+        property_id=CONTRACT_NOT_APPLIED_RULE,
         description=f"the approved contract of {target}() produced no {missing_clause} proof obligation",
         location=Location(file=contracts[0].file, line=contracts[0].line, function=target),
         explanation="Frama-C did not attach the approved ACSL contract to the definition of the target (is the "
@@ -203,10 +204,10 @@ def contract_not_applied_failure(
     )
 
 
-def failure_diagnostic(failure: FailureReport) -> Diagnostic:
+def failure_diagnostic(failure: FailureReport, rule_id: str | None = None) -> Diagnostic:
     return Diagnostic(
         tool=TOOL,
-        rule_id=DIAGNOSTIC_RULE_BY_FAILURE_KIND[failure.kind],
+        rule_id=rule_id or DIAGNOSTIC_RULE_BY_FAILURE_KIND[failure.kind],
         severity="error" if failure.kind == "counterexample" else "warning",
         message=f"{failure.description} [{failure.property_id}]",
         location=failure.location,

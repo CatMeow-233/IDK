@@ -15,6 +15,7 @@ __all__ = [
     "LONG_TO_FLOAT",
     "MAYBE_NAN_WIDENED",
     "MEMSET_VALUE",
+    "RULE_OF_A_CONVERSION",
     "ROUNDED_AFTER_THE_CHECK",
     "misread_conversions",
 ]
@@ -43,6 +44,14 @@ MEMSET_VALUE = (
     "Frama-C's contract of memset compares every byte, read as a char, with the whole int value, so WP takes a value outside -128..127 for "
     "impossible and proves anything after the call; pass a number of that range or (signed char)value, which sets the same bytes"
 )
+RULE_OF_A_CONVERSION = {
+    CONDITIONAL_ASSIGNED: "conditional-assigned",
+    FLOAT_TO_NAMED_TYPE: "float-to-named-type",
+    ROUNDED_AFTER_THE_CHECK: "rounded-after-the-check",
+    LONG_TO_FLOAT: "long-to-float",
+    MAYBE_NAN_WIDENED: "widened-float",
+    MEMSET_VALUE: "memset-value",
+}
 MEMSET = "memset"
 MEMSET_VALUE_INDEX = 2
 CHARACTER_VALUES = INTEGERS["signed char"].values

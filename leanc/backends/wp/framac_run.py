@@ -14,7 +14,7 @@ from leanc.backends.wp.failures import located_error_diagnostics
 from leanc.backends.wp.gate_state import STAGE, WpGate
 from leanc.backends.wp.goals import GoalTally, is_goal_list, tally_goals
 from leanc.backends.wp.installation import framac_share_dir
-from leanc.backends.wp.verdict import MAX_LISTED, Verdict, excerpt
+from leanc.backends.wp.verdict import MAX_LISTED, NO_OBLIGATION_RULE_ID, Verdict, excerpt
 from leanc.foundation.redact import redact
 from leanc.foundation.runner import ProcResult
 from leanc.foundation.status import Outcome
@@ -32,6 +32,8 @@ Z3_AND_FLOATS = (
     "; z3 4.8.12 needs more memory than that for WP's theory of float and double: take z3 out of wp.provers for such a program"
 )
 
+CACHED_PROOF_RULE_ID = "cached-proof"
+
 
 def _rejected_contract_merge(merge: str) -> Verdict:
     return Verdict(
@@ -39,6 +41,7 @@ def _rejected_contract_merge(merge: str) -> Verdict:
         "Frama-C merged a second ACSL contract into an approved one ("
         + merge.strip()[:MAX_MERGE_SUMMARY_CHARS]
         + "): editable code must not add contracts to the target or to header functions; no verdict",
+        rule_ids=("contract-merge",),
     )
 
 
@@ -164,6 +167,7 @@ class FramaCRun:
                 Outcome.ERROR,
                 f"WP reported cached proof results ({excerpt(self.console.cached)}) although the cache "
                 "is disabled; a verdict must come from this run",
+                rule_ids=(CACHED_PROOF_RULE_ID,),
             )
         return None
 
@@ -190,10 +194,11 @@ class FramaCRun:
                 Outcome.ERROR,
                 f"WP reported cached results for {len(cached)} goal(s) "
                 f"({', '.join(cached[:MAX_LISTED])}); a verdict must come from this run",
+                rule_ids=(CACHED_PROOF_RULE_ID,),
             )
         if self.console.total is None:
             if self.console.no_goals or not goals:
-                return Verdict(Outcome.INCONCLUSIVE, "WP generated no proof obligation at all; nothing was verified")
+                return Verdict(Outcome.INCONCLUSIVE, "WP generated no proof obligation at all; nothing was verified", rule_ids=(NO_OBLIGATION_RULE_ID,))
             return Verdict(Outcome.ERROR, "the Frama-C output has no 'Proved goals: N / M' summary; no verdict")
         return None
 

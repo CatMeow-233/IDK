@@ -67,6 +67,13 @@ WHAT_TO_DO = {
     UNION_KEY: "WP does not model that the members of a union share memory; use a struct with one member for each value",
     UNDEFINED_LOGIC_TEXT: "give the logic function or predicate a reads clause or a definition in the protected header",
 }
+RULE_OF_A_WARNING = {
+    UNREADABLE_CAST: "unreadable-cast",
+    ASSUMED_SEPARATION: "assumed-separation",
+    UNION_KEY: "union-members",
+    UNDEFINED_LOGIC_TEXT: "undefined-logic",
+}
+FRAMA_C_WARNING_RULE_ID = "frama-c-warning"
 OTHER_WARNING = "a warning that Lean C does not know to be harmless; change the code it is about"
 
 _WARNING_RE = re.compile(r"^\[(?P<key>[\w:.-]+)\] (?:(?P<file>.+?):(?P<line>\d+): )?Warning: (?P<text>.*)$")
@@ -85,10 +92,11 @@ def warning_gap(warning: str) -> ModelGap | None:
     if warning in SKIPPED_RTE_GUARDS or (parts and _is_harmless(parts["key"], parts["text"])):
         return None
     if parts is None:
-        return ModelGap(None, None, f"{warning}: {OTHER_WARNING}")
+        return ModelGap(None, None, f"{warning}: {OTHER_WARNING}", FRAMA_C_WARNING_RULE_ID)
     line = int(parts["line"]) if parts["line"] else None
     file = os.path.normpath(parts["file"]) if parts["file"] else None
     if parts["key"] == WP_KEY and parts["text"].startswith(LEANC_CORRECTIONS):
-        return ModelGap(file, line, parts["text"].removeprefix(LEANC_CORRECTIONS))
-    advice = next((advice for sign, advice in WHAT_TO_DO.items() if sign == parts["key"] or sign in parts["text"]), OTHER_WARNING)
-    return ModelGap(file, line, f"[{parts['key']}] {parts['text'].rstrip('.')}: {advice}")
+        return ModelGap(file, line, parts["text"].removeprefix(LEANC_CORRECTIONS), rule_id="wp-correction")
+    known = next((sign for sign in WHAT_TO_DO if sign == parts["key"] or sign in parts["text"]), None)
+    advice, rule_id = (OTHER_WARNING, parts["key"]) if known is None else (WHAT_TO_DO[known], RULE_OF_A_WARNING[known])
+    return ModelGap(file, line, f"[{parts['key']}] {parts['text'].rstrip('.')}: {advice}", rule_id)

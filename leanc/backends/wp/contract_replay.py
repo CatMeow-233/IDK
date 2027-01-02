@@ -133,7 +133,8 @@ def replay_contract(gate: WpGate, seen_by_frama_c: dict[str, str]) -> Replay:
 
 def _gap(gate: WpGate, how: str, found: Disagreement) -> ModelGap:
     defining = [rel for rel, declarations in gate.declarations.items() if gate.target in Unit(rel, declarations).functions]
-    return ModelGap(found.file if found.file in gate.declarations else next(iter(defining), None), None, DISAGREE.format(how, gate.target, found.what))
+    file = found.file if found.file in gate.declarations else next(iter(defining), None)
+    return ModelGap(file, None, DISAGREE.format(how, gate.target, found.what), rule_id="contract-run-disagrees")
 
 
 def disagreements_with_runs(gate: WpGate, seen_by_frama_c: dict[str, str]) -> list[ModelGap]:
